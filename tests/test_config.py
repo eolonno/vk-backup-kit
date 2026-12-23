@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from vkbackup.config import build_config, config_template, load_config, parse_timezone
+from vkbackup.errors import ConfigError
+
+EXAMPLES = Path(__file__).parents[1] / "examples"
+
+
+def build(tmp_path: Path, env: dict[str, str] | None = None, **tables: object):
+    return build_config(dict(tables), tmp_path, env=env or {})
+
+
+def test_defaults_and_relative_paths(tmp_path):
+    cfg = build(tmp_path, export={"path": "Archive.zip"})
+    assert cfg.export_path == tmp_path / "Archive.zip"
+    assert cfg.state.dir == tmp_path / "state"
+    assert cfg.storage.backend == "local" and not cfg.enriched.enabled
+
+
+def test_values_are_converted(tmp_path):
+    cfg = build(
+        tmp_path,
+        scope={
+            "date_from": "2020-01-02",
+            "include_chats": ["Fam*", 7],
+            "date_to": date(2021, 1, 1),
+        },
+        fetch={"interval_s": 2},
+    )
+    assert cfg.scope.date_from == date(2020, 1, 2)
+    assert cfg.scope.include_chats == ("Fam*", 7)
+    assert cfg.fetch.interval_s == 2.0
+
+
+@pytest.mark.parametrize(
+    ("tables", "message"),
+    [
+        ({"fetch": {"jiter_s": 1}}, "fetch.jiter_s: unknown key; did you mean 'jitter_s'?"),
+        ({"fetsh": {}}, "fetsh: unknown key; did you mean 'fetch'?"),
+        ({"base_dir": "x"}, "base_dir: unknown key"),
+        ({"fetch": {"interval_s": "1"}}, "fetch.interval_s: expected a number, got string"),
+        ({"fetch": {"interval_s": -1}}, "fetch.interval_s: must not be negative"),
+        ({"fetch": {"session": {"jitter_s": -1}}}, "fetch.session.jitter_s: must not be negative"),
+        ({"fetch": {"max_attempts": 0}}, "fetch.max_attempts: must be at least 1"),
+        ({"fetch": {"max_attempts": True}}, "fetch.max_attempts: expected an integer"),
+        ({"scope": {"chat_kinds": ["dm", "chat"]}}, "scope.chat_kinds[1]: 'chat' is not one of"),
+        ({"scope": {"include_chats": [1.5]}}, "scope.include_chats[0]: expected integer or string"),
+        ({"scope": {"own_uploads_only": 1}}, "scope.own_uploads_only: expected true or false"),
+        ({"scope": {"date_from": "soon"}}, "scope.date_from: expected a YYYY-MM-DD date"),
+        ({"scope": {"date_from": "2021-01-01", "date_to": "2020-01-01"}}, "scope.date_from: is after"),
+        ({"export": {"timezone": "Mars/Base"}}, "export.timezone: unknown timezone 'Mars/Base'"),
+        ({"export": []}, "export: expected a table"),
+        ({"storage": {"layout": "{sha8}.{ext}"}}, "storage.layout: must contain {sha256}"),
+        ({"storage": {"layout": "../{sha256}.{ext}"}}, "storage.layout: must be a relative path"),
+        ({"enriched": {"template": "{chat}/{sha256}.{ext}"}}, "enriched.template: unknown variable {chat}"),
+        ({"enriched": {"template": "{sha256}"}}, "enriched.template: must end with .{ext}"),
+        ({"enriched": {"kinds": ["photos"]}}, "enriched.kinds[0]: 'photos' is not one of"),
+        ({"enriched": {"prefix": "../up"}}, "enriched.prefix: must be a plain relative folder"),
+        ({"enriched": {"enabled": True, "prefix": ""}}, "enriched.prefix: must not be empty"),
+        ({"enriched": {"enabled": True, "prefix": "objects"}}, "enriched.prefix: overlaps"),
+        ({"enriched": {"enabled": True, "options": {"path": "x"}}}, "enriched.options: needs"),
+        ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
+        ({"logging": {"console": "pretty"}}, "logging.console: must be"),
+        ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),
+    ],
+)  # fmt: skip
+def test_errors_name_the_key(tmp_path, tables, message):
+    with pytest.raises(ConfigError) as error:
+        build(tmp_path, **tables)
+    assert str(error.value).startswith(message)
+
+
+def test_environment_overrides(tmp_path):
+    env = {
+        "VKBACKUP_EXPORT": "/data/x.zip",
+        "VKBACKUP_COOKIES": "/run/cookies.txt",
+        "VKBACKUP_LOG_LEVEL": "debug",
+        "VKBACKUP_RCLONE_CONFIG": "/run/rclone.conf",
+    }
+    storage = {"backend": "rclone", "options": {"remote": "r:x"}}
+    cfg = build(tmp_path, env, export={"path": "Archive.zip"}, storage=storage)
+    assert cfg.export_path == Path("/data/x.zip")
+    assert cfg.fetch.session.cookies_file == Path("/run/cookies.txt")
+    assert cfg.logging.level == "debug"
+    assert cfg.storage.options["config"] == "/run/rclone.conf"
+
+
+@pytest.mark.parametrize(
+    ("text", "hours"),
+    [("UTC+03:00", 3), ("+3", 3), ("GMT-0530", -5.5), ("UTC", 0), ("Asia/Tokyo", 9)],
+)
+def test_timezones(text, hours):
+    from datetime import datetime
+
+    assert datetime(2020, 1, 1, tzinfo=parse_timezone(text)).utcoffset() == timedelta(hours=hours)
+
+
+def test_missing_and_broken_files(tmp_path):
+    with pytest.raises(ConfigError, match="vkbackup init"):
+        load_config(tmp_path / "none.toml")
+    (tmp_path / "bad.toml").write_text("[export\n")
+    with pytest.raises(ConfigError, match="invalid TOML"):
+        load_config(tmp_path / "bad.toml")
+
+
+def test_template_is_valid_and_documents_the_real_defaults(tmp_path):
+    """Uncommenting every line must give a valid config that equals the defaults."""
+    import dataclasses
+    import re
+
+    path = tmp_path / "vkbackup.toml"
+    path.write_text(config_template())
+    plain = load_config(path, env={})
+    text = re.sub(r"^# (?=\w+ = )", "", config_template(), flags=re.M)
+    skip = ("cookies_file", "browser", "remote", "config", "binary", "extra_args", "transfers",
+            "verify_server_copy", "json_file", "metrics_file", "include_chats", "date_")  # fmt: skip
+    lines = [line for line in text.splitlines() if not line.startswith(skip)]
+    path.write_text("\n".join(lines).replace('path = "/mnt/photos/VK"', ""))
+    assert dataclasses.asdict(load_config(path, env={})) == dataclasses.asdict(plain)
+
+
+@pytest.mark.parametrize("path", sorted(EXAMPLES.glob("*.toml")), ids=lambda p: p.stem)
+def test_examples_load(path):
+    from vkbackup.storage import create_backends
+
+    create_backends(load_config(path, env={}))
+
+
+def test_reference_documents_every_key():
+    import dataclasses
+
+    from vkbackup.config import ENV_KEYS, Config
+
+    text = (EXAMPLES.parent / "docs" / "configuration.md").read_text("utf-8")
+    config = Config()
+    sections = [getattr(config, f.name) for f in dataclasses.fields(config) if f.name != "base_dir"]
+    for section in (*sections, config.fetch.session):
+        for f in dataclasses.fields(section):
+            assert f"`{f.name}`" in text or f".{f.name}]" in text, f.name
+    assert all(name in text for name in ENV_KEYS)
+
+
+def test_there_are_examples():
+    assert len(list(EXAMPLES.glob("*.toml"))) >= 3

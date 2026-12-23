@@ -1,0 +1,378 @@
+"""TOML configuration, validated into frozen dataclasses.
+
+Every error names the offending key (``fetch.jitter_s``) so that a typo is easy to fix.
+Relative paths are resolved against the directory of the config file.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import difflib
+import os
+import re
+import tomllib
+import types
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone, tzinfo
+from importlib import resources
+from pathlib import Path
+from typing import Any, TypeVar, Union, get_args, get_origin, get_type_hints
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from vkbackup.errors import ConfigError
+from vkbackup.layout import ENRICHED_VARS, ORIGINAL_VARS, Template
+from vkbackup.models import CATEGORIES, CHAT_KINDS, MEDIA_KINDS
+
+DEFAULT_CONFIG_NAME = "vkbackup.toml"
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+_OFFSET_RE = re.compile(r"(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?", re.IGNORECASE)
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class ExportConfig:
+    path: Path | None = None
+    timezone: str = "UTC+03:00"
+    owner_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class StateConfig:
+    dir: Path = Path("state")
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeConfig:
+    chat_kinds: tuple[str, ...] = CHAT_KINDS
+    include_chats: tuple[int | str, ...] = ()
+    exclude_chats: tuple[int | str, ...] = ()
+    attachment_types: tuple[str, ...] = ()
+    own_uploads_only: bool = False
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionConfig:
+    cookies_file: Path | None = None
+    browser: str = ""
+    profile: str = ""
+    interval_s: float = 5.0
+    jitter_s: float = 5.0
+    user_agent: str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+
+@dataclass(frozen=True, slots=True)
+class FetchConfig:
+    interval_s: float = 1.0
+    jitter_s: float = 1.0
+    per_host_interval_s: float = 3.0
+    max_attempts: int = 4
+    base_backoff_s: float = 10.0
+    max_backoff_s: float = 300.0
+    max_retry_after_s: float = 900.0
+    breaker_throttles: int = 3
+    breaker_errors: int = 15
+    breaker_denied: int = 15
+    timeout_s: float = 30.0
+    max_file_mb: int = 0
+    user_agent: str = (
+        "Mozilla/5.0 (compatible; vk-backup-kit; +https://github.com/eolonno/vk-backup-kit)"
+    )
+    session: SessionConfig = field(default_factory=SessionConfig)
+
+
+@dataclass(frozen=True, slots=True)
+class StorageConfig:
+    backend: str = "local"
+    layout: str = "objects/sha256/{sha2}/{sha256}.{ext}"
+    spool_mb: int = 200
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataConfig:
+    sidecars: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class EnrichedConfig:
+    enabled: bool = False
+    backend: str = ""
+    prefix: str = "enriched"
+    template: str = "{chat_group}/{sha256}.{ext}"
+    kinds: tuple[str, ...] = ("photo", "video")
+    max_mb: int = 2048
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class LoggingConfig:
+    level: str = "INFO"
+    console: str = "human"
+    json_file: Path | None = None
+    metrics_file: Path | None = None
+    progress_every: int = 50
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    export: ExportConfig = field(default_factory=ExportConfig)
+    state: StateConfig = field(default_factory=StateConfig)
+    scope: ScopeConfig = field(default_factory=ScopeConfig)
+    fetch: FetchConfig = field(default_factory=FetchConfig)
+    storage: StorageConfig = field(default_factory=StorageConfig)
+    metadata: MetadataConfig = field(default_factory=MetadataConfig)
+    enriched: EnrichedConfig = field(default_factory=EnrichedConfig)
+    logging: LoggingConfig = field(default_factory=LoggingConfig)
+    base_dir: Path = field(default_factory=Path.cwd)
+
+    @property
+    def tz(self) -> tzinfo:
+        return parse_timezone(self.export.timezone)
+
+    @property
+    def export_path(self) -> Path:
+        if self.export.path is None:
+            raise ConfigError("export.path: not set (config file or VKBACKUP_EXPORT)")
+        return self.export.path
+
+
+def parse_timezone(text: str) -> tzinfo:
+    """'UTC+03:00', '+3', 'UTC' or an IANA name such as 'Europe/Berlin'."""
+    value = text.strip()
+    if value.upper() in ("UTC", "GMT", "Z"):
+        return timezone.utc  # noqa: UP017 - isoformat must yield +00:00
+    if match := _OFFSET_RE.fullmatch(value):
+        hours, minutes = int(match[2]), int(match[3] or 0)
+        if hours > 14 or minutes > 59:
+            raise ValueError(f"offset out of range: {text!r}")
+        delta = timedelta(hours=hours, minutes=minutes)
+        return timezone(-delta if match[1] == "-" else delta)
+    try:
+        return ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError(
+            f"unknown timezone {text!r}; use e.g. 'UTC+03:00' or 'Europe/Berlin'"
+        ) from exc
+
+
+# -- generic conversion -----------------------------------------------------------------
+
+
+def _type_name(value: object) -> str:
+    return {"str": "string", "int": "integer", "dict": "table", "list": "array"}.get(
+        type(value).__name__, type(value).__name__
+    )
+
+
+def _expect(ok: bool, where: str, wanted: str, value: object) -> None:
+    if not ok:
+        raise ConfigError(f"{where}: expected {wanted}, got {_type_name(value)} ({value!r})")
+
+
+def _convert(tp: Any, value: Any, where: str, base: Path) -> Any:
+    origin = get_origin(tp)
+    if dataclasses.is_dataclass(tp) and isinstance(tp, type):
+        return _build(tp, value, where, base)
+    if origin in (Union, types.UnionType):
+        options = [a for a in get_args(tp) if a is not type(None)]
+        if len(options) == 1:
+            return None if value == "" else _convert(options[0], value, where, base)
+        _expect(type(value) in options, where, "integer or string", value)
+        return value
+    if origin is tuple:
+        _expect(isinstance(value, list), where, "an array", value)
+        item = get_args(tp)[0]
+        return tuple(_convert(item, v, f"{where}[{i}]", base) for i, v in enumerate(value))
+    if origin is dict:
+        _expect(isinstance(value, dict), where, "a table", value)
+        return dict(value)
+    if tp is Path:
+        _expect(isinstance(value, str) and value != "", where, "a path string", value)
+        return resolve_path(value, base)
+    if tp is date:
+        if isinstance(value, str):
+            try:
+                return date.fromisoformat(value)
+            except ValueError:
+                raise ConfigError(f"{where}: expected a YYYY-MM-DD date, got {value!r}") from None
+        _expect(isinstance(value, date) and not isinstance(value, datetime), where, "a date", value)
+        return value
+    if tp is bool:
+        _expect(isinstance(value, bool), where, "true or false", value)
+        return value
+    if tp is float:
+        _expect(
+            isinstance(value, int | float) and not isinstance(value, bool), where, "a number", value
+        )
+        return float(value)
+    if tp is int:
+        _expect(isinstance(value, int) and not isinstance(value, bool), where, "an integer", value)
+        return value
+    _expect(isinstance(value, str), where, "a string", value)
+    return value
+
+
+def _build(cls: type[T], data: Any, where: str, base: Path) -> T:
+    _expect(isinstance(data, dict), where or "config", "a table", data)
+    hints = get_type_hints(cls)
+    known = {f.name for f in dataclasses.fields(cls) if f.name != "base_dir"}  # type: ignore[arg-type]
+    kwargs: dict[str, Any] = {}
+    for key, value in data.items():
+        path = f"{where}.{key}" if where else key
+        if key not in known:
+            close = difflib.get_close_matches(key, known, n=1)
+            hint = f"; did you mean {close[0]!r}?" if close else ""
+            raise ConfigError(f"{path}: unknown key{hint}")
+        kwargs[key] = _convert(hints[key], value, path, base)
+    return cls(**kwargs)
+
+
+def resolve_path(value: str, base: Path) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else base / path
+
+
+# -- semantic validation ----------------------------------------------------------------
+
+
+def _check(ok: bool, where: str, message: str) -> None:
+    if not ok:
+        raise ConfigError(f"{where}: {message}")
+
+
+def _check_choices(values: tuple[str, ...], allowed: tuple[str, ...], where: str) -> None:
+    for i, value in enumerate(values):
+        _check(value in allowed, f"{where}[{i}]", f"{value!r} is not one of {', '.join(allowed)}")
+
+
+def _validate(cfg: Config) -> None:
+    try:
+        parse_timezone(cfg.export.timezone)
+    except ValueError as exc:
+        raise ConfigError(f"export.timezone: {exc}") from exc
+    scope = cfg.scope
+    _check_choices(scope.chat_kinds, CHAT_KINDS, "scope.chat_kinds")
+    _check_choices(scope.attachment_types, CATEGORIES, "scope.attachment_types")
+    if scope.date_from and scope.date_to:
+        _check(scope.date_from <= scope.date_to, "scope.date_from", "is after scope.date_to")
+
+    fetch = cfg.fetch
+    for owner, prefix in ((fetch, "fetch"), (fetch.session, "fetch.session")):
+        for f in dataclasses.fields(owner):
+            value = getattr(owner, f.name)
+            if isinstance(value, int | float):
+                _check(value >= 0, f"{prefix}.{f.name}", "must not be negative")
+    for name in ("max_attempts", "breaker_throttles", "breaker_errors", "breaker_denied"):
+        _check(getattr(fetch, name) >= 1, f"fetch.{name}", "must be at least 1")
+    _check(fetch.timeout_s > 0, "fetch.timeout_s", "must be greater than 0")
+    _check(
+        not (fetch.session.cookies_file and fetch.session.browser),
+        "fetch.session",
+        "set either cookies_file or browser, not both",
+    )
+
+    _check(cfg.storage.spool_mb >= 1, "storage.spool_mb", "must be at least 1")
+    layout = Template(cfg.storage.layout, ORIGINAL_VARS, "storage.layout")
+    _check("sha256" in layout.fields, "storage.layout", "must contain {sha256}")
+    Template(cfg.enriched.template, ENRICHED_VARS, "enriched.template")
+    _check_choices(cfg.enriched.kinds, MEDIA_KINDS, "enriched.kinds")
+    _check(cfg.enriched.max_mb >= 0, "enriched.max_mb", "must not be negative")
+    prefix = cfg.enriched.prefix
+    _check(
+        prefix == prefix.strip("/") and ".." not in prefix.split("/") and "\\" not in prefix,
+        "enriched.prefix",
+        "must be a plain relative folder such as 'enriched'",
+    )
+    if cfg.enriched.enabled and not cfg.enriched.backend:
+        _check(
+            prefix != "",
+            "enriched.prefix",
+            "must not be empty when enriched copies share the storage backend",
+        )
+        _check(
+            not cfg.storage.layout.startswith(f"{prefix}/"),
+            "enriched.prefix",
+            "overlaps storage.layout",
+        )
+        _check(
+            not cfg.enriched.options, "enriched.options", "needs enriched.backend to be set as well"
+        )
+
+    _check(
+        cfg.logging.level.upper() in LOG_LEVELS,
+        "logging.level",
+        f"must be one of {', '.join(LOG_LEVELS)}",
+    )
+    _check(
+        cfg.logging.console in ("human", "plain", "json"),
+        "logging.console",
+        "must be human, plain or json",
+    )
+    _check(cfg.logging.progress_every >= 1, "logging.progress_every", "must be at least 1")
+
+
+# -- loading ----------------------------------------------------------------------------
+
+#: Environment variable -> config key. Values win over the file.
+ENV_KEYS = {
+    "VKBACKUP_EXPORT": ("export", "path"),
+    "VKBACKUP_STATE_DIR": ("state", "dir"),
+    "VKBACKUP_COOKIES": ("fetch", "session", "cookies_file"),
+    "VKBACKUP_LOG_LEVEL": ("logging", "level"),
+}
+
+
+def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> None:
+    def put(keys: tuple[str, ...], value: str) -> None:
+        node = data
+        for key in keys[:-1]:
+            node = node.setdefault(key, {})
+            if not isinstance(node, dict):
+                return  # reported as a type error by the validation that follows
+        node[keys[-1]] = value
+
+    for name, keys in ENV_KEYS.items():
+        if value := env.get(name):
+            is_path = keys[0] != "logging"
+            put(keys, str(Path(value).expanduser().absolute()) if is_path else value)
+    if value := env.get("VKBACKUP_RCLONE_CONFIG"):
+        for section in ("storage", "enriched"):
+            node = data.get(section)
+            if isinstance(node, dict) and node.get("backend") == "rclone":
+                put((section, "options", "config"), str(Path(value).expanduser().absolute()))
+
+
+def build_config(
+    data: dict[str, Any], base_dir: Path, env: Mapping[str, str] | None = None
+) -> Config:
+    """Validate parsed TOML data."""
+    _apply_env(data, os.environ if env is None else env)
+    cfg = _build(Config, data, "", base_dir)
+    state = cfg.state
+    if not state.dir.is_absolute():
+        state = StateConfig(base_dir / state.dir)
+    cfg = dataclasses.replace(cfg, base_dir=base_dir, state=state)
+    _validate(cfg)
+    return cfg
+
+
+def load_config(path: Path, env: Mapping[str, str] | None = None) -> Config:
+    try:
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    except FileNotFoundError:
+        raise ConfigError(f"{path}: not found; create one with `vkbackup init`") from None
+    except OSError as exc:
+        raise ConfigError(f"{path}: {exc.strerror}") from exc
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
+    return build_config(data, path.absolute().parent, env)
+
+
+def config_template() -> str:
+    """The commented example that `vkbackup init` writes."""
+    return resources.files("vkbackup").joinpath("config_template.toml").read_text("utf-8")

@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import hashlib
+import io
+import shutil
+from pathlib import Path
+
+import pytest
+
+from vkbackup.errors import ConfigError, StorageError
+from vkbackup.storage import LocalBackend, RcloneBackend, StorageBackend, create_backend
+from vkbackup.storage import rclone as rclone_module
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture(params=["local", "rclone-fake", "rclone-real"])
+def backend(request: pytest.FixtureRequest, tmp_path: Path) -> StorageBackend:
+    """The same contract for every backend. The real rclone runs only where installed."""
+    if request.param == "local":
+        return LocalBackend(tmp_path / "store")
+    if request.param == "rclone-fake":
+        return RcloneBackend("fake:store", binary=request.getfixturevalue("fake_rclone").binary)
+    if shutil.which("rclone") is None:
+        pytest.skip("rclone is not installed")
+    config = tmp_path / "rclone.conf"
+    config.touch()
+    return RcloneBackend(str(tmp_path / "store"), config=config, extra_args=["--retries", "1"])
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Path:
+    path = tmp_path / "source.bin"
+    path.write_bytes(b"hello")
+    return path
+
+
+def test_put_read_stat_list(backend, source, tmp_path):
+    rel = "a b/Привет [1].bin"
+    assert list(backend.list()) == [] and backend.stat(rel) is None
+    assert backend.put(source, rel) == sha(b"hello")
+    assert backend.exists(rel) and not backend.exists("a b")
+    assert backend.stat(rel).size == 5
+    assert [s.path for s in backend.list()] == [rel]
+    assert [s.path for s in backend.list("a b")] == [rel]
+    assert list(backend.list("nothing")) == []
+    with backend.open_read(rel) as stream:
+        assert stream.read() == b"hello"
+    backend.download(rel, tmp_path / "back")
+    assert (tmp_path / "back").read_bytes() == b"hello"
+
+
+def test_put_replaces_content_of_the_same_size(backend, source):
+    backend.put(source, "x")
+    source.write_bytes(b"HELLO")
+    backend.put(source, "x")
+    assert backend.sha256("x") == sha(b"HELLO")
+
+
+def test_put_rejects_a_wrong_hash(backend, source):
+    with pytest.raises(StorageError, match="read-back mismatch"):
+        backend.put(source, "x", "0" * 64)
+
+
+def test_streams(backend):
+    data = bytes(range(256)) * 5000
+    backend.put_stream(io.BytesIO(data), "big/file", len(data))
+    assert backend.sha256("big/file") == sha(data)
+    with backend.open_read("big/file") as stream:  # stopping early must not raise or hang
+        assert stream.read(3) == data[:3]
+
+
+def test_stream_size_must_match(backend):
+    with pytest.raises(StorageError):
+        backend.put_stream(io.BytesIO(b"abc"), "x", 5)
+
+
+def test_copy_and_move_never_overwrite(backend, source):
+    backend.put(source, "a")
+    backend.copy("a", "dir/b")
+    backend.move("a", "dir/c", sha(b"hello"))
+    assert sorted(s.path for s in backend.list()) == ["dir/b", "dir/c"]
+    for action in (backend.copy, backend.move):
+        with pytest.raises(StorageError, match="refusing to overwrite"):
+            action("dir/b", "dir/c")
+    assert backend.exists("dir/b")
+
+
+def test_missing_files(backend):
+    with pytest.raises(StorageError):
+        backend.sha256("none")
+    with pytest.raises(StorageError):
+        backend.copy("none", "x")
+
+
+@pytest.mark.parametrize("rel", ["../x", "/x", "a//b", "a/../b", "", "a\\b", "."])
+def test_unsafe_paths_are_refused(backend, source, rel):
+    with pytest.raises(StorageError, match="unsafe"):
+        backend.put(source, rel)
+
+
+def test_put_tree(backend, tmp_path):
+    root = tmp_path / "tree"
+    files = {f"d{i}/f {i}.txt": sha(str(i).encode()) for i in range(5)}
+    for i, rel in enumerate(files):
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).write_text(str(i))
+    files["d0/f 0.txt"] = "0" * 64
+    assert list(backend.put_tree(root, files)) == ["d0/f 0.txt"]
+    assert len(list(backend.list())) == 5
+
+
+def test_check(backend):
+    backend.check()
+    assert list(backend.list()) == []
+
+
+# -- local ------------------------------------------------------------------------------
+
+
+def test_local_write_is_atomic(tmp_path):
+    backend = LocalBackend(tmp_path)
+
+    class Broken(io.BytesIO):
+        def read(self, *_args):
+            raise OSError(5, "I/O error")
+
+    backend.put_stream(io.BytesIO(b"old"), "x", 3)
+    with pytest.raises(StorageError):
+        backend.put_stream(Broken(), "x", 3)
+    assert (tmp_path / "x").read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["x"]
+
+
+def test_local_check_reports_unusable_target(tmp_path):
+    (tmp_path / "file").touch()
+    with pytest.raises(StorageError, match="not a writable directory"):
+        LocalBackend(tmp_path / "file" / "sub").check()
+
+
+# -- rclone -----------------------------------------------------------------------------
+
+
+def test_rclone_detects_corruption(fake_rclone, source, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_RCLONE_CORRUPT", "bad")
+    backend = RcloneBackend("fake:", binary=fake_rclone.binary)
+    with pytest.raises(StorageError, match="read-back mismatch"):
+        backend.put(source, "bad.bin")
+    (tmp_path / "t").mkdir()
+    for name in ("bad.txt", "good.txt"):
+        (tmp_path / "t" / name).write_bytes(b"hello")
+    errors = backend.put_tree(tmp_path / "t", dict.fromkeys(["bad.txt", "good.txt"], sha(b"hello")))
+    assert errors == {"bad.txt": "read-back mismatch"}
+
+
+def test_rclone_command_lines(fake_rclone, source, tmp_path, monkeypatch):
+    """Streams carry --size, big files go one by one, copies stay on the server."""
+    monkeypatch.setattr(rclone_module, "_BATCH_LIMIT", 4)
+    backend = RcloneBackend("fake:v", config=tmp_path / "c", binary=fake_rclone.binary)
+    backend.put_stream(io.BytesIO(b"abc"), "s", 3)
+    backend.put_tree(tmp_path, {"source.bin": sha(b"hello")})
+    backend.copy("s", "t")
+    calls = fake_rclone.calls()
+    assert all(c[:2] == ["--config", str(tmp_path / "c")] for c in calls)
+    commands = [c[2:] for c in calls]
+    assert ["rcat", "--size", "3", "fake:v/s"] in commands
+    assert ["copyto", "--ignore-times", str(source), "fake:v/source.bin"] in commands
+    assert ["copyto", "fake:v/s", "fake:v/t"] in commands
+    assert not any(c[0] == "copy" for c in commands)
+
+
+def test_rclone_size_only_copy_reads_nothing_back(fake_rclone, source):
+    backend = RcloneBackend("fake:", binary=fake_rclone.binary, verify_server_copy="size")
+    backend.put(source, "a")
+    before = len(fake_rclone.calls())
+    backend.copy("a", "b")
+    assert "cat" not in [c[0] for c in fake_rclone.calls()[before:]]
+
+
+def test_rclone_identity_hides_inline_credentials():
+    backend = RcloneBackend(":webdav,url='https://x',user=me,pass=SECRET:folder")
+    assert backend.identity == "rclone:webdav:folder/"
+    assert RcloneBackend("cloud:VK").identity == "rclone:cloud:VK/"
+
+
+def test_rclone_missing_binary():
+    with pytest.raises(StorageError, match="install rclone"):
+        RcloneBackend("x:", binary="no-such-rclone").check()
+
+
+@pytest.mark.parametrize(
+    ("name", "options", "message"),
+    [
+        ("local", {}, "storage.options.path: required"),
+        ("local", {"path": 1}, "storage.options.path: expected str"),
+        ("local", {"path": "x", "pth": "y"}, "storage.options.pth: unknown option"),
+        ("rclone", {"remote": "folder"}, "expected 'name:path'"),
+        ("rclone", {"remote": "a:", "verify_server_copy": "no"}, "verify_server_copy"),
+        ("ftp", {}, "unknown backend 'ftp'; available: local, rclone"),
+    ],
+)
+def test_backend_options_are_validated(tmp_path, name, options, message):
+    with pytest.raises(ConfigError, match=message.replace("(", r"\(")):
+        create_backend(name, options, tmp_path, "storage")

@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post cookies, links from your export, catalogs, or names and texts from your chats.**
+        Report security problems [privately](https://github.com/eolonno/vk-backup-kit/security/advisories/new).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The command, and the relevant part of the config without private values.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The error message and the output of `vkbackup doctor`. Check it for private data.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: "`vkbackup --version`, Python version, operating system"
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed all personal data from this report.
+          required: true

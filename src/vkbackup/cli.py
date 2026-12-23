@@ -1,0 +1,428 @@
+"""Command line interface."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import signal
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from vkbackup import __version__
+from vkbackup.catalog import Catalog
+from vkbackup.config import DEFAULT_CONFIG_NAME, Config, config_template, load_config
+from vkbackup.derive import Deriver
+from vkbackup.doctor import guess_timezone, run_checks
+from vkbackup.errors import ConfigError, Interrupted, VkBackupError
+from vkbackup.fetcher import Fetcher
+from vkbackup.indexer import index_export
+from vkbackup.logs import close_logging, log_event, redact, setup_logging
+from vkbackup.models import CATEGORIES, AttachmentRef
+from vkbackup.report import chat_summary, plan_text, report_text, status_text
+from vkbackup.resolvers import Registry, ResolverContext
+from vkbackup.session import add_cookies, check_login, load_cookies
+from vkbackup.storage import create_backends
+from vkbackup.throttle import Policy, PoliteClient
+from vkbackup.util import new_run_id, now_iso, write_json_atomic
+from vkbackup.verify import verify_storage
+
+log = logging.getLogger("vkbackup.cli")
+
+EXIT_CODES = """
+exit codes:
+  0  success
+  1  error
+  2  paused for safety or interrupted; run the same command again later to resume
+  3  configuration or usage error
+"""
+
+
+# -- run bookkeeping --------------------------------------------------------------------
+
+
+@contextmanager
+def _lock(state_dir: Path) -> Iterator[None]:
+    """One writer per state directory."""
+    try:
+        import fcntl
+    except ImportError:  # not available on Windows
+        yield
+        return
+    with (state_dir / "lock").open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise VkBackupError(f"another vkbackup command is using {state_dir}") from None
+        yield
+
+
+@contextmanager
+def _catalog(cfg: Config, *, must_exist: bool = True) -> Iterator[Catalog]:
+    path = cfg.state.dir / "catalog.sqlite"
+    if must_exist and not path.exists():
+        raise VkBackupError("no catalog yet; run `vkbackup index` first")
+    catalog = Catalog(path)
+    try:
+        yield catalog
+    finally:
+        catalog.close()
+
+
+def _tracked(
+    cfg: Config,
+    run_id: str,
+    command: str,
+    params: dict[str, Any],
+    work: Callable[[Catalog, dict[str, Any]], int],
+) -> int:
+    """Run a command that changes something: lock, record the run, write metrics."""
+    with _lock(cfg.state.dir), _catalog(cfg, must_exist=command != "index") as catalog:
+        catalog.start_run(run_id, command, params)
+        metrics: dict[str, Any] = {
+            "run_id": run_id, "command": command, "params": params, "started_at": now_iso(),
+        }  # fmt: skip
+        started = time.monotonic()
+        status, code = "failed", 1
+        try:
+            code = work(catalog, metrics)
+            status = "done" if code == 0 else "done with errors"
+        except VkBackupError as exc:
+            code = exc.exit_code
+            status = f"{'paused' if code == 2 else 'failed'}: {redact(str(exc))}"
+            raise
+        except KeyboardInterrupt:
+            status, code = "interrupted", 2
+            raise
+        finally:
+            catalog.db.rollback()
+            catalog.finish_run(run_id, status)
+            metrics.update(
+                finished_at=now_iso(),
+                duration_s=round(time.monotonic() - started, 1),
+                status=status,
+                exit_code=code,
+            )
+            write_json_atomic(cfg.state.dir / "runs" / f"{run_id}.json", metrics)
+            if cfg.logging.metrics_file:
+                write_json_atomic(cfg.logging.metrics_file, metrics)
+        return code
+
+
+@contextmanager
+def _graceful_stop(event: threading.Event) -> Iterator[None]:
+    """First Ctrl-C or SIGTERM: finish the current item. Second: stop at once."""
+
+    def handler(_signum: int, _frame: object) -> None:
+        if event.is_set():
+            raise KeyboardInterrupt
+        event.set()
+        log.warning("stopping after the current item; press Ctrl-C again to stop at once")
+
+    signals = (signal.SIGINT, signal.SIGTERM)
+    previous = [signal.signal(s, handler) for s in signals]
+    try:
+        yield
+    finally:
+        for signum, old in zip(signals, previous, strict=True):
+            signal.signal(signum, old)
+
+
+# -- commands ---------------------------------------------------------------------------
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    path = Path(args.config or DEFAULT_CONFIG_NAME)
+    if path.exists() and not args.force:
+        raise ConfigError(f"{path} already exists; use --force to replace it")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(config_template(), "utf-8")
+    print(f"wrote {path}; edit it, then run `vkbackup doctor`")
+    return 0
+
+
+def cmd_index(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
+        metrics["totals"] = index_export(cfg, catalog)
+        return 0
+
+    return _tracked(cfg, run_id, "index", {}, work)
+
+
+def _queue(cfg: Config, catalog: Catalog, args: argparse.Namespace) -> list[AttachmentRef]:
+    return catalog.queue(
+        cfg.scope, session=args.session, retry_failed=args.retry_failed, kinds=args.kinds
+    )
+
+
+def cmd_plan(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    client = PoliteClient(Policy.anonymous(cfg.fetch))
+    registry = Registry(ResolverContext(cfg, client, client if args.session else None))
+    pace = cfg.fetch.session if args.session else cfg.fetch
+    with _catalog(cfg) as catalog:
+        queue = _queue(cfg, catalog, args)
+        print(plan_text(catalog, queue, registry, pace.interval_s + pace.jitter_s / 2))
+    return 0
+
+
+def cmd_status(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    with _catalog(cfg) as catalog:
+        print(status_text(catalog, cfg.scope, create_backends(cfg)[0].identity))
+    return 0
+
+
+def cmd_fetch(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    stop = threading.Event()
+
+    def sleep(seconds: float) -> None:
+        if stop.wait(seconds):
+            raise Interrupted("interrupted by the user")
+
+    def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
+        storage, enriched = create_backends(cfg)
+        storage.check()
+        client = PoliteClient(
+            Policy.anonymous(cfg.fetch), user_agent=cfg.fetch.user_agent, sleep=sleep
+        )
+        clients = {"anonymous": client}
+        cookies = []
+        if args.session:
+            cookies = load_cookies(cfg.fetch.session)
+            clients["session"] = PoliteClient(
+                Policy.for_session(cfg.fetch), user_agent=cfg.fetch.session.user_agent, sleep=sleep
+            )
+            add_cookies(clients["session"].session, cookies)
+            check_login(clients["session"])
+        registry = Registry(ResolverContext(cfg, client, clients.get("session"), cookies))
+        fetcher = Fetcher(
+            cfg, catalog, storage, Deriver(cfg, catalog, storage, enriched), registry, run_id, stop
+        )
+        started = time.monotonic()
+        try:
+            with _graceful_stop(stop):
+                queue = _queue(cfg, catalog, args)
+                fetcher.run(queue, limit=args.limit, max_minutes=args.max_minutes)
+        finally:
+            elapsed = time.monotonic() - started
+            http = {name: c.metrics.as_dict() for name, c in clients.items()}
+            requests = sum(h["requests"] for h in http.values())
+            metrics.update(
+                fetcher.stats.as_dict(),
+                http=http,
+                requests_per_minute=round(requests / elapsed * 60, 1) if elapsed else 0,
+                remaining=len(catalog.queue(cfg.scope, session=args.session, kinds=args.kinds)),
+            )
+            counts = ", ".join(f"{n} {s}" for s, n in metrics["by_status"].items())
+            log_event(
+                log,
+                "fetch_summary",
+                f"fetch: {counts or 'nothing to do'}; {metrics['remaining']} items remaining",
+                **{k: metrics[k] for k in ("by_status", "remaining", "bytes_downloaded")},
+            )
+        return 1 if fetcher.stats.derived["errors"] else 0
+
+    params = {
+        "limit": args.limit, "max_minutes": args.max_minutes, "session": args.session,
+        "retry_failed": args.retry_failed, "kinds": args.kinds,
+    }  # fmt: skip
+    return _tracked(cfg, run_id, "fetch", params, work)
+
+
+def cmd_metadata(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    if not cfg.metadata.sidecars and not cfg.enriched.enabled:
+        raise ConfigError("nothing to do: metadata.sidecars and enriched.enabled are both off")
+
+    def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
+        stats = Deriver(cfg, catalog, *create_backends(cfg)).process(
+            force=args.force, limit=args.limit
+        )
+        metrics["derived"] = dict(stats)
+        log_event(
+            log,
+            "metadata_done",
+            f"metadata: {stats['sidecars']} sidecars and {stats['enriched']} enriched files "
+            f"written, {stats['errors']} errors",
+            **stats,
+        )
+        return 1 if stats["errors"] else 0
+
+    return _tracked(cfg, run_id, "metadata", {"force": args.force, "limit": args.limit}, work)
+
+
+def cmd_organize(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    if not cfg.enriched.enabled:
+        raise ConfigError("enriched.enabled: is false, so there is nothing to organize")
+
+    def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
+        plan, errors = Deriver(cfg, catalog, *create_backends(cfg)).organize(args.dry_run)
+        if args.dry_run:
+            for action in plan.actions:
+                print(f"{action.kind}  {action.src}  ->  {action.dst}")
+        metrics.update(
+            actions=len(plan.actions), missing=len(plan.missing), extra=len(plan.extra),
+            conflicts=len(plan.conflicts), errors=errors,
+        )  # fmt: skip
+        return 1 if errors else 0
+
+    return _tracked(cfg, run_id, "organize", {"dry_run": args.dry_run}, work)
+
+
+def cmd_verify(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
+        counts = verify_storage(cfg, catalog, create_backends(cfg)[0], requeue=args.requeue)
+        metrics["verify"] = dict(counts)
+        print(json.dumps(counts))
+        return 0 if counts.total() == counts["ok"] else 1
+
+    return _tracked(cfg, run_id, "verify", {"requeue": args.requeue}, work)
+
+
+def cmd_report(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    with _catalog(cfg) as catalog:
+        text = report_text(chat_summary(catalog, cfg.scope), args.format)
+    if args.output:
+        Path(args.output).write_text(f"{text}\n", "utf-8")
+    else:
+        print(text)
+    return 0
+
+
+def cmd_doctor(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    if args.infer_tz:
+        guess = guess_timezone(cfg)
+        if guess is None:
+            raise VkBackupError("the export does not contain enough information (is it a ZIP?)")
+        print(guess)
+        return 0
+    failed = False
+    for check in run_checks(cfg, offline=args.offline):
+        print(f"[{check.level:<4}] {check.name}: {redact(check.message)}")
+        failed |= check.level == "fail"
+    return 1 if failed else 0
+
+
+# -- argument parsing -------------------------------------------------------------------
+
+
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _kinds(text: str) -> list[str]:
+    kinds = [k.strip() for k in text.split(",") if k.strip()]
+    for kind in kinds:
+        if kind not in CATEGORIES:
+            raise argparse.ArgumentTypeError(f"{kind!r} is not one of {', '.join(CATEGORIES)}")
+    return kinds
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> Any:
+        self.print_usage(sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _Parser(
+        prog="vkbackup",
+        description="Back up the media from your own VK data export.",
+        epilog=EXIT_CODES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "-c", "--config", help=f"config file (default: $VKBACKUP_CONFIG or {DEFAULT_CONFIG_NAME})"
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="log every item")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    def add(name: str, func: Callable[..., int], text: str) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=text, description=text)
+        command.set_defaults(func=func)
+        return command
+
+    def add_queue_options(command: argparse.ArgumentParser) -> None:
+        command.add_argument(
+            "--session",
+            action="store_true",
+            help="also fetch items that need your logged-in VK session",
+        )
+        command.add_argument(
+            "--retry-failed",
+            action="store_true",
+            help="try everything again that is not stored yet",
+        )
+        command.add_argument("--kinds", type=_kinds, default=[], metavar="A,B",
+                             help=f"only these types: {', '.join(CATEGORIES)}")  # fmt: skip
+
+    init = add("init", cmd_init, "write a commented example config")
+    init.add_argument("--force", action="store_true", help="replace an existing file")
+    add("index", cmd_index, "read the export into the catalog")
+    add_queue_options(add("plan", cmd_plan, "show what fetch would do, without any request"))
+    add("status", cmd_status, "show progress by chat kind, type and status")
+    fetch = add("fetch", cmd_fetch, "download, store and verify; safe to interrupt and repeat")
+    add_queue_options(fetch)
+    fetch.add_argument("--limit", type=_positive, help="at most this many downloads")
+    fetch.add_argument("--max-minutes", type=float, help="stop after this time")
+    metadata = add("metadata", cmd_metadata, "create or update sidecars and enriched copies")
+    metadata.add_argument("--force", action="store_true", help="rewrite even if up to date")
+    metadata.add_argument("--limit", type=_positive, help="at most this many files")
+    organize = add("organize", cmd_organize, "move enriched copies to where the template says")
+    organize.add_argument("--dry-run", action="store_true", help="only print the plan")
+    verify = add("verify", cmd_verify, "read all stored originals and compare their hashes")
+    verify.add_argument("--requeue", action="store_true",
+                        help="fetch missing and damaged files again on the next run")  # fmt: skip
+    report = add("report", cmd_report, "per-chat summary")
+    report.add_argument("--format", choices=("table", "json", "csv"), default="table")
+    report.add_argument("-o", "--output", help="write to a file instead of the terminal")
+    doctor = add("doctor", cmd_doctor, "check config, export, tools, storage and session")
+    doctor.add_argument("--offline", action="store_true", help="skip storage and session checks")
+    doctor.add_argument("--infer-tz", action="store_true",
+                        help="print the timezone that the export suggests")  # fmt: skip
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "init":
+            return cmd_init(args)
+        path = Path(args.config or os.environ.get("VKBACKUP_CONFIG") or DEFAULT_CONFIG_NAME)
+        cfg = load_config(path.expanduser())
+        # Private, because the catalog lists chats and signed links.
+        cfg.state.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        run_id = new_run_id()
+        setup_logging(
+            cfg.logging,
+            run_id,
+            cfg.state.dir / "logs" / "events.jsonl",
+            verbose=args.verbose,
+        )
+        code: int = args.func(cfg, args, run_id)
+        return code
+    except VkBackupError as exc:
+        print(f"vkbackup: {redact(str(exc))}", file=sys.stderr)
+        if exc.exit_code == 2:
+            print("vkbackup: progress is saved; run the same command again later", file=sys.stderr)
+        return exc.exit_code
+    except KeyboardInterrupt:
+        print("vkbackup: interrupted; progress is saved", file=sys.stderr)
+        return 2
+    except BrokenPipeError:  # for example `vkbackup report | head`
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 1
+    finally:
+        close_logging()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

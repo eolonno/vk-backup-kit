@@ -1,0 +1,58 @@
+"""`vkbackup index`: read the export into the catalog."""
+
+from __future__ import annotations
+
+import logging
+from itertools import groupby
+
+from vkbackup.catalog import Catalog
+from vkbackup.config import Config
+from vkbackup.errors import ExportError
+from vkbackup.export import VkExport, conversation_kind, infer_timezone, open_export
+from vkbackup.logs import log_event
+
+log = logging.getLogger("vkbackup.index")
+
+
+def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
+    """Idempotent: running it again (also with a newer export) refreshes the catalog."""
+    with open_export(cfg.export_path) as source:
+        export = VkExport(source, cfg.tz, cfg.export.owner_name)
+        owner = export.owner
+        known = catalog.get_meta("owner_id")
+        if known is not None and known != str(owner.user_id):
+            raise ExportError(
+                "this state directory belongs to a different VK account; use another state.dir"
+            )
+        catalog.set_meta("owner_id", str(owner.user_id))
+
+        guess = infer_timezone(export)
+        if guess and guess != cfg.export.timezone:
+            log.info("export.timezone is %s; the archive suggests %s", cfg.export.timezone, guess)
+
+        titles = export.titles()
+        undated = 0
+        for number, (peer, pages) in enumerate(groupby(export.pages, key=lambda p: p[0]), 1):
+            kind = conversation_kind(peer, owner.user_id)
+            fallback = "Saved Messages" if kind == "self" else f"chat {peer}"
+            catalog.upsert_conversation(peer, kind, titles.get(peer) or fallback)
+            for _peer, _page, name in pages:
+                messages = export.messages(name)
+                undated += sum(m.ts_iso is None for m in messages)
+                catalog.add_messages(messages)
+            catalog.commit()
+            if number % cfg.logging.progress_every == 0:
+                log.info("indexed %d chats", number)
+    totals = catalog.totals()
+    if undated:
+        log.warning("%d messages have a date that could not be read", undated)
+    log_event(
+        log,
+        "index_done",
+        "indexed {conversations} chats, {messages} messages, {attachments} attachments".format(
+            **totals
+        ),
+        undated=undated,
+        **totals,
+    )
+    return totals

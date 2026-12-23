@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import zipfile
+from datetime import timedelta, timezone
+
+import pytest
+
+from tests import fake_export as fx
+from vkbackup.errors import ExportError
+from vkbackup.export import (
+    VkExport,
+    categorize,
+    classify_url,
+    conversation_kind,
+    infer_timezone,
+    open_export,
+    parse_timestamp,
+)
+
+TZ = timezone(timedelta(hours=3))
+
+
+@pytest.mark.parametrize(
+    ("text", "iso"),
+    [
+        ("Alice, at 8:21:08 pm on 17 Aug 2018", "2018-08-17T20:21:08+03:00"),
+        ("12:00:01 am on 1 Jan 2019", "2019-01-01T00:00:01+03:00"),
+        ("12:30:00 pm on 1 Jan 2019", "2019-01-01T12:30:00+03:00"),
+        ("Алиса, 17 авг 2018 в 20:21:08", "2018-08-17T20:21:08+03:00"),
+        ("3 мая 2018 в 9:05:00", "2018-05-03T09:05:00+03:00"),
+        ("8:00:00 am on 31 Feb 2018", None),
+        ("no date", None),
+    ],
+)
+def test_parse_timestamp(text, iso):
+    assert parse_timestamp(text, TZ)[1] == iso
+
+
+@pytest.mark.parametrize(
+    ("description", "url", "category", "kind"),
+    [
+        ("Photo", "https://sun9-1.userapi.com/x.jpg?size=1", "photo", "direct"),
+        ("Photo", "https://sun1.vkuserphoto.ru/x?size=1", "photo", "direct"),
+        ("Photo", "https://vk.ru/photo1_2", "photo", "vk_photo"),
+        ("Photo", "https://notuserapi.com/x", "photo", "external"),
+        ("File", "https://vk.com/doc-1_2?hash=x", "doc", "vk_doc"),
+        ("File", "https://psv4.userapi.com/audiomsg/x.ogg", "voice", "direct"),
+        ("Video", "https://vk.com/video-1_2", "video", "vk_video"),
+        ("Clip", "https://vk.com/clip-1_2", "video", "vk_video"),
+        ("Video", "https://vkvideo.ru/video-1_2", "video", "vk_video"),
+        ("Video", "https://vk.com/feed?z=video1_2", "video", "vk_video"),
+        ("Wall post", "https://vk.com/wall-1_2", "wall", "vk_page"),
+        ("Link", "https://example.org/a.jpg", "link", "external"),
+        ("Link", "http://[broken", "link", "external"),
+        ("3 attached messages", None, "forward", "none"),
+        ("Sticker", None, "sticker", "none"),
+        ("Фотография", None, "photo", "none"),
+        ("Something new", None, "other", "none"),
+    ],
+)
+def test_classification(description, url, category, kind):
+    assert categorize(description, url) == category
+    assert classify_url(url, category) == kind
+
+
+def test_conversation_kinds():
+    assert conversation_kind(1, 1) == "self"
+    assert conversation_kind(5, 1) == "dm"
+    assert conversation_kind(2_000_000_005, 1) == "group"
+    assert conversation_kind(-5, 1) == "community"
+
+
+def test_reads_the_whole_export(archive):
+    with open_export(archive) as source:
+        export = VkExport(source, TZ)
+        assert export.owner.user_id == fx.OWNER and export.owner.name == "Olga Owner"
+        assert export.titles()[fx.ALICE] == "Alice Example"
+        first, own, third = export.messages(f"messages/{fx.ALICE}/messages0.html")
+    assert (first.sender_id, first.sender_name, first.is_self) == (fx.ALICE, "Alice Example", False)
+    assert (own.sender_id, own.sender_name, own.is_self) == (fx.OWNER, "Olga Owner", True)
+    assert [a.ord for a in third.attachments] == [0, 1, 2, 3, 4]
+    assert [a.url_kind for a in third.attachments] == [
+        "vk_photo", "vk_doc", "vk_video", "none", "none",
+    ]  # fmt: skip
+
+
+def test_cp1251_community_sender_and_paging(tmp_path):
+    many = [fx.Msg(i, "8:00:00 am on 4 Mar 2019", sender=-5, name="Клуб") for i in range(120)]
+    path = fx.build(tmp_path / "x.zip", {-5: ("Клуб", many)})
+    with open_export(path) as source:
+        export = VkExport(source, TZ, owner_name="Custom")
+        assert export.owner.name == "Custom"
+        assert [p[1] for p in export.pages] == [0, 50, 100]
+        messages = [m for _, _, name in export.pages for m in export.messages(name)]
+    assert len({m.msg_id for m in messages}) == 120
+    assert messages[0].sender_id == -5 and messages[0].sender_name == "Клуб"
+
+
+def test_unpacked_folder_works_like_the_zip(archive, tmp_path):
+    folder = tmp_path / "unpacked"
+    zipfile.ZipFile(archive).extractall(folder)
+    with open_export(folder) as source:
+        export = VkExport(source, TZ)
+        assert export.titles()[-77] == "News"
+        assert infer_timezone(export) is None
+
+
+def test_infers_the_timezone(archive):
+    with open_export(archive) as source:
+        assert infer_timezone(VkExport(source, TZ)) == "UTC+03:00"
+
+
+def test_rejects_other_files(tmp_path):
+    with pytest.raises(ExportError, match="not found"):
+        open_export(tmp_path / "none.zip")
+    (tmp_path / "x.zip").write_text("no zip")
+    with pytest.raises(ExportError, match="cannot open"):
+        open_export(tmp_path / "x.zip")
+    (tmp_path / "dir").mkdir()
+    with pytest.raises(ExportError, match="no messages"):
+        VkExport(open_export(tmp_path / "dir"), TZ)

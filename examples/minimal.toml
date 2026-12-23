@@ -1,0 +1,7 @@
+# The least you need: everything else uses the defaults.
+
+[export]
+path = "Archive.zip"
+
+[storage.options]
+path = "backup"

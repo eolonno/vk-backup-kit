@@ -1,0 +1,376 @@
+"""Reading a VK personal data export (ZIP archive or unpacked directory)."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+import zipfile
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta, tzinfo
+from pathlib import Path
+from types import TracebackType
+from typing import Any
+from urllib.parse import urlsplit
+
+from lxml import etree
+from lxml import html as lhtml
+
+from vkbackup.errors import ExportError
+
+ENCODING = "cp1251"
+GROUP_PEER_BASE = 2_000_000_000
+_PAGE_RE = re.compile(r"^messages/(-?\d+)/messages(\d+)\.html$")
+
+_MONTHS = {
+    name: number
+    for number, names in enumerate(
+        (
+            "jan янв", "feb фев", "mar мар", "apr апр", "may май мая", "jun июн",
+            "jul июл", "aug авг", "sep сен", "oct окт", "nov ноя", "dec дек",
+        ),
+        start=1,
+    )
+    for name in names.split()
+}  # fmt: skip
+_TIME = r"(?P<h>\d{1,2}):(?P<m>\d\d)(?::(?P<s>\d\d))?(?:\s*(?P<ap>am|pm))?"
+_DATE = r"(?P<d>\d{1,2})\s+(?P<mon>[A-Za-zА-Яа-яё]{3,})\.?\s+(?P<y>\d{4})"
+_TS_RES = (
+    re.compile(rf"{_TIME}\s+on\s+{_DATE}", re.IGNORECASE),
+    re.compile(rf"{_DATE}\s+(?:в|at)\s+{_TIME}", re.IGNORECASE),
+)
+
+_CDN_SUFFIXES = (
+    ".userapi.com", ".vkuserphoto.ru", ".vkuserphoto.com", ".vkuser.net", ".vkuservideo.net",
+    ".vkuseraudio.net", ".vk-cdn.net", ".vk-cdn.me", ".vk.me", ".mycdn.me",
+)  # fmt: skip
+_VK_HOST_RE = re.compile(r"^(?:[\w-]+\.)*(?:vk\.com|vk\.ru|vkvideo\.ru|vkontakte\.ru)$")
+_MEDIA_PATH_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|ogg|mp3|mp4|webm)$", re.IGNORECASE)
+_OBJECT_RE = re.compile(r"(?:^/|[/=])(photo|video|clip|doc)-?\d+_\d+")
+
+_CATEGORY_PATTERNS = (
+    ("forward", r"attached message|forwarded|прикрепл\w+ сообщени|пересланн"),
+    ("photo", r"^photo|^фото"),
+    ("video", r"^video|^clip|^видео|^клип"),
+    ("voice", r"^voice|^голосов"),
+    ("audio", r"^audio|^аудио"),
+    ("doc", r"^file|^document|^файл|^документ"),
+    ("sticker", r"^sticker|^стикер"),
+    ("wall", r"^wall|^post|на стене"),
+    ("link", r"^link|^ссылка"),
+    ("call", r"call|звонок"),
+    ("gift", r"^gift|^подарок"),
+    ("poll", r"^poll|^опрос"),
+)
+
+
+@dataclass(slots=True)
+class Attachment:
+    ord: int
+    type: str  # description exactly as in the export, e.g. "Photo" or "2 attached messages"
+    category: str
+    url: str | None
+    url_kind: str
+
+
+@dataclass(slots=True)
+class Message:
+    peer_id: int
+    msg_id: str
+    ts_text: str | None
+    ts_iso: str | None
+    sender_id: int | None
+    sender_name: str | None
+    is_self: bool
+    attachments: list[Attachment] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class Owner:
+    user_id: int
+    name: str | None
+
+
+# -- classification ---------------------------------------------------------------------
+
+
+def categorize(type_text: str, url: str | None = None) -> str:
+    """Normalise the export's attachment description (English or Russian)."""
+    text = type_text.strip().lower()
+    category = next((c for c, pat in _CATEGORY_PATTERNS if re.search(pat, text)), "other")
+    if category in ("doc", "audio") and url and urlsplit(url).path.lower().endswith(".ogg"):
+        return "voice"
+    return category
+
+
+def classify_url(url: str | None, category: str = "other") -> str:
+    """direct | vk_photo | vk_video | vk_doc | vk_page | external | none."""
+    if not url:
+        return "none"
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return "external"
+    if parts.scheme not in ("http", "https"):
+        return "external"
+    if _VK_HOST_RE.match(host):
+        if match := _OBJECT_RE.search(f"{parts.path}?{parts.query}"):
+            kind = "video" if match[1] == "clip" else match[1]
+            return f"vk_{kind}"
+        return "direct" if _MEDIA_PATH_RE.search(parts.path) else "vk_page"
+    if category == "link":
+        return "external"
+    if host.endswith(_CDN_SUFFIXES):
+        return "direct"
+    if category in ("photo", "voice", "doc") and _MEDIA_PATH_RE.search(parts.path):
+        return "direct"
+    return "external"
+
+
+def conversation_kind(peer_id: int, own_id: int) -> str:
+    if peer_id == own_id:
+        return "self"
+    if peer_id >= GROUP_PEER_BASE:
+        return "group"
+    return "dm" if peer_id > 0 else "community"
+
+
+def parse_timestamp(text: str, tz: tzinfo) -> tuple[str | None, str | None]:
+    """(timestamp as written, ISO 8601 with offset) found in a message header."""
+    for pattern in _TS_RES:
+        if not (match := pattern.search(text)):
+            continue
+        month = _MONTHS.get(match["mon"][:3].lower())
+        hour = int(match["h"])
+        if match["ap"]:
+            hour = hour % 12 + (12 if match["ap"].lower() == "pm" else 0)
+        if month is None:
+            return match[0], None
+        try:
+            moment = datetime(
+                int(match["y"]), month, int(match["d"]),
+                hour, int(match["m"]), int(match["s"] or 0), tzinfo=tz,
+            )  # fmt: skip
+        except ValueError:
+            return match[0], None
+        return match[0], moment.isoformat()
+    return None, None
+
+
+# -- sources ----------------------------------------------------------------------------
+
+
+class ExportSource(ABC):
+    """Uniform access to export files by their path inside the archive."""
+
+    @abstractmethod
+    def names(self) -> list[str]: ...
+
+    @abstractmethod
+    def read(self, name: str) -> bytes: ...
+
+    def mtime(self, name: str) -> datetime | None:
+        """Naive local time stored for the entry, if the container records one."""
+        return None
+
+    def close(self) -> None:
+        return None
+
+    def __enter__(self) -> ExportSource:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+
+class ZipSource(ExportSource):
+    def __init__(self, path: Path) -> None:
+        self._zip = zipfile.ZipFile(path)
+
+    def names(self) -> list[str]:
+        return self._zip.namelist()
+
+    def read(self, name: str) -> bytes:
+        return self._zip.read(name)
+
+    def mtime(self, name: str) -> datetime | None:
+        try:
+            return datetime(*self._zip.getinfo(name).date_time)
+        except ValueError:
+            return None
+
+    def close(self) -> None:
+        self._zip.close()
+
+
+class DirectorySource(ExportSource):
+    def __init__(self, path: Path) -> None:
+        self._root = path
+
+    def names(self) -> list[str]:
+        return [p.relative_to(self._root).as_posix() for p in self._root.rglob("*") if p.is_file()]
+
+    def read(self, name: str) -> bytes:
+        try:
+            return (self._root / name).read_bytes()
+        except FileNotFoundError:
+            raise KeyError(name) from None
+
+
+def open_export(path: Path) -> ExportSource:
+    if path.is_dir():
+        return DirectorySource(path)
+    try:
+        return ZipSource(path)
+    except FileNotFoundError:
+        raise ExportError(f"export not found: {path}") from None
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ExportError(f"cannot open export {path}: {exc}") from exc
+
+
+# -- parsing ----------------------------------------------------------------------------
+
+
+def _text(node: Any) -> str:
+    return " ".join(node.text_content().split())
+
+
+class VkExport:
+    """Parser for the HTML pages of one export."""
+
+    def __init__(self, source: ExportSource, tz: tzinfo, owner_name: str = "") -> None:
+        self.source = source
+        self.tz = tz
+        found = [(m, n) for n in source.names() if (m := _PAGE_RE.match(n))]
+        self.pages = sorted((int(m[1]), int(m[2]), name) for m, name in found)
+        if not self.pages:
+            raise ExportError(
+                "no messages/<id>/messagesN.html pages found; is this a VK data export "
+                "that includes messages?"
+            )
+        self.owner = Owner(self._owner_id(), owner_name or self._profile_name())
+
+    def _html(self, name: str) -> Any:
+        text = self.source.read(name).decode(ENCODING, errors="replace")
+        try:
+            return lhtml.document_fromstring(text)
+        except (etree.ParserError, ValueError):  # an empty page
+            return lhtml.document_fromstring("<html><body></body></html>")
+
+    def _page_meta(self) -> Iterator[tuple[str, dict[str, Any]]]:
+        """The base64 JSON that VK embeds as <meta name="jd">."""
+        for _peer, _page, name in self.pages[:20]:
+            for content in self._html(name).xpath('//meta[@name="jd"]/@content'):
+                try:
+                    data = json.loads(base64.urlsafe_b64decode(content + "=" * (-len(content) % 4)))
+                except (ValueError, binascii.Error):
+                    continue
+                if isinstance(data, dict):
+                    yield name, data
+
+    def _owner_id(self) -> int:
+        for _name, data in self._page_meta():
+            if "user_id" in data:
+                return int(data["user_id"])
+        raise ExportError("cannot find the account id in the export (no usable 'jd' metadata)")
+
+    def _profile_name(self) -> str | None:
+        try:
+            page = self._html("profile/page-info.html")
+        except KeyError:
+            return None
+        for item in page.xpath('//div[@class="item"]'):
+            label = item.xpath('./div[@class="item__tertiary"]')
+            if label and _text(label[0]).lower() in ("full name", "полное имя"):
+                values = item.xpath("./div[not(@class)]")
+                if values and _text(values[0]):
+                    return _text(values[0])
+        return None
+
+    def titles(self) -> dict[int, str]:
+        """Chat titles from the message index; chats without one are absent."""
+        try:
+            page = self._html("messages/index-messages.html")
+        except KeyError:
+            return {}
+        out: dict[int, str] = {}
+        for link in page.xpath("//a[@href]"):
+            match = re.match(r"^(-?\d+)/messages\d+\.html$", link.get("href").strip())
+            if match and _text(link):
+                out.setdefault(int(match[1]), _text(link))
+        return out
+
+    def messages(self, name: str) -> list[Message]:
+        """All messages on one page."""
+        match = _PAGE_RE.match(name)
+        if match is None:
+            raise ValueError(f"not a message page: {name}")
+        peer_id = int(match[1])
+        nodes = self._html(name).xpath('//div[@class="message"][@data-id]')
+        return [self._message(peer_id, node) for node in nodes]
+
+    def _message(self, peer_id: int, node: Any) -> Message:
+        header = node.find("div")
+        ts_text = ts_iso = sender_name = None
+        sender_id: int | None = None
+        if header is not None:
+            ts_text, ts_iso = parse_timestamp(_text(header), self.tz)
+            sender_id, sender_name = self._sender(header)
+        message = Message(
+            peer_id=peer_id,
+            msg_id=node.get("data-id"),
+            ts_text=ts_text,
+            ts_iso=ts_iso,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            is_self=sender_id == self.owner.user_id,
+        )
+        for ordinal, att in enumerate(node.xpath('.//div[@class="attachment"]')):
+            description = att.xpath('.//div[@class="attachment__description"]')
+            type_text = _text(description[0]) if description else ""
+            url = next((u.strip() for u in att.xpath(".//a/@href") if u.strip()), None)
+            category = categorize(type_text, url)
+            message.attachments.append(
+                Attachment(ordinal, type_text, category, url, classify_url(url, category))
+            )
+        return message
+
+    def _sender(self, header: Any) -> tuple[int | None, str | None]:
+        for link in header.xpath("./a[@href]"):
+            if match := re.search(r"/(id|club|public|event)(\d+)/?$", link.get("href")):
+                number = int(match[2])
+                return number if match[1] == "id" else -number, _text(link) or None
+        lead = (header.text or "").strip()
+        first = lead.split(",")[0].strip()
+        if first in ("You", "Вы"):  # how the export renders the owner's own messages
+            return self.owner.user_id, self.owner.name or first
+        return None, first or None
+
+
+def infer_timezone(export: VkExport) -> str | None:
+    """Guess the export's UTC offset, e.g. 'UTC+03:00'.
+
+    Pages embed the generation time as a Unix timestamp, while ZIP entries carry the
+    generating server's wall clock. Their difference is the offset.
+    """
+    for name, data in export._page_meta():
+        mtime, current = export.source.mtime(name), data.get("time_current")
+        if mtime is None or not isinstance(current, int | float) or mtime.year <= 1980:
+            continue
+        diff = mtime - datetime.fromtimestamp(current, UTC).replace(tzinfo=None)
+        half_hours = round(diff / timedelta(minutes=30))
+        if abs(half_hours) > 28:
+            continue
+        sign = "-" if half_hours < 0 else "+"
+        hours, half = divmod(abs(half_hours), 2)
+        return f"UTC{sign}{hours:02d}:{half * 30:02d}"
+    return None

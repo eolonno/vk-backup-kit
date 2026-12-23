@@ -1,0 +1,102 @@
+# vk-backup-kit configuration. Lines that start with "# " and a key show the default.
+# Relative paths are resolved against the folder of this file.
+# Full reference: https://github.com/eolonno/vk-backup-kit/blob/main/docs/configuration.md
+
+[export]
+# The data export you downloaded from VK: the ZIP file or an unpacked folder.
+path = "Archive.zip"
+# VK writes message times without a timezone. `vkbackup doctor --infer-tz` can guess it.
+timezone = "UTC+03:00"
+# Your name for messages the export shows as "You". Default: taken from the export's profile.
+# owner_name = ""
+
+[state]
+# Catalog, logs, run metrics and the temporary spool. Private: it lists your chats and links.
+dir = "state"
+
+[scope]
+# chat_kinds = ["dm", "self", "group", "community"]
+# Chats by id or by title pattern (* and ? work, case does not matter).
+# include_chats = ["Family*", 2000000001]
+# exclude_chats = []
+# Any of: photo, video, doc, voice, audio, sticker, wall, link, forward, call, gift, poll, other.
+# Empty means all of them.
+# attachment_types = []
+# own_uploads_only = false
+# date_from = 2015-01-01
+# date_to = 2025-12-31
+
+[fetch]
+# One request at a time, always. The defaults are slow on purpose: keep your account safe.
+# interval_s = 1.0
+# jitter_s = 1.0
+# per_host_interval_s = 3.0
+# max_attempts = 4
+# base_backoff_s = 10.0
+# max_backoff_s = 300.0
+# max_retry_after_s = 900.0
+# Pause the run (exit code 2) after this many bad responses in a row:
+# breaker_throttles = 3
+# breaker_errors = 15
+# breaker_denied = 15
+# timeout_s = 30.0
+# Skip files larger than this. 0 means no limit.
+# max_file_mb = 0
+
+[fetch.session]
+# Needed for `fetch --session` only: documents, videos and photos without a direct link.
+# Use one of the two. Run on the same public IP address as the browser you logged in with.
+# cookies_file = "cookies.txt"
+# browser = "firefox"
+# profile = ""
+# interval_s = 5.0
+# jitter_s = 5.0
+
+[storage]
+# "local", "rclone", or the name of a plugin.
+backend = "local"
+# Variables: {sha256} {sha2} {sha8} {ext}
+# layout = "objects/sha256/{sha2}/{sha256}.{ext}"
+# Upload whenever this much is waiting on the local disk.
+# spool_mb = 200
+
+[storage.options]
+# For "local":
+path = "backup"
+# For "rclone":
+# remote = "myremote:Backups/VK"
+# config = "~/.config/rclone/rclone.conf"
+# binary = "rclone"
+# extra_args = []
+# transfers = 4
+# verify_server_copy = "hash"
+
+[metadata]
+# Write <file>.xmp next to each original: chat, sender, message id, time.
+# sidecars = true
+
+[enriched]
+# Extra copies with the date and description embedded, sorted into folders for browsing.
+enabled = false
+# Default: the same backend as [storage]. Set options below if you choose another one.
+# backend = ""
+# prefix = "enriched"
+# Variables: {chat_group} {chat_kind} {chat_title} {chat_id} {year} {month} {date}
+#            {sender_name} {msg_id} {ord} {sha256} {sha2} {sha8} {ext}
+# template = "{chat_group}/{sha256}.{ext}"
+# kinds = ["photo", "video"]
+# Skip larger files. 0 means no limit.
+# max_mb = 2048
+
+# [enriched.options]
+# path = "/mnt/photos/VK"
+
+[logging]
+# level = "INFO"
+# "human" (uses rich if installed), "plain" or "json".
+# console = "human"
+# Default: <state.dir>/logs/events.jsonl
+# json_file = "events.jsonl"
+# Copy of the latest run's metrics, for monitoring.
+# metrics_file = "metrics.json"
+# progress_every = 50

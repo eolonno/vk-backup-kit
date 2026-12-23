@@ -1,0 +1,483 @@
+"""SQLite catalog: what the export references, what happened to it, where it is stored."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterable, Iterator, Sequence
+from datetime import date
+from fnmatch import fnmatchcase
+from pathlib import Path
+from typing import Any
+
+from vkbackup.config import ScopeConfig
+from vkbackup.errors import VkBackupError
+from vkbackup.export import Message
+from vkbackup.models import AttachmentRef, Occurrence, Status, StoredFile
+from vkbackup.util import now_iso
+
+SCHEMA_VERSION = 1
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS conversations(
+    peer_id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages(
+    peer_id INTEGER NOT NULL,
+    msg_id TEXT NOT NULL,
+    sender_id INTEGER,
+    sender_name TEXT,
+    is_self INTEGER NOT NULL DEFAULT 0,
+    ts_text TEXT,
+    ts_iso TEXT,
+    PRIMARY KEY(peer_id, msg_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS attachments(
+    att_id INTEGER PRIMARY KEY,
+    peer_id INTEGER NOT NULL,
+    msg_id TEXT NOT NULL,
+    ord INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    category TEXT NOT NULL,
+    url TEXT,
+    url_kind TEXT NOT NULL,
+    UNIQUE(peer_id, msg_id, ord)
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_url ON attachments(url) WHERE url IS NOT NULL;
+CREATE TABLE IF NOT EXISTS files(
+    sha256 TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    ext TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    capture_iso TEXT
+);
+CREATE TABLE IF NOT EXISTS results(
+    att_id INTEGER PRIMARY KEY REFERENCES attachments(att_id),
+    status TEXT NOT NULL,
+    sha256 TEXT,
+    http_status INTEGER,
+    detail TEXT NOT NULL DEFAULT '',
+    run_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_results_sha ON results(sha256) WHERE sha256 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_results_status ON results(status);
+CREATE TABLE IF NOT EXISTS stored(
+    sha256 TEXT NOT NULL,
+    backend TEXT NOT NULL,
+    path TEXT NOT NULL,
+    stored_at TEXT NOT NULL,
+    PRIMARY KEY(sha256, backend)
+);
+CREATE TABLE IF NOT EXISTS sidecars(
+    sha256 TEXT NOT NULL,
+    backend TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY(sha256, backend)
+);
+CREATE TABLE IF NOT EXISTS enriched(
+    backend TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    content_sha256 TEXT,
+    digest TEXT,
+    PRIMARY KEY(backend, path)
+);
+CREATE INDEX IF NOT EXISTS idx_enriched_sha ON enriched(sha256);
+CREATE TABLE IF NOT EXISTS runs(
+    run_id TEXT PRIMARY KEY,
+    command TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    params TEXT NOT NULL
+);
+"""
+
+_JOIN = """
+    FROM attachments a
+    JOIN messages m ON m.peer_id = a.peer_id AND m.msg_id = a.msg_id
+    JOIN conversations c ON c.peer_id = a.peer_id
+    LEFT JOIN results r ON r.att_id = a.att_id
+"""
+
+
+def _marks(values: Sequence[object]) -> str:
+    return ",".join("?" * len(values))
+
+
+class Catalog:
+    """Thin, typed wrapper around the database. Used by one process at a time."""
+
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode = WAL")
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            self.db.close()
+            raise VkBackupError(f"{path} was created by a newer version of vkbackup")
+        self.db.executescript(SCHEMA)
+        self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self.db.commit()
+
+    def close(self) -> None:
+        self.db.close()
+
+    def commit(self) -> None:
+        self.db.commit()
+
+    # -- meta and runs ------------------------------------------------------------------
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES(?, ?)", (key, value))
+
+    def get_meta(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def start_run(self, run_id: str, command: str, params: dict[str, Any]) -> None:
+        self.db.execute(
+            "INSERT INTO runs VALUES(?, ?, ?, NULL, 'running', ?)",
+            (run_id, command, now_iso(), json.dumps(params, default=str)),
+        )
+        self.commit()
+
+    def finish_run(self, run_id: str, status: str) -> None:
+        self.db.execute(
+            "UPDATE runs SET status = ?, finished_at = ? WHERE run_id = ?",
+            (status, now_iso(), run_id),
+        )
+        self.commit()
+
+    # -- indexing -----------------------------------------------------------------------
+
+    def upsert_conversation(self, peer_id: int, kind: str, title: str) -> None:
+        self.db.execute(
+            "INSERT INTO conversations VALUES(?, ?, ?) ON CONFLICT(peer_id)"
+            " DO UPDATE SET kind = excluded.kind, title = excluded.title",
+            (peer_id, kind, title),
+        )
+
+    def add_messages(self, messages: Sequence[Message]) -> None:
+        """Insert or refresh. A newer export brings fresh links for the same attachments."""
+        self.db.executemany(
+            "INSERT INTO messages VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, msg_id)"
+            " DO UPDATE SET sender_id = excluded.sender_id, sender_name = excluded.sender_name,"
+            " is_self = excluded.is_self, ts_text = excluded.ts_text, ts_iso = excluded.ts_iso",
+            [
+                (m.peer_id, m.msg_id, m.sender_id, m.sender_name, m.is_self, m.ts_text, m.ts_iso)
+                for m in messages
+            ],
+        )
+        self.db.executemany(
+            "INSERT INTO attachments(peer_id, msg_id, ord, type, category, url, url_kind)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, msg_id, ord)"
+            " DO UPDATE SET type = excluded.type, category = excluded.category,"
+            " url = excluded.url, url_kind = excluded.url_kind",
+            [
+                (m.peer_id, m.msg_id, a.ord, a.type, a.category, a.url, a.url_kind)
+                for m in messages
+                for a in m.attachments
+            ],
+        )
+
+    def totals(self) -> dict[str, int]:
+        return {
+            table: self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("conversations", "messages", "attachments")
+        }
+
+    def conversations(self) -> list[tuple[int, str, str]]:
+        """(peer_id, title, kind)"""
+        rows = self.db.execute("SELECT peer_id, title, kind FROM conversations ORDER BY peer_id")
+        return [tuple(r) for r in rows]
+
+    # -- scope --------------------------------------------------------------------------
+
+    def _scope_sql(self, scope: ScopeConfig) -> tuple[str, list[Any]]:
+        """WHERE clause for the configured scope (chats go through a temporary table)."""
+
+        def matches(rules: Iterable[int | str], peer: int, title: str) -> bool:
+            return any(
+                rule == peer
+                if isinstance(rule, int)
+                else fnmatchcase(title.casefold(), rule.casefold())
+                for rule in rules
+            )
+
+        chats = [
+            (peer,)
+            for peer, title, kind in self.conversations()
+            if kind in scope.chat_kinds
+            and (not scope.include_chats or matches(scope.include_chats, peer, title))
+            and not matches(scope.exclude_chats, peer, title)
+        ]
+        self.db.execute("CREATE TEMP TABLE IF NOT EXISTS scope_chats(peer_id INTEGER PRIMARY KEY)")
+        self.db.execute("DELETE FROM scope_chats")
+        self.db.executemany("INSERT INTO scope_chats VALUES(?)", chats)
+
+        clauses = ["a.peer_id IN (SELECT peer_id FROM scope_chats)"]
+        params: list[Any] = []
+        if scope.attachment_types:
+            clauses.append(f"a.category IN ({_marks(scope.attachment_types)})")
+            params += scope.attachment_types
+        if scope.own_uploads_only:
+            clauses.append("m.is_self = 1")
+        bounds: tuple[tuple[date | None, str], ...] = (
+            (scope.date_from, ">="),
+            (scope.date_to, "<="),
+        )
+        for bound, operator in bounds:
+            if bound:
+                clauses.append(f"substr(m.ts_iso, 1, 10) {operator} ?")
+                params.append(bound.isoformat())
+        return " AND ".join(clauses), params
+
+    # -- fetching -----------------------------------------------------------------------
+
+    def queue(
+        self,
+        scope: ScopeConfig,
+        *,
+        session: bool = False,
+        retry_failed: bool = False,
+        kinds: Sequence[str] = (),
+    ) -> list[AttachmentRef]:
+        """Attachments that still need work, in a safe order.
+
+        Known-bad items come last, least-tried first, so that a resumed run neither trips
+        the circuit breaker right away nor keeps retrying the same few. Among new items the
+        owner's own uploads come first.
+        """
+        done = {Status.VERIFIED, Status.SPOOLED}
+        if not retry_failed:
+            done |= set(Status) - {Status.RETRYABLE}
+        if session:
+            done.discard(Status.AUTH_REQUIRED)
+        where, params = self._scope_sql(scope)
+        if kinds:
+            where += f" AND a.category IN ({_marks(kinds)})"
+            params += kinds
+        skip = sorted(done)
+        rows = self.db.execute(
+            "SELECT a.att_id, a.peer_id, a.msg_id, a.ord, a.type, a.category, a.url, a.url_kind"
+            f" {_JOIN} WHERE {where} AND (r.status IS NULL OR r.status NOT IN ({_marks(skip)}))"
+            " ORDER BY a.url_kind <> 'none', COALESCE(r.status, '') = 'retryable',"
+            " COALESCE(r.attempt, 0), m.is_self DESC, a.att_id",
+            (*params, *skip),
+        )
+        return [AttachmentRef(*r) for r in rows]
+
+    def record(
+        self,
+        att_id: int,
+        status: Status,
+        run_id: str,
+        *,
+        sha256: str | None = None,
+        http_status: int | None = None,
+        detail: str = "",
+    ) -> None:
+        self.db.execute(
+            "INSERT INTO results(att_id, status, sha256, http_status, detail, run_id, updated_at)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(att_id) DO UPDATE SET"
+            " status = excluded.status, sha256 = excluded.sha256,"
+            " http_status = excluded.http_status, detail = excluded.detail,"
+            " run_id = excluded.run_id, attempt = results.attempt + 1,"
+            " updated_at = excluded.updated_at",
+            (att_id, status, sha256, http_status, detail, run_id, now_iso()),
+        )
+
+    def add_file(
+        self, sha256: str, size: int, ext: str, media_type: str, capture_iso: str | None
+    ) -> None:
+        self.db.execute(
+            "INSERT OR IGNORE INTO files VALUES(?, ?, ?, ?, ?)",
+            (sha256, size, ext, media_type, capture_iso),
+        )
+
+    def file_ext(self, sha256: str) -> str | None:
+        row = self.db.execute("SELECT ext FROM files WHERE sha256 = ?", (sha256,)).fetchone()
+        return row[0] if row else None
+
+    def verified_sha_for_url(self, url: str) -> str | None:
+        """A verified (or spooled) file that came from exactly the same link."""
+        row = self.db.execute(
+            "SELECT r.sha256 FROM attachments a JOIN results r ON r.att_id = a.att_id"
+            " WHERE a.url = ? AND r.sha256 IS NOT NULL LIMIT 1",
+            (url,),
+        ).fetchone()
+        return row[0] if row else None
+
+    def spooled(self) -> list[tuple[str, str]]:
+        """(sha256, ext) of downloaded files whose upload is not confirmed yet."""
+        rows = self.db.execute(
+            "SELECT DISTINCT f.sha256, f.ext FROM results r JOIN files f ON f.sha256 = r.sha256"
+            " WHERE r.status = ?",
+            (Status.SPOOLED,),
+        )
+        return [tuple(r) for r in rows]
+
+    def forget_spooled(self, sha256: str) -> None:
+        """The spool copy is gone or damaged: queue its attachments again."""
+        self.db.execute(
+            "DELETE FROM results WHERE sha256 = ? AND status = ?", (sha256, Status.SPOOLED)
+        )
+
+    def mark_stored(self, sha256: str, backend: str, path: str) -> None:
+        """Called only after a successful read-back."""
+        self.db.execute(
+            "INSERT OR REPLACE INTO stored VALUES(?, ?, ?, ?)", (sha256, backend, path, now_iso())
+        )
+        self.db.execute(
+            "UPDATE results SET status = ?, updated_at = ? WHERE sha256 = ? AND status = ?",
+            (Status.VERIFIED, now_iso(), sha256, Status.SPOOLED),
+        )
+
+    def is_stored(self, sha256: str, backend: str) -> bool:
+        query = "SELECT 1 FROM stored WHERE sha256 = ? AND backend = ?"
+        return self.db.execute(query, (sha256, backend)).fetchone() is not None
+
+    def requeue(self, sha256: str, backend: str) -> None:
+        """The stored copy is missing or damaged: fetch the file again."""
+        self.db.execute("DELETE FROM stored WHERE sha256 = ? AND backend = ?", (sha256, backend))
+        self.db.execute("DELETE FROM results WHERE sha256 = ?", (sha256,))
+
+    # -- stored files -------------------------------------------------------------------
+
+    def _pick(self, column: str, shas: Iterable[str] | None) -> str:
+        """SQL condition that restricts ``column`` to ``shas`` (None: no restriction)."""
+        if shas is None:
+            return "1"
+        self.db.execute("CREATE TEMP TABLE IF NOT EXISTS picked(sha256 TEXT PRIMARY KEY)")
+        self.db.execute("DELETE FROM picked")
+        self.db.executemany("INSERT OR IGNORE INTO picked VALUES(?)", [(s,) for s in shas])
+        return f"{column} IN (SELECT sha256 FROM picked)"
+
+    def stored_files(self, backend: str, shas: Iterable[str] | None = None) -> list[StoredFile]:
+        rows = self.db.execute(
+            "SELECT f.sha256, f.size, f.ext, f.media_type, f.capture_iso, s.path"
+            " FROM stored s JOIN files f ON f.sha256 = s.sha256"
+            f" WHERE s.backend = ? AND {self._pick('f.sha256', shas)} ORDER BY f.sha256",
+            (backend,),
+        )
+        return [StoredFile(*r) for r in rows]
+
+    def known_files(self) -> list[tuple[str, str]]:
+        """(sha256, ext) of every file that some backend holds."""
+        rows = self.db.execute(
+            "SELECT sha256, ext FROM files WHERE sha256 IN (SELECT sha256 FROM stored)"
+            " ORDER BY sha256"
+        )
+        return [tuple(r) for r in rows]
+
+    def count_only_elsewhere(self, backend: str) -> int:
+        """Files stored in some other backend but not in this one."""
+        row = self.db.execute(
+            "SELECT COUNT(DISTINCT sha256) FROM stored"
+            " WHERE sha256 NOT IN (SELECT sha256 FROM stored WHERE backend = ?)",
+            (backend,),
+        ).fetchone()
+        return int(row[0])
+
+    def occurrences(
+        self, shas: Iterable[str] | None = None
+    ) -> Iterator[tuple[str, tuple[Occurrence, ...]]]:
+        """Every verified file with all places it was posted, earliest first."""
+        rows = self.db.execute(
+            "SELECT a.att_id, r.sha256, a.peer_id, a.msg_id, a.ord, m.ts_text, m.ts_iso,"
+            " m.sender_id, m.sender_name, c.title, c.kind"
+            f" {_JOIN} WHERE r.status = ? AND {self._pick('r.sha256', shas)}"
+            " ORDER BY r.sha256, m.ts_iso IS NULL, m.ts_iso, a.att_id",
+            (Status.VERIFIED,),
+        )
+        group: list[Occurrence] = []
+        for row in rows:
+            occ = Occurrence(*row)
+            if group and group[0].sha256 != occ.sha256:
+                yield group[0].sha256, tuple(group)
+                group = []
+            group.append(occ)
+        if group:
+            yield group[0].sha256, tuple(group)
+
+    def sidecar_digests(self, backend: str) -> dict[str, str]:
+        rows = self.db.execute("SELECT sha256, digest FROM sidecars WHERE backend = ?", (backend,))
+        return {r[0]: r[1] for r in rows}
+
+    def set_sidecar(self, sha256: str, backend: str, digest: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO sidecars VALUES(?, ?, ?)", (sha256, backend, digest)
+        )
+
+    def enriched_rows(self, backend: str) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT path, sha256, content_sha256, digest FROM enriched WHERE backend = ?",
+            (backend,),
+        ).fetchall()
+
+    def set_enriched(
+        self, backend: str, path: str, sha256: str, content: str | None, digest: str | None
+    ) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO enriched VALUES(?, ?, ?, ?, ?)",
+            (backend, path, sha256, content, digest),
+        )
+
+    def drop_enriched(self, backend: str, path: str) -> None:
+        self.db.execute("DELETE FROM enriched WHERE backend = ? AND path = ?", (backend, path))
+
+    # -- reporting ----------------------------------------------------------------------
+
+    def status_counts(self, scope: ScopeConfig) -> list[tuple[str, str, str, int]]:
+        """(chat kind, category, status or 'pending', count) within the scope."""
+        where, params = self._scope_sql(scope)
+        rows = self.db.execute(
+            f"SELECT c.kind, a.category, COALESCE(r.status, 'pending'), COUNT(*) {_JOIN}"
+            f" WHERE {where} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
+            params,
+        )
+        return [tuple(r) for r in rows]
+
+    def chat_status_counts(self, scope: ScopeConfig) -> list[tuple[int, str, str, str, int]]:
+        """(peer_id, title, kind, status or 'pending', count) within the scope."""
+        where, params = self._scope_sql(scope)
+        rows = self.db.execute(
+            f"SELECT c.peer_id, c.title, c.kind, COALESCE(r.status, 'pending'), COUNT(*) {_JOIN}"
+            f" WHERE {where} GROUP BY 1, 4 ORDER BY 1, 4",
+            params,
+        )
+        return [tuple(r) for r in rows]
+
+    def chat_bytes(self, scope: ScopeConfig) -> dict[int, tuple[int, int]]:
+        """peer_id -> (unique files, unique bytes) within the scope."""
+        where, params = self._scope_sql(scope)
+        rows = self.db.execute(
+            "SELECT peer_id, COUNT(*), SUM(size) FROM ("
+            f" SELECT DISTINCT a.peer_id, r.sha256, f.size {_JOIN}"
+            f" JOIN files f ON f.sha256 = r.sha256 WHERE {where} AND r.status = 'verified')"
+            " GROUP BY peer_id",
+            params,
+        )
+        return {r[0]: (r[1], r[2]) for r in rows}
+
+    def unique_totals(self) -> tuple[int, int]:
+        """(files, bytes) over everything stored."""
+        row = self.db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files"
+            " WHERE sha256 IN (SELECT sha256 FROM stored)"
+        ).fetchone()
+        return row[0], row[1]
+
+    def recent_runs(self, limit: int = 5) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT run_id, command, started_at, finished_at, status FROM runs"
+            " ORDER BY started_at DESC, run_id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()

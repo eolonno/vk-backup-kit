@@ -1,0 +1,28 @@
+# Private data: never commit any of this
+/state/
+/backup/
+/vkbackup.toml
+*.sqlite
+*.sqlite-*
+cookies*
+*.zip
+.env
+.env.*
+rclone.conf
+
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
+.coverage
+htmlcov/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Editors and systems
+.idea/
+.vscode/
+.DS_Store

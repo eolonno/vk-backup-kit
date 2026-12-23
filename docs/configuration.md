@@ -1,0 +1,183 @@
+# Configuration reference
+
+The configuration is a TOML file. `vkbackup init` writes a commented example. The file is found in
+this order: the `--config` option, the `VKBACKUP_CONFIG` environment variable, `vkbackup.toml` in the
+current folder.
+
+Relative paths are resolved against the folder of the config file, and `~` works. Unknown keys are
+errors, and every message names the key. `vkbackup doctor` checks the rest.
+
+## `[export]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `path` | required | The archive from VK: the ZIP file or an unpacked folder |
+| `timezone` | `"UTC+03:00"` | Time zone of the message times: `UTC+03:00` or a name like `Europe/Berlin` |
+| `owner_name` | from the export | Your name for messages that the export shows as "You" |
+
+The export does not say which time zone it uses. `vkbackup doctor --infer-tz` compares a timestamp
+inside the pages with the file times in the ZIP and prints the offset. If you change the time zone
+later, run `index` and then `metadata` again.
+
+## `[state]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dir` | `"state"` | Folder for the catalog, logs, run metrics and the spool |
+
+Keep this folder private. The catalog contains names, chat titles and signed links.
+
+## `[scope]`
+
+Limits what `plan`, `fetch`, `status` and `report` consider. All conditions must match.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `chat_kinds` | all | Any of `dm`, `self` (Saved Messages), `group`, `community` |
+| `include_chats` | `[]` (all) | Chat ids (numbers) or title patterns (strings, `*` and `?` work) |
+| `exclude_chats` | `[]` | The same, but skips the chats |
+| `attachment_types` | `[]` (all) | `photo`, `video`, `doc`, `voice`, `audio`, `sticker`, `wall`, `link`, `forward`, `call`, `gift`, `poll`, `other` |
+| `own_uploads_only` | `false` | Only attachments from messages you sent |
+| `date_from`, `date_to` | none | Dates such as `2020-01-31`, both inclusive |
+
+`vkbackup report` lists the ids of all chats with `--format json`.
+
+## `[fetch]`
+
+There is always only one request at a time. Times are in seconds.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `interval_s` | `1.0` | Pause between requests |
+| `jitter_s` | `1.0` | Extra random pause, from 0 up to this value |
+| `per_host_interval_s` | `3.0` | Pause between requests to the same host |
+| `max_attempts` | `4` | Attempts per file within a run |
+| `base_backoff_s` | `10.0` | First pause after an error; doubles with every attempt |
+| `max_backoff_s` | `300.0` | Longest pause after an error |
+| `max_retry_after_s` | `900.0` | If the server asks to wait longer than this, the run pauses |
+| `breaker_throttles` | `3` | Pause the run after this many "too many requests" replies in a row |
+| `breaker_errors` | `15` | The same for server and connection errors |
+| `breaker_denied` | `15` | The same for "access denied" replies |
+| `timeout_s` | `30.0` | Network timeout |
+| `max_file_mb` | `0` | Skip larger files; `0` means no limit |
+| `user_agent` | identifies this tool | User agent of requests without a login |
+
+### `[fetch.session]`
+
+Used by `fetch --session` only.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `cookies_file` | none | Cookies in Netscape format (`cookies.txt`) |
+| `browser` | none | Read cookies from this browser instead, such as `firefox` or `chrome`; needs the `browser` extra |
+| `profile` | default profile | Browser profile name or path |
+| `interval_s` | `5.0` | Pause between requests with your session |
+| `jitter_s` | `5.0` | Extra random pause |
+| `user_agent` | a Firefox version | Best set to the user agent of the browser the cookies come from |
+
+The other `[fetch]` limits apply to the session as well.
+
+## `[storage]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `backend` | `"local"` | `local`, `rclone` or the name of a [plugin](extending.md) |
+| `layout` | `"objects/sha256/{sha2}/{sha256}.{ext}"` | Path of originals; must contain `{sha256}` |
+| `spool_mb` | `200` | Upload whenever this much has been downloaded |
+| `options` | | Table with the options of the backend, see below |
+
+Variables for `layout`: `{sha256}`, `{sha2}` (first two characters), `{sha8}` (first eight), `{ext}`.
+Choose the layout before the first run: files that are already stored are not moved.
+
+### Options for `local`
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `path` | required | Target folder; created if necessary |
+
+### Options for `rclone`
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `remote` | required | Remote and folder, such as `myremote:Backups/VK` |
+| `config` | rclone's default | Path of the rclone config file |
+| `binary` | `"rclone"` | Name or path of the program |
+| `extra_args` | `[]` | More arguments for every call, such as `["--bwlimit", "2M"]` |
+| `transfers` | `4` | Parallel uploads of small files; large files go one at a time |
+| `verify_server_copy` | `"hash"` | How to check copies made on the server. `"hash"` downloads the copy to compare it; `"size"` compares only the size |
+
+Uploads are always verified by reading them back. `verify_server_copy` only concerns enriched files
+that the server copies between folders.
+
+## `[metadata]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sidecars` | `true` | Write `<file>.xmp` next to each original |
+
+## `[enriched]`
+
+Enriched files are copies with the date and a description embedded. Originals are never changed.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Create enriched copies |
+| `backend` | same as `[storage]` | Store them in a different backend |
+| `options` | | Options for that backend; only used together with `backend` |
+| `prefix` | `"enriched"` | Folder for all enriched copies |
+| `template` | `"{chat_group}/{sha256}.{ext}"` | Path below the prefix |
+| `kinds` | `["photo", "video"]` | What to copy. Built in: JPEG photos and mp4, mov, m4v, webm and mkv videos |
+| `max_mb` | `2048` | Skip larger files; `0` means no limit |
+
+Variables for `template`:
+
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `{chat_group}` | `Hiking club` | Title of a group or community; `DMs and Saved Messages` for private chats |
+| `{chat_title}` | `Alice Example` | Title of any chat |
+| `{chat_kind}` | `dm` | `dm`, `self`, `group` or `community` |
+| `{chat_id}` | `2000000001` | Id of the chat |
+| `{year}`, `{month}`, `{date}` | `2019`, `03`, `2019-03-04` | When the message was sent; `unknown` if there is no date |
+| `{sender_name}` | `Alice Example` | Who sent it |
+| `{msg_id}`, `{ord}` | `1234`, `0` | Message id and position within the message |
+| `{sha256}`, `{sha2}`, `{sha8}` | | Hash of the original, or its first characters |
+| `{ext}` | `jpg` | Extension; the template must end with `.{ext}` |
+
+Rules:
+
+- Characters that are not allowed in file names become `_`, and long names are shortened.
+- Chats with the same title get their id added: `Team (2000000001)`.
+- A file posted in several chats gets one copy per chat, placed by its first message there.
+- If two files would get the same path, one of them gets its hash added.
+- After changing the template or prefix, run `vkbackup organize`. It moves and copies, but never
+  deletes. If you change the prefix, the copies below the old one stay, and `metadata` creates new
+  ones.
+
+An enriched video needs free space for a temporary copy in the state folder, twice the size of the
+file if the storage is remote.
+
+## `[logging]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `level` | `"INFO"` | Console level: `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `console` | `"human"` | `human` (uses `rich` if installed), `plain` or `json` |
+| `json_file` | `<state>/logs/events.jsonl` | Log with one JSON object per line |
+| `metrics_file` | none | Also write the metrics of the latest run here, for monitoring |
+| `progress_every` | `50` | Items between two progress lines |
+
+URLs are reduced to their host, and cookies and tokens are removed, before anything is logged.
+Metrics of every run are in `<state>/runs/<run id>.json`.
+
+## Environment variables
+
+They take precedence over the file.
+
+| Variable | Replaces |
+| --- | --- |
+| `VKBACKUP_CONFIG` | the location of the config file |
+| `VKBACKUP_EXPORT` | `export.path` |
+| `VKBACKUP_STATE_DIR` | `state.dir` |
+| `VKBACKUP_COOKIES` | `fetch.session.cookies_file` |
+| `VKBACKUP_LOG_LEVEL` | `logging.level` |
+| `VKBACKUP_RCLONE_CONFIG` | the `config` option of rclone backends |

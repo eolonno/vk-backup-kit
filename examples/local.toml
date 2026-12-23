@@ -1,0 +1,21 @@
+# Everything on a local or external disk, with browsable copies sorted by chat and year.
+
+[export]
+path = "~/Downloads/Archive.zip"
+timezone = "UTC+03:00"
+
+[state]
+dir = "~/.local/share/vkbackup"
+
+[storage]
+backend = "local"
+
+[storage.options]
+path = "/mnt/backup/VK"
+
+[metadata]
+sidecars = true
+
+[enriched]
+enabled = true
+template = "{chat_group}/{year}/{date}_{sha8}.{ext}"

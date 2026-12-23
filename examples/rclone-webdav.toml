@@ -1,0 +1,30 @@
+# A WebDAV server (Nextcloud, ownCloud, Cloudreve and others) through rclone.
+#
+# Create the remote once; rclone asks for the password and stores it obscured:
+#   rclone config create myremote webdav url=https://cloud.example.org/dav vendor=other
+#   rclone config password myremote pass
+#
+# The same config works for S3, SFTP, Google Drive and every other rclone remote.
+
+[export]
+path = "Archive.zip"
+
+[scope]
+# Start small: private chats first. Remove the line later and run `fetch` again.
+chat_kinds = ["dm", "self"]
+
+[fetch.session]
+cookies_file = "cookies.txt"
+
+[storage]
+backend = "rclone"
+# Files wait here until this much has collected, then they are uploaded and checked.
+spool_mb = 200
+
+[storage.options]
+remote = "myremote:Backups/VK"
+# config = "~/.config/rclone/rclone.conf"
+
+[enriched]
+enabled = true
+max_mb = 1024
