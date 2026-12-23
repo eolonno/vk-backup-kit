@@ -16,7 +16,7 @@ Fixes are made for the latest release.
 | File | Why |
 | --- | --- |
 | `cookies.txt` | Gives full access to your VK account |
-| `state/catalog.sqlite` | Names, chat titles and signed links |
+| `state/catalog.sqlite` | Names, chat titles, message texts and signed links |
 | The export and the backup | Your private messages and media |
 
 The tool creates the state folder with access for your user only. Logs are redacted, but look through
@@ -25,4 +25,5 @@ them before sharing any part.
 ## In scope
 
 Examples: secrets in logs, a chat title or file name that writes outside the target folder, a way to
-have files overwritten or deleted, code execution through a manipulated export.
+have files overwritten or deleted, code execution through a manipulated export, scripts from a message
+or file that run in the viewer.

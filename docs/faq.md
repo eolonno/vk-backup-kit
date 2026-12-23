@@ -55,6 +55,10 @@ Run `vkbackup doctor --infer-tz`, set `export.timezone`, then run `vkbackup inde
 VK changes often, so update yt-dlp first: `pip install -U yt-dlp`. Without FFmpeg only formats with
 sound and picture in one file are available, which are often of lower quality.
 
+## The viewer shows no texts, or says the catalog is from an older version
+
+Run `vkbackup index` once with the same export. It adds the message texts and keeps everything else.
+
 ## Can I move the backup?
 
 Yes. Copy the files with any tool, change `[storage]`, and run `vkbackup verify`. It checks each file at

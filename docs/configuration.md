@@ -28,7 +28,7 @@ later, run `index` and then `metadata` again.
 | --- | --- | --- |
 | `dir` | `"state"` | Folder for the catalog, logs, run metrics and the spool |
 
-Keep this folder private. The catalog contains names, chat titles and signed links.
+Keep this folder private. The catalog contains names, chat titles, message texts and signed links.
 
 ## `[scope]`
 

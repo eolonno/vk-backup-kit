@@ -13,6 +13,7 @@ flowchart LR
     spool -->|put, read back, compare| storage[(Storage backend)]
     storage --> derive[Sidecars and enriched copies]
     catalog --> derive
+    catalog & storage --> viewer[Web viewer]
     derive --> storage
 ```
 
@@ -23,7 +24,7 @@ flowchart LR
 | `cli` | Arguments, exit codes, run records, locking |
 | `config` | TOML to frozen dataclasses, validation |
 | `export` | Parsing the export; classifying links |
-| `catalog` | All SQL |
+| `catalog` | Schema, migrations and all SQL except the queries of the viewer |
 | `throttle` | Pacing, retries, circuit breaker |
 | `session` | Cookies and the login check |
 | `resolvers/` | From an attachment reference to a file or a reason |
@@ -32,6 +33,7 @@ flowchart LR
 | `metadata`, `enrichers` | XMP, EXIF, container tags |
 | `layout` | Templates, sanitizing, planning; pure functions |
 | `derive` | Keeps sidecars, enriched copies and their layout up to date |
+| `viewer/` | Read-only web viewer: `queries` for the catalog, `media` for files, `server` for HTTP |
 | `logs` | Handlers and redaction |
 
 ## Life of an attachment

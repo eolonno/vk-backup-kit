@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `vkbackup serve`: a read-only web viewer with chats, media, galleries and search. See
+  [docs/viewer.md](docs/viewer.md).
+- `index` keeps the message texts in the catalog, with full-text search. Existing catalogs are
+  upgraded; run `index` once to add the texts, or set `export.index_text = false`.
+- `open_range` for storage backends, with a default for existing plugins.
+- Dockerfile and a compose example for the viewer.
+- Environment variables for the storage backend and the viewer.
+
 ## [0.1.0] - 2026-12-23
 
 First release.

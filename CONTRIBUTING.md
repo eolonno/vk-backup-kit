@@ -37,7 +37,8 @@ The tests need no network. Those for FFmpeg and the real rclone are skipped if t
 - Politeness comes first. Changes that add concurrency, lower the default pauses or get around
   captchas or access restrictions are not accepted.
 - Never delete or modify originals, and never mark a file as `verified` without a read-back.
-- All HTTP goes through `PoliteClient`, all SQL lives in `catalog.py`.
+- All HTTP goes through `PoliteClient`, all SQL lives in `catalog.py` and
+  `viewer/queries.py`.
 - Never log links, cookies or message texts.
 - Keep dependencies few. Consider a [plugin](docs/extending.md) for special cases.
 - Add a test for every change in behaviour, and a line under "Unreleased" in the

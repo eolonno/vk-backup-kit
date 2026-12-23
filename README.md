@@ -15,6 +15,7 @@ checks them, and stores them where you want: a local disk, or any of the service
 - **Deduplicated.** A picture posted in five chats is stored once.
 - **Context is kept.** Optional XMP sidecars record the chat, sender, message and time.
 - **Browsable.** Optional copies with embedded dates, in folders you define with a template.
+- **Readable.** A web viewer shows the chats with their media and searches all messages.
 - **Extensible.** Storage backends, downloaders and enrichers can be added as plugins.
 
 ## Use it responsibly
@@ -89,6 +90,16 @@ vkbackup fetch --session
 **Run this from the same public IP address as that browser.** VK ties a session to the IP address of
 the login. Treat `cookies.txt` like a password.
 
+## Browse the backup
+
+```bash
+vkbackup serve         # http://127.0.0.1:8080/
+```
+
+The viewer shows your chats with photos, voice messages and videos in place, and searches all
+messages. It never changes anything. It is meant for your own computer or home network, not for the
+open internet. A Docker setup and all options are in [the viewer guide](docs/viewer.md).
+
 ## Commands
 
 | Command | What it does |
@@ -102,6 +113,7 @@ the login. Treat `cookies.txt` like a password.
 | `metadata` | Creates or updates sidecars and enriched copies |
 | `organize` | Moves enriched copies after you change the folder template; `--dry-run` shows the plan |
 | `verify` | Reads all stored originals again and compares hashes |
+| `serve` | Shows the backup in a web browser, read-only |
 | `report` | Summary per chat as a table, JSON or CSV |
 
 | Exit code | Meaning |
@@ -141,6 +153,7 @@ enriched copies by chat and year. All settings are in the
 ## More
 
 - [Configuration reference](docs/configuration.md)
+- [The viewer](docs/viewer.md)
 - [Architecture](docs/architecture.md)
 - [Writing plugins](docs/extending.md)
 - [FAQ and troubleshooting](docs/faq.md)
