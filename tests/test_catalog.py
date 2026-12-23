@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
+import sqlite3
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -95,3 +98,102 @@ def test_newer_schema_is_refused(tmp_path):
     cat.close()
     with pytest.raises(VkBackupError, match="newer version"):
         Catalog(tmp_path / "c.sqlite")
+
+
+def texts(catalog: Catalog) -> dict[str, str]:
+    return dict(catalog.db.execute("SELECT msg_id, text FROM message_text"))
+
+
+def matches(catalog: Catalog, query: str) -> list[str]:
+    rows = catalog.db.execute(
+        "SELECT t.msg_id FROM message_fts JOIN message_text t ON t.id = message_fts.rowid"
+        " WHERE message_fts MATCH ? ORDER BY t.id",
+        (query,),
+    )
+    return [r[0] for r in rows]
+
+
+def reindex(catalog, make_config, tmp_path, *messages: fx.Msg, **tables) -> None:
+    fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice Example", list(messages))})
+    index_export(make_config(**tables), catalog)
+
+
+def said(msg_id: int, text: str) -> fx.Msg:
+    return fx.Msg(msg_id, "8:00:00 am on 4 Mar 2019", text=text)
+
+
+def test_text_is_indexed_for_search(catalog, make_config, tmp_path):
+    reindex(
+        catalog, make_config, tmp_path, said(1, "Ёлка и МИР 🎉"), said(2, ""), said(3, "Café"),
+    )  # fmt: skip
+    assert texts(catalog) == {"1": "Ёлка и МИР 🎉", "3": "Café"}
+    assert matches(catalog, "мир") == ["1"]
+    assert matches(catalog, "елка") == ["1"]  # ё and е are interchangeable in Russian
+    assert matches(catalog, "cafe") == ["3"]
+    assert catalog.has_text
+
+
+def test_reindexing_updates_text_and_search(catalog, make_config, tmp_path):
+    reindex(catalog, make_config, tmp_path, said(1, "старое"), said(2, "исчезнет"), said(3, "same"))
+    before = catalog.db.execute("SELECT id FROM message_text WHERE msg_id = '3'").fetchone()[0]
+    for _ in range(2):
+        reindex(catalog, make_config, tmp_path, said(1, "новое"), said(2, ""), said(3, "same"))
+        assert texts(catalog) == {"1": "новое", "3": "same"}
+        assert [matches(catalog, q) for q in ("старое", "исчезнет", "новое")] == [[], [], ["1"]]
+    after = catalog.db.execute("SELECT id FROM message_text WHERE msg_id = '3'").fetchone()[0]
+    assert before == after
+    catalog.db.execute("INSERT INTO message_fts(message_fts, rank) VALUES('integrity-check', 1)")
+
+
+def test_text_can_be_turned_off_and_is_then_removed(catalog, make_config, tmp_path):
+    reindex(catalog, make_config, tmp_path, said(1, "Verschwiegenes"))
+    reindex(catalog, make_config, tmp_path, said(1, "Verschwiegenes"), export={"index_text": False})
+    assert not texts(catalog) and not matches(catalog, "verschwiegenes") and not catalog.has_text
+    catalog.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert b"erschwiegenes" not in catalog.path.read_bytes()
+
+
+def test_migrates_a_version_1_catalog(tmp_path, make_config, caplog, monkeypatch):
+    monkeypatch.setattr(logging.getLogger("vkbackup"), "propagate", True)
+    path = tmp_path / "state" / "catalog.sqlite"
+    path.parent.mkdir()
+    old = sqlite3.connect(path)
+    old.executescript(Path(__file__).with_name("schema_v1.sql").read_text())
+    old.execute("INSERT INTO conversations VALUES(2002, 'dm', 'Alice')")
+    old.executemany(
+        "INSERT INTO messages VALUES(2002, ?, 2002, 'Alice', 0, ?, ?)",
+        [("1", "x", "2018-08-17T20:21:08+03:00"), ("7", None, None)],
+    )
+    old.execute("INSERT INTO attachments VALUES(5, 2002, '1', 0, 'Photo', 'photo', 'u', 'direct')")
+    old.execute("INSERT INTO results VALUES(5, 'verified', 'aa', 200, '', 'r', 1, 'now')")
+    old.commit()
+    old.close()
+
+    catalog = Catalog(path)
+    try:
+        assert "vkbackup index" in caplog.text and not catalog.has_text
+        rows = catalog.db.execute("SELECT msg_id, ts, seq FROM messages ORDER BY msg_id")
+        assert [tuple(r) for r in rows] == [("1", 1534526468, 1), ("7", 0, 7)]
+        index_export(make_config(), catalog)
+        assert catalog.has_text and texts(catalog)["1"] == "text"
+        kept = catalog.db.execute("SELECT status FROM results WHERE att_id = 5").fetchone()
+        assert kept[0] == "verified"
+    finally:
+        catalog.close()
+    caplog.clear()
+    Catalog(path).close()
+    assert not caplog.text
+
+
+def test_a_failed_migration_changes_nothing(tmp_path):
+    path = tmp_path / "c.sqlite"
+    old = sqlite3.connect(path)
+    old.executescript(Path(__file__).with_name("schema_v1.sql").read_text())
+    old.execute("ALTER TABLE messages ADD COLUMN seq")  # makes the second step fail
+    old.close()
+    with pytest.raises(sqlite3.OperationalError):
+        Catalog(path)
+    db = sqlite3.connect(path)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert "ts" not in [r[1] for r in db.execute("PRAGMA table_info(messages)")]
+    db.close()

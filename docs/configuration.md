@@ -14,6 +14,9 @@ errors, and every message names the key. `vkbackup doctor` checks the rest.
 | `path` | required | The archive from VK: the ZIP file or an unpacked folder |
 | `timezone` | `"UTC+03:00"` | Time zone of the message times: `UTC+03:00` or a name like `Europe/Berlin` |
 | `owner_name` | from the export | Your name for messages that the export shows as "You" |
+| `index_text` | `true` | Keep the message texts in the catalog, for the [viewer](viewer.md) and its search |
+
+If you set `index_text` to `false`, the next `index` removes texts that are already in the catalog.
 
 The export does not say which time zone it uses. `vkbackup doctor --infer-tz` compares a timestamp
 inside the pages with the file times in the ZIP and prints the offset. If you change the time zone

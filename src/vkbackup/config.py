@@ -36,6 +36,7 @@ class ExportConfig:
     path: Path | None = None
     timezone: str = "UTC+03:00"
     owner_name: str = ""
+    index_text: bool = True
 
 
 @dataclass(frozen=True, slots=True)

@@ -22,6 +22,7 @@ class Msg:
     sender: int | None = ALICE  # None: the owner ("You")
     name: str = "Alice Example"
     attachments: list[tuple[str, str | None]] = field(default_factory=list)
+    text: str = "text"  # HTML, as VK writes it: escaped, with <br> for line breaks
 
     def html(self) -> str:
         if self.sender is None:
@@ -40,7 +41,7 @@ class Msg:
             )
         return (
             f'<div class="item"><div class="item__main"><div class="message" data-id="{self.msg_id}">'
-            f'<div class="message__header">{header}</div><div>text<div class="kludges">'
+            f'<div class="message__header">{header}</div><div>{self.text}<div class="kludges">'
             f"{''.join(parts)}</div></div></div></div></div>"
         )
 
@@ -54,7 +55,7 @@ def page(messages: list[Msg]) -> bytes:
         f'<meta name="jd" content="{meta.decode().rstrip("=")}"></head><body>'
         f"{''.join(m.html() for m in messages)}</body></html>"
     )
-    return html.encode("cp1251")
+    return html.encode("cp1251", "xmlcharrefreplace")  # emoji are written as &#128512;
 
 
 def build(

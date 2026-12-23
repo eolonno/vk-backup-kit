@@ -119,3 +119,43 @@ def test_rejects_other_files(tmp_path):
     (tmp_path / "dir").mkdir()
     with pytest.raises(ExportError, match="no messages"):
         VkExport(open_export(tmp_path / "dir"), TZ)
+
+
+@pytest.mark.parametrize(
+    ("html", "text"),
+    [
+        ("Привет, мир!", "Привет, мир!"),
+        ("one<br>two<br/><br>four", "one\ntwo\n\nfour"),
+        ("  spaces \n and\n breaks <br> next ", "spaces and breaks\nnext"),
+        ("Ура 🎉👩‍💻", "Ура 🎉👩‍💻"),
+        ("&lt;script&gt;alert(1)&lt;/script&gt; &amp;", "<script>alert(1)</script> &"),
+        ('see <a href="https://example.org/a">example.org/a</a> now', "see example.org/a now"),
+        ('hi <img class="emoji" alt="😀"> there', "hi 😀 there"),
+        ("", ""),
+    ],
+)
+def test_message_text(tmp_path, html, text):
+    """The body without header and attachments; line breaks survive."""
+    message = fx.Msg(
+        1, "8:00:00 am on 4 Mar 2019", attachments=[("Photo", "https://vk.com/photo1_2")]
+    )
+    message.text = html
+    path = fx.build(tmp_path / "x.zip", {fx.ALICE: ("Alice", [message])})
+    with open_export(path) as source:
+        export = VkExport(source, TZ)
+        (parsed,) = export.messages(f"messages/{fx.ALICE}/messages0.html")
+    assert parsed.text == text and len(parsed.attachments) == 1
+
+
+def test_service_text_next_to_attachments_is_kept():
+    from lxml import html as lhtml
+
+    from vkbackup.export import message_text
+
+    node = lhtml.fromstring(
+        '<div class="message"><div class="message__header">Alice</div><div>'
+        '<div class="kludges"><a href="#">Alice</a> created the chat'
+        '<div class="attachment"><div class="attachment__description">Photo</div></div>'
+        "</div></div></div>"
+    )
+    assert message_text(node) == "Alice created the chat"

@@ -9,6 +9,8 @@ path = "Archive.zip"
 timezone = "UTC+03:00"
 # Your name for messages the export shows as "You". Default: taken from the export's profile.
 # owner_name = ""
+# Keep the message texts in the catalog, for `vkbackup serve` and its search.
+# index_text = true
 
 [state]
 # Catalog, logs, run metrics and the temporary spool. Private: it lists your chats and links.

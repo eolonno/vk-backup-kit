@@ -49,6 +49,8 @@ _CDN_SUFFIXES = (
 )  # fmt: skip
 _VK_HOST_RE = re.compile(r"^(?:[\w-]+\.)*(?:vk\.com|vk\.ru|vkvideo\.ru|vkontakte\.ru)$")
 _MEDIA_PATH_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|ogg|mp3|mp4|webm)$", re.IGNORECASE)
+_SPACES_RE = re.compile(r"[ \t\r\n\f]+")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _OBJECT_RE = re.compile(r"(?:^/|[/=])(photo|video|clip|doc)-?\d+_\d+")
 
 _CATEGORY_PATTERNS = (
@@ -85,6 +87,7 @@ class Message:
     sender_id: int | None
     sender_name: str | None
     is_self: bool
+    text: str = ""
     attachments: list[Attachment] = field(default_factory=list)
 
 
@@ -244,6 +247,39 @@ def _text(node: Any) -> str:
     return " ".join(node.text_content().split())
 
 
+def message_text(node: Any) -> str:
+    """Body of a message node: no header, no attachments, ``<br>`` as a line break."""
+    parts: list[str] = []
+
+    def add(text: str | None) -> None:
+        if text:
+            parts.append(_SPACES_RE.sub(" ", text))
+
+    def walk(element: Any) -> None:
+        if element.tag == "br":
+            parts.append("\n")
+        elif element.tag == "img":  # emoji may be pictures
+            add(element.get("alt"))
+        elif isinstance(element.tag, str) and element.get("class") != "attachment":
+            block = element.tag in ("div", "p")
+            if block and parts:
+                parts.append("\n")
+            add(element.text)
+            for child in element:
+                walk(child)
+                add(child.tail)
+            if block and parts and parts[-1] != "\n":
+                parts.append("\n")
+
+    header = node.find("div")
+    for child in node:
+        if child is not header:
+            walk(child)
+        add(child.tail)
+    lines = "".join(parts).split("\n")
+    return _CONTROL_RE.sub("", "\n".join(line.strip(" ") for line in lines)).strip("\n")
+
+
 class VkExport:
     """Parser for the HTML pages of one export."""
 
@@ -333,6 +369,7 @@ class VkExport:
             sender_id=sender_id,
             sender_name=sender_name,
             is_self=sender_id == self.owner.user_id,
+            text=message_text(node),
         )
         for ordinal, att in enumerate(node.xpath('.//div[@class="attachment"]')):
             description = att.xpath('.//div[@class="attachment__description"]')

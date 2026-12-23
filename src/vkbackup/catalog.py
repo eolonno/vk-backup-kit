@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
-from datetime import date
+from datetime import date, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,9 @@ from vkbackup.export import Message
 from vkbackup.models import AttachmentRef, Occurrence, Status, StoredFile
 from vkbackup.util import now_iso
 
-SCHEMA_VERSION = 1
+log = logging.getLogger("vkbackup.catalog")
+
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS conversations(
@@ -32,8 +35,38 @@ CREATE TABLE IF NOT EXISTS messages(
     is_self INTEGER NOT NULL DEFAULT 0,
     ts_text TEXT,
     ts_iso TEXT,
+    ts INTEGER NOT NULL DEFAULT 0,
+    seq INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(peer_id, msg_id)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_messages_time ON messages(peer_id, ts, seq);
+CREATE TABLE IF NOT EXISTS message_text(
+    id INTEGER PRIMARY KEY,
+    peer_id INTEGER NOT NULL,
+    msg_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    UNIQUE(peer_id, msg_id)
+);
+CREATE VIEW IF NOT EXISTS message_search AS
+    SELECT id, replace(replace(text, 'ё', 'е'), 'Ё', 'Е') AS text FROM message_text;
+CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
+    text, content='message_search', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS message_text_insert AFTER INSERT ON message_text BEGIN
+    INSERT INTO message_fts(rowid, text)
+    VALUES(new.id, replace(replace(new.text, 'ё', 'е'), 'Ё', 'Е'));
+END;
+CREATE TRIGGER IF NOT EXISTS message_text_delete AFTER DELETE ON message_text BEGIN
+    INSERT INTO message_fts(message_fts, rowid, text)
+    VALUES('delete', old.id, replace(replace(old.text, 'ё', 'е'), 'Ё', 'Е'));
+END;
+CREATE TRIGGER IF NOT EXISTS message_text_update AFTER UPDATE OF text ON message_text BEGIN
+    INSERT INTO message_fts(message_fts, rowid, text)
+    VALUES('delete', old.id, replace(replace(old.text, 'ё', 'е'), 'Ё', 'Е'));
+    INSERT INTO message_fts(rowid, text)
+    VALUES(new.id, replace(replace(new.text, 'ё', 'е'), 'Ё', 'Е'));
+END;
 CREATE TABLE IF NOT EXISTS attachments(
     att_id INTEGER PRIMARY KEY,
     peer_id INTEGER NOT NULL,
@@ -97,6 +130,17 @@ CREATE TABLE IF NOT EXISTS runs(
 );
 """
 
+#: From schema version -> statements that lead to the next one. New tables and indexes need
+#: no entry here: ``SCHEMA`` creates them.
+MIGRATIONS = {
+    1: (
+        "ALTER TABLE messages ADD COLUMN ts INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE messages ADD COLUMN seq INTEGER NOT NULL DEFAULT 0",
+        "UPDATE messages SET seq = CAST(msg_id AS INTEGER),"
+        " ts = COALESCE(CAST(strftime('%s', ts_iso) AS INTEGER), 0)",
+    ),
+}
+
 _JOIN = """
     FROM attachments a
     JOIN messages m ON m.peer_id = a.peer_id AND m.msg_id = a.msg_id
@@ -107,6 +151,12 @@ _JOIN = """
 
 def _marks(values: Sequence[object]) -> str:
     return ",".join("?" * len(values))
+
+
+def _order_key(message: Message) -> tuple[int, int]:
+    """(Unix time or 0, numeric message id): the order of messages within a chat."""
+    ts = int(datetime.fromisoformat(message.ts_iso).timestamp()) if message.ts_iso else 0
+    return ts, int(message.msg_id) if message.msg_id.isdecimal() else 0
 
 
 class Catalog:
@@ -122,9 +172,28 @@ class Catalog:
         if version > SCHEMA_VERSION:
             self.db.close()
             raise VkBackupError(f"{path} was created by a newer version of vkbackup")
+        if 0 < version < SCHEMA_VERSION:
+            self._migrate(version)
         self.db.executescript(SCHEMA)
         self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.db.commit()
+
+    def _migrate(self, version: int) -> None:
+        """All steps in one transaction, so a failure leaves the old catalog intact."""
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            for step in range(version, SCHEMA_VERSION):
+                for statement in MIGRATIONS[step]:
+                    self.db.execute(statement)
+            self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            self.db.close()
+            raise
+        log.warning(
+            "catalog upgraded; run `vkbackup index` once to add the message texts for the viewer"
+        )
 
     def close(self) -> None:
         self.db.close()
@@ -164,14 +233,25 @@ class Catalog:
             (peer_id, kind, title),
         )
 
-    def add_messages(self, messages: Sequence[Message]) -> None:
+    def add_messages(self, messages: Sequence[Message], *, with_text: bool = True) -> None:
         """Insert or refresh. A newer export brings fresh links for the same attachments."""
         self.db.executemany(
-            "INSERT INTO messages VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, msg_id)"
+            "INSERT INTO messages(peer_id, msg_id, sender_id, sender_name, is_self, ts_text,"
+            " ts_iso, ts, seq) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, msg_id)"
             " DO UPDATE SET sender_id = excluded.sender_id, sender_name = excluded.sender_name,"
-            " is_self = excluded.is_self, ts_text = excluded.ts_text, ts_iso = excluded.ts_iso",
+            " is_self = excluded.is_self, ts_text = excluded.ts_text, ts_iso = excluded.ts_iso,"
+            " ts = excluded.ts, seq = excluded.seq",
             [
-                (m.peer_id, m.msg_id, m.sender_id, m.sender_name, m.is_self, m.ts_text, m.ts_iso)
+                (
+                    m.peer_id,
+                    m.msg_id,
+                    m.sender_id,
+                    m.sender_name,
+                    m.is_self,
+                    m.ts_text,
+                    m.ts_iso,
+                    *_order_key(m),
+                )
                 for m in messages
             ],
         )
@@ -186,6 +266,31 @@ class Catalog:
                 for a in m.attachments
             ],
         )
+
+        if not with_text:
+            return
+        self.db.executemany(
+            "INSERT INTO message_text(peer_id, msg_id, text) VALUES(?, ?, ?)"
+            " ON CONFLICT(peer_id, msg_id) DO UPDATE SET text = excluded.text"
+            " WHERE text <> excluded.text",
+            [(m.peer_id, m.msg_id, m.text) for m in messages if m.text],
+        )
+        self.db.executemany(
+            "DELETE FROM message_text WHERE peer_id = ? AND msg_id = ?",
+            [(m.peer_id, m.msg_id) for m in messages if not m.text],
+        )
+
+    @property
+    def has_text(self) -> bool:
+        return self.db.execute("SELECT 1 FROM message_text LIMIT 1").fetchone() is not None
+
+    def clear_text(self) -> None:
+        """Remove all message texts, also from free pages of the file."""
+        if self.has_text:
+            self.db.execute("DELETE FROM message_text")
+            self.db.execute("INSERT INTO message_fts(message_fts) VALUES('rebuild')")
+            self.commit()
+            self.db.execute("VACUUM")
 
     def totals(self) -> dict[str, int]:
         return {

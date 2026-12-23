@@ -30,6 +30,9 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
         if guess and guess != cfg.export.timezone:
             log.info("export.timezone is %s; the archive suggests %s", cfg.export.timezone, guess)
 
+        if not cfg.export.index_text:
+            catalog.clear_text()
+
         titles = export.titles()
         undated = 0
         for number, (peer, pages) in enumerate(groupby(export.pages, key=lambda p: p[0]), 1):
@@ -39,7 +42,7 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
             for _peer, _page, name in pages:
                 messages = export.messages(name)
                 undated += sum(m.ts_iso is None for m in messages)
-                catalog.add_messages(messages)
+                catalog.add_messages(messages, with_text=cfg.export.index_text)
             catalog.commit()
             if number % cfg.logging.progress_every == 0:
                 log.info("indexed %d chats", number)
