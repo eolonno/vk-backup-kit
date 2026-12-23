@@ -20,7 +20,8 @@ from vkbackup.util import now_iso
 log = logging.getLogger("vkbackup.catalog")
 
 SCHEMA_VERSION = 2
-SCHEMA = """
+TOKENIZER = "unicode61 remove_diacritics 2"
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS conversations(
     peer_id INTEGER PRIMARY KEY,
@@ -51,7 +52,7 @@ CREATE VIEW IF NOT EXISTS message_search AS
     SELECT id, replace(replace(text, 'ё', 'е'), 'Ё', 'Е') AS text FROM message_text;
 CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
     text, content='message_search', content_rowid='id',
-    tokenize='unicode61 remove_diacritics 2'
+    tokenize='{TOKENIZER}', prefix='1 2'
 );
 CREATE TRIGGER IF NOT EXISTS message_text_insert AFTER INSERT ON message_text BEGIN
     INSERT INTO message_fts(rowid, text)

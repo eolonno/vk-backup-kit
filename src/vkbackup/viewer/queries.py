@@ -15,7 +15,7 @@ from datetime import date, datetime, time, tzinfo
 from typing import Any
 from urllib.parse import urlsplit
 
-from vkbackup.catalog import Catalog
+from vkbackup.catalog import TOKENIZER, Catalog
 from vkbackup.config import ScopeConfig
 from vkbackup.models import VIDEO_EXTS, Status, media_kind
 from vkbackup.report import chat_summary
@@ -125,6 +125,26 @@ def search_expression(text: str) -> str:
         elif re.search(r"\w", phrase):
             terms.append(f'"{phrase}"')
     return " ".join(terms)
+
+
+def highlight(texts: Sequence[str], expression: str) -> list[str]:
+    """The searchable form of each text, with marks around the matches.
+
+    This happens in a small index of its own. On the real one, FTS5 would evaluate the whole
+    query again for each text, which takes seconds for a common word.
+    """
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute(f"CREATE VIRTUAL TABLE t USING fts5(text, tokenize='{TOKENIZER}')")
+        db.executemany(
+            "INSERT INTO t(rowid, text) VALUES(?, ?)",
+            [(i, text.replace("ё", "е").replace("Ё", "Е")) for i, text in enumerate(texts)],
+        )
+        query = "SELECT rowid, highlight(t, 0, ?, ?) FROM t WHERE t MATCH ?"
+        found = dict(db.execute(query, (_MARK_ON, _MARK_OFF, expression)).fetchall())
+    finally:
+        db.close()
+    return [found.get(i, text) for i, text in enumerate(texts)]
 
 
 def snippet(text: str, marked: str) -> list[tuple[str, bool]]:
@@ -436,20 +456,14 @@ class Queries:
             (*params, *extra, limit + 1),
         ).fetchall()
         more, rows = len(rows) > limit, rows[:limit]
-        marked = dict(
-            self.db.execute(
-                "SELECT rowid, highlight(message_fts, 0, ?, ?) FROM message_fts"
-                f" WHERE message_fts MATCH ? AND rowid IN ({','.join('?' * len(rows))})",
-                (_MARK_ON, _MARK_OFF, expression, *(r["id"] for r in rows)),
-            ).fetchall()
-        )
+        marked = highlight([r["text"] for r in rows], expression)
         results = [
             {
                 "chat": {"id": r["peer_id"], "title": r["title"], "kind": r["kind"]},
                 "message": self._message(r),
-                "snippet": snippet(r["text"], marked.get(r["id"], r["text"])),
+                "snippet": snippet(r["text"], text_with_marks),
             }
-            for r in rows
+            for r, text_with_marks in zip(rows, marked, strict=True)
         ]
         return {"results": results, "next": rows[-1]["id"] if more else None}
 

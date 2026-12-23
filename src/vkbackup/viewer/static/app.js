@@ -533,7 +533,7 @@ function openStats(current) {
                 card(number(data.totals.conversations), "chats"),
                 card(number(data.totals.messages), "messages"),
                 card(number(data.totals.attachments), "attachments"),
-                card(number(data.totals.files), "files stored"),
+                card(number(data.totals.files), "unique files"),
                 card(bytes(data.totals.bytes), "in total"),
             ),
             el("h2", {}, "Attachments by status"),
