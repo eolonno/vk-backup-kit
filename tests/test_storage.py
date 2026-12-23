@@ -204,3 +204,26 @@ def test_rclone_missing_binary():
 def test_backend_options_are_validated(tmp_path, name, options, message):
     with pytest.raises(ConfigError, match=message.replace("(", r"\(")):
         create_backend(name, options, tmp_path, "storage")
+
+
+@pytest.mark.parametrize(("start", "length"), [(0, 4), (3, 5), (1_279_990, 10), (0, 1_280_000)])
+def test_ranges(backend, start, length):
+    data = bytes(range(256)) * 5000
+    backend.put_stream(io.BytesIO(data), "big/file", len(data))
+    with backend.open_range("big/file", start, length) as stream:
+        assert stream.read() == data[start : start + length]
+    with backend.open_range("big/file", start, length) as stream:  # leaving early is fine
+        assert stream.read(2) == data[start : start + 2]
+
+
+def test_range_of_a_missing_file(backend):
+    with pytest.raises(StorageError), backend.open_range("none", 0, 3) as stream:
+        stream.read()
+
+
+def test_rclone_asks_the_remote_for_the_range_only(fake_rclone, source):
+    backend = RcloneBackend("fake:store", binary=fake_rclone.binary)
+    backend.put(source, "x")
+    with backend.open_range("x", 1, 3) as stream:
+        assert stream.read() == b"ell"
+    assert fake_rclone.calls()[-1] == ["cat", "--offset", "1", "--count", "3", "fake:store/x"]

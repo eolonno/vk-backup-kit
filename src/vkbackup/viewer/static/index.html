@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="color-scheme" content="light dark" />
+        <title>VK backup</title>
+        <link rel="icon" href="static/icon.svg" />
+        <link rel="stylesheet" href="static/style.css" />
+        <script src="static/app.js" defer></script>
+    </head>
+    <body>
+        <aside id="sidebar">
+            <form id="search-form" role="search">
+                <input
+                    id="search"
+                    type="search"
+                    maxlength="200"
+                    autocomplete="off"
+                    placeholder="Search all messages ( / )"
+                    aria-label="Search all messages"
+                />
+            </form>
+            <div class="filters">
+                <input
+                    id="chat-filter"
+                    type="search"
+                    autocomplete="off"
+                    placeholder="Find a chat"
+                    aria-label="Find a chat by title"
+                />
+                <select id="kind-filter" aria-label="Kind of chat">
+                    <option value="">All chats</option>
+                    <option value="dm">Direct messages</option>
+                    <option value="self">Saved Messages</option>
+                    <option value="group">Groups</option>
+                    <option value="community">Communities</option>
+                </select>
+            </div>
+            <nav id="chats" aria-label="Chats"></nav>
+            <footer>
+                <a href="#/stats">Overview</a>
+                <span id="version"></span>
+            </footer>
+        </aside>
+        <main id="main" tabindex="-1"></main>
+        <dialog id="lightbox" aria-label="Photo or video">
+            <div id="lightbox-stage"></div>
+            <button id="lightbox-prev" class="round" type="button" aria-label="Previous">‹</button>
+            <button id="lightbox-next" class="round" type="button" aria-label="Next">›</button>
+            <button id="lightbox-close" class="round" type="button" aria-label="Close">×</button>
+            <div id="lightbox-info"></div>
+        </dialog>
+        <noscript>This page needs JavaScript.</noscript>
+    </body>
+</html>

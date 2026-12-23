@@ -6,12 +6,12 @@ import os
 import shutil
 import uuid
 from collections.abc import Iterator
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import IO, Self
 
 from vkbackup.errors import StorageError
-from vkbackup.storage.base import FileStat, Options, StorageBackend, check_rel
+from vkbackup.storage.base import FileStat, Options, StorageBackend, check_rel, limited
 from vkbackup.util import CHUNK
 
 _TMP_PREFIX = ".vkbackup-"
@@ -89,6 +89,12 @@ class LocalBackend(StorageBackend):
             return self._path(rel).open("rb")
         except OSError as exc:
             raise StorageError(f"cannot read {rel}: {exc.strerror}") from exc
+
+    @contextmanager
+    def open_range(self, rel: str, start: int, length: int) -> Iterator[IO[bytes]]:
+        with self.open_read(rel) as stream:
+            stream.seek(start)
+            yield limited(stream, length)
 
     def move(self, src: str, dst: str, sha256: str | None = None) -> None:
         """A rename within one directory tree is atomic and never rewrites the data."""

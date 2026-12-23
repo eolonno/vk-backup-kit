@@ -70,7 +70,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "E501"]
-"src/vkbackup/catalog.py" = ["S608"] # SQL is assembled from constants; values are bound
+"src/vkbackup/catalog.py" = ["S608"]
+"src/vkbackup/viewer/queries.py" = ["S608"] # SQL is assembled from constants; values are bound
 
 [tool.mypy]
 strict = true

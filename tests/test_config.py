@@ -64,6 +64,9 @@ def test_values_are_converted(tmp_path):
         ({"enriched": {"enabled": True, "prefix": ""}}, "enriched.prefix: must not be empty"),
         ({"enriched": {"enabled": True, "prefix": "objects"}}, "enriched.prefix: overlaps"),
         ({"enriched": {"enabled": True, "options": {"path": "x"}}}, "enriched.options: needs"),
+        ({"viewer": {"port": 70000}}, "viewer.port: must be between"),
+        ({"viewer": {"page_size": 0}}, "viewer.page_size: must be between"),
+        ({"viewer": {"timezone": "Mars/Base"}}, "viewer.timezone: unknown timezone"),
         ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
         ({"logging": {"console": "pretty"}}, "logging.console: must be"),
         ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),
@@ -147,3 +150,31 @@ def test_reference_documents_every_key():
 
 def test_there_are_examples():
     assert len(list(EXAMPLES.glob("*.toml"))) >= 3
+
+
+def test_viewer_settings_from_the_environment(tmp_path):
+    env = {
+        "VKBACKUP_STORAGE_BACKEND": "rclone",
+        "VKBACKUP_RCLONE_REMOTE": "cloud:VK",
+        "VKBACKUP_STORAGE_PATH": "/backup",  # for "local" only
+        "VKBACKUP_VIEWER_PORT": "9000",
+        "VKBACKUP_VIEWER_CACHE_DIR": "/cache",
+        "VKBACKUP_VIEWER_PREFER_ENRICHED": "false",
+        "VKBACKUP_VIEWER_PASSWORD": "12345",
+    }
+    cfg = build(tmp_path, env)
+    assert cfg.storage.options == {"remote": "cloud:VK"}
+    assert cfg.viewer.port == 9000 and cfg.viewer.cache_dir == Path("/cache")
+    assert not cfg.viewer.prefer_enriched and cfg.viewer.basic_auth_password == "12345"
+    assert "12345" not in repr(cfg)
+    local = build(tmp_path, {"VKBACKUP_STORAGE_PATH": "/backup"})
+    assert local.storage.options == {"path": "/backup"}
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("VKBACKUP_VIEWER_PORT", "http"), ("VKBACKUP_VIEWER_PREFER_ENRICHED", "maybe")],
+)
+def test_bad_environment_values_name_the_variable(tmp_path, name, value):
+    with pytest.raises(ConfigError, match=f"^{name}: must be"):
+        build(tmp_path, {name: value})

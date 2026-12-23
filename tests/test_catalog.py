@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -197,3 +198,37 @@ def test_a_failed_migration_changes_nothing(tmp_path):
     assert db.execute("PRAGMA user_version").fetchone()[0] == 1
     assert "ts" not in [r[1] for r in db.execute("PRAGMA table_info(messages)")]
     db.close()
+
+
+def test_readonly_catalog(indexed):
+    indexed.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    reader = Catalog.open_readonly(indexed.path)
+    assert reader.totals() == indexed.totals()
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        reader.set_meta("x", "y")
+    reader.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+def test_readonly_catalog_on_a_read_only_mount(indexed):
+    expected, path = indexed.totals(), indexed.path
+    indexed.close()
+    path.chmod(0o400)
+    path.parent.chmod(0o500)
+    try:
+        reader = Catalog.open_readonly(path)
+        assert reader.totals() == expected
+        reader.close()
+    finally:
+        path.parent.chmod(0o700)
+
+
+def test_readonly_catalog_needs_the_current_schema(tmp_path):
+    with pytest.raises(VkBackupError, match="vkbackup index"):
+        Catalog.open_readonly(tmp_path / "none.sqlite")
+    assert not (tmp_path / "none.sqlite").exists()
+    old = sqlite3.connect(tmp_path / "old.sqlite")
+    old.executescript(Path(__file__).with_name("schema_v1.sql").read_text())
+    old.close()
+    with pytest.raises(VkBackupError, match="older version"):
+        Catalog.open_readonly(tmp_path / "old.sqlite")

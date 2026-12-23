@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import IO, Any, Self
 
@@ -167,11 +167,17 @@ class RcloneBackend(StorageBackend):
             path = f"{prefix}/{item['Path']}" if prefix else item["Path"]
             yield FileStat(path, int(item["Size"]))
 
+    def open_read(self, rel: str) -> AbstractContextManager[IO[bytes]]:
+        return self._cat(rel)
+
+    def open_range(self, rel: str, start: int, length: int) -> AbstractContextManager[IO[bytes]]:
+        return self._cat(rel, "--offset", str(start), "--count", str(length))
+
     @contextmanager
-    def open_read(self, rel: str) -> Iterator[IO[bytes]]:
+    def _cat(self, rel: str, *options: str) -> Iterator[IO[bytes]]:
         with tempfile.TemporaryFile() as errors:
             process = subprocess.Popen(
-                self._command("cat", self._remote(rel)),
+                self._command("cat", *options, self._remote(rel)),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=errors,

@@ -7,10 +7,11 @@ There is deliberately no public ``delete``.
 
 from __future__ import annotations
 
+import io
 import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, ClassVar, Self
@@ -67,6 +68,27 @@ class Options:
     def finish(self) -> None:
         if unknown := sorted(self._values.keys() - self._known):
             raise ConfigError(f"{self._where}.{unknown[0]}: unknown option")
+
+
+class _Limited(io.RawIOBase):
+    """The next ``length`` bytes of a stream."""
+
+    def __init__(self, stream: IO[bytes], length: int) -> None:
+        self._stream = stream
+        self._left = length
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        data = self._stream.read(min(len(buffer), self._left))
+        buffer[: len(data)] = data
+        self._left -= len(data)
+        return len(data)
+
+
+def limited(stream: IO[bytes], length: int) -> IO[bytes]:
+    return io.BufferedReader(_Limited(stream, length))
 
 
 def check_rel(rel: str) -> str:
@@ -133,6 +155,21 @@ class StorageBackend(ABC):
     def local_path(self, rel: str) -> Path | None:
         """A readable local path, if the backend has one (avoids a temporary copy)."""
         return None
+
+    def open_range(self, rel: str, start: int, length: int) -> AbstractContextManager[IO[bytes]]:
+        """Open ``length`` bytes from offset ``start``; used by the viewer to seek in videos.
+
+        The default reads and drops everything before ``start``. Override it if the target
+        can seek.
+        """
+        return self._skip_to(rel, start, length)
+
+    @contextmanager
+    def _skip_to(self, rel: str, start: int, length: int) -> Iterator[IO[bytes]]:
+        with self.open_read(rel) as stream:
+            while start > 0 and (skipped := stream.read(min(start, CHUNK))):
+                start -= len(skipped)
+            yield limited(stream, length)
 
     def put_tree(self, root: Path, files: Mapping[str, str]) -> dict[str, str]:
         """Upload ``root/rel`` to ``rel`` for each ``{rel: sha256}``, with verification.

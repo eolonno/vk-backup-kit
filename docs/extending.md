@@ -89,7 +89,10 @@ Worth overriding:
 - `_copy` if the server can copy by itself,
 - `check` to report problems in `doctor` and before a run,
 - `put_tree` if many small files can be sent together,
-- `local_path` if files are readable on a local path.
+- `local_path` if files are readable on a local path,
+- `open_range(rel, start, length)` if the target can read from an offset. The [viewer](viewer.md)
+  uses it when you seek in a video. The default reads the file from the beginning and drops what
+  comes before `start`.
 
 Raise `StorageError` for everything that goes wrong. Paths are relative, use `/`, and have been checked
 with `check_rel` when they reach `_write` through `put`.

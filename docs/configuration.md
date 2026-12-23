@@ -159,6 +159,22 @@ Rules:
 An enriched video needs free space for a temporary copy in the state folder, twice the size of the
 file if the storage is remote.
 
+## `[viewer]`
+
+Used by `vkbackup serve`. See [the viewer](viewer.md).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `host` | `"127.0.0.1"` | Address to listen on; `0.0.0.0` makes the viewer reachable from your network |
+| `port` | `8080` | Port; `0` picks a free one |
+| `cache_dir` | `<state>/viewer-cache` | Folder for thumbnails; can be deleted at any time |
+| `thumb_cache_mb` | `500` | Size limit of that folder; the least recently used thumbnails go first |
+| `page_size` | `50` | Messages per request, at most 200 |
+| `prefer_enriched` | `true` | Show the enriched copy of a file if there is one |
+| `timezone` | `export.timezone` | Time zone for display |
+| `basic_auth_user` | none | Ask for this user name; needs a password as well |
+| `basic_auth_password` | none | Better set through `VKBACKUP_VIEWER_PASSWORD` |
+
 ## `[logging]`
 
 | Key | Default | Meaning |
@@ -184,3 +200,13 @@ They take precedence over the file.
 | `VKBACKUP_COOKIES` | `fetch.session.cookies_file` |
 | `VKBACKUP_LOG_LEVEL` | `logging.level` |
 | `VKBACKUP_RCLONE_CONFIG` | the `config` option of rclone backends |
+| `VKBACKUP_STORAGE_BACKEND` | `storage.backend` |
+| `VKBACKUP_STORAGE_PATH` | the `path` option, if the storage backend is `local` |
+| `VKBACKUP_RCLONE_REMOTE` | the `remote` option, if the storage backend is `rclone` |
+| `VKBACKUP_VIEWER_HOST`, `VKBACKUP_VIEWER_PORT` | `viewer.host`, `viewer.port` |
+| `VKBACKUP_VIEWER_CACHE_DIR` | `viewer.cache_dir` |
+| `VKBACKUP_VIEWER_THUMB_CACHE_MB` | `viewer.thumb_cache_mb` |
+| `VKBACKUP_VIEWER_PAGE_SIZE` | `viewer.page_size` |
+| `VKBACKUP_VIEWER_PREFER_ENRICHED` | `viewer.prefer_enriched` |
+| `VKBACKUP_VIEWER_TIMEZONE` | `viewer.timezone` |
+| `VKBACKUP_VIEWER_USER`, `VKBACKUP_VIEWER_PASSWORD` | `viewer.basic_auth_user`, `viewer.basic_auth_password` |

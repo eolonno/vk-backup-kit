@@ -91,6 +91,8 @@ def test_storage_plugin_inherits_verified_operations(installed, tmp_path):
     backend.put(tmp_path / "f", "a/b")
     backend.move("a/b", "c")
     assert backend.files == {"c": b"data"}
+    with backend.open_range("c", 1, 2) as stream:  # works without an own implementation
+        assert stream.read() == b"at"
     with pytest.raises(StorageError, match="mismatch"):
         backend.put(tmp_path / "f", "d", "0" * 64)
 

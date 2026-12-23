@@ -12,7 +12,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(os.environ["FAKE_RCLONE_ROOT"])
-WITH_VALUE = {"--config", "--size", "--transfers", "--files-from-raw", "--max-depth"}
+WITH_VALUE = {
+    "--config",
+    "--size",
+    "--transfers",
+    "--files-from-raw",
+    "--max-depth",
+    "--offset",
+    "--count",
+}
 
 
 def local(name: str) -> Path:
@@ -68,7 +76,11 @@ def main() -> None:
         if not local(args[0]).is_file():
             not_found()
         with local(args[0]).open("rb") as fh:
-            shutil.copyfileobj(fh, sys.stdout.buffer)
+            fh.seek(int(options.get("--offset", 0)))
+            if "--count" in options:
+                sys.stdout.buffer.write(fh.read(int(options["--count"])))
+            else:
+                shutil.copyfileobj(fh, sys.stdout.buffer)
     elif command == "hashsum":
         assert args[0] == "sha256" and "--download" in options
         for rel in chosen:

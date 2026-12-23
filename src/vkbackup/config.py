@@ -110,6 +110,19 @@ class EnrichedConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ViewerConfig:
+    host: str = "127.0.0.1"
+    port: int = 8080
+    cache_dir: Path | None = None
+    thumb_cache_mb: int = 500
+    page_size: int = 50
+    prefer_enriched: bool = True
+    timezone: str = ""
+    basic_auth_user: str = ""
+    basic_auth_password: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class LoggingConfig:
     level: str = "INFO"
     console: str = "human"
@@ -127,12 +140,17 @@ class Config:
     storage: StorageConfig = field(default_factory=StorageConfig)
     metadata: MetadataConfig = field(default_factory=MetadataConfig)
     enriched: EnrichedConfig = field(default_factory=EnrichedConfig)
+    viewer: ViewerConfig = field(default_factory=ViewerConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     base_dir: Path = field(default_factory=Path.cwd)
 
     @property
     def tz(self) -> tzinfo:
         return parse_timezone(self.export.timezone)
+
+    @property
+    def viewer_tz(self) -> tzinfo:
+        return parse_timezone(self.viewer.timezone or self.export.timezone)
 
     @property
     def export_path(self) -> Path:
@@ -303,6 +321,16 @@ def _validate(cfg: Config) -> None:
             not cfg.enriched.options, "enriched.options", "needs enriched.backend to be set as well"
         )
 
+    viewer = cfg.viewer
+    _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")
+    _check(viewer.thumb_cache_mb >= 1, "viewer.thumb_cache_mb", "must be at least 1")
+    _check(1 <= viewer.page_size <= 200, "viewer.page_size", "must be between 1 and 200")
+    if viewer.timezone:
+        try:
+            parse_timezone(viewer.timezone)
+        except ValueError as exc:
+            raise ConfigError(f"viewer.timezone: {exc}") from exc
+
     _check(
         cfg.logging.level.upper() in LOG_LEVELS,
         "logging.level",
@@ -324,7 +352,34 @@ ENV_KEYS = {
     "VKBACKUP_STATE_DIR": ("state", "dir"),
     "VKBACKUP_COOKIES": ("fetch", "session", "cookies_file"),
     "VKBACKUP_LOG_LEVEL": ("logging", "level"),
+    "VKBACKUP_STORAGE_BACKEND": ("storage", "backend"),
+    "VKBACKUP_VIEWER_HOST": ("viewer", "host"),
+    "VKBACKUP_VIEWER_PORT": ("viewer", "port"),
+    "VKBACKUP_VIEWER_CACHE_DIR": ("viewer", "cache_dir"),
+    "VKBACKUP_VIEWER_THUMB_CACHE_MB": ("viewer", "thumb_cache_mb"),
+    "VKBACKUP_VIEWER_PAGE_SIZE": ("viewer", "page_size"),
+    "VKBACKUP_VIEWER_PREFER_ENRICHED": ("viewer", "prefer_enriched"),
+    "VKBACKUP_VIEWER_TIMEZONE": ("viewer", "timezone"),
+    "VKBACKUP_VIEWER_USER": ("viewer", "basic_auth_user"),
+    "VKBACKUP_VIEWER_PASSWORD": ("viewer", "basic_auth_password"),
 }
+
+
+def _env_value(name: str, keys: tuple[str, ...], text: str) -> Any:
+    """Convert to the type of the config key."""
+    hint: Any = Config
+    for key in keys:
+        hint = get_type_hints(hint)[key]
+    if hint is Path or Path in get_args(hint):
+        return str(Path(text).expanduser().absolute())
+    if hint is bool:
+        choices = {"true": True, "1": True, "false": False, "0": False}
+        _check(text.lower() in choices, name, "must be true or false")
+        return choices[text.lower()]
+    if hint is int:
+        _check(text.strip().isdecimal(), name, "must be a whole number")
+        return int(text)
+    return text
 
 
 def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> None:
@@ -338,8 +393,13 @@ def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> None:
 
     for name, keys in ENV_KEYS.items():
         if value := env.get(name):
-            is_path = keys[0] != "logging"
-            put(keys, str(Path(value).expanduser().absolute()) if is_path else value)
+            put(keys, _env_value(name, keys, value))
+    storage = data.get("storage", {})
+    backend = storage.get("backend", "local") if isinstance(storage, dict) else None
+    if (value := env.get("VKBACKUP_STORAGE_PATH")) and backend == "local":
+        put(("storage", "options", "path"), str(Path(value).expanduser().absolute()))
+    if (value := env.get("VKBACKUP_RCLONE_REMOTE")) and backend == "rclone":
+        put(("storage", "options", "remote"), value)
     if value := env.get("VKBACKUP_RCLONE_CONFIG"):
         for section in ("storage", "enriched"):
             node = data.get(section)

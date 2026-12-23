@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 import os
@@ -307,6 +308,29 @@ def cmd_doctor(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     return 1 if failed else 0
 
 
+def cmd_serve(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    from vkbackup.viewer.server import ViewerServer
+
+    changes = {k: v for k in ("host", "port") if (v := getattr(args, k)) is not None}
+    cfg = dataclasses.replace(cfg, viewer=dataclasses.replace(cfg.viewer, **changes))
+
+    def stop(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        with ViewerServer(cfg) as server:
+            if not server.viewer.has_text:
+                log.warning("the catalog has no message texts; run `vkbackup index` to add them")
+            print(f"viewer: {server.url} (stop with Ctrl-C)", flush=True)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    return 0
+
+
 # -- argument parsing -------------------------------------------------------------------
 
 
@@ -314,6 +338,13 @@ def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _port(text: str) -> int:
+    value = int(text)
+    if not 0 <= value <= 65535:
+        raise argparse.ArgumentTypeError("must be between 0 and 65535")
     return value
 
 
@@ -384,6 +415,9 @@ def build_parser() -> argparse.ArgumentParser:
     report = add("report", cmd_report, "per-chat summary")
     report.add_argument("--format", choices=("table", "json", "csv"), default="table")
     report.add_argument("-o", "--output", help="write to a file instead of the terminal")
+    serve = add("serve", cmd_serve, "browse the backup in a web browser (read-only)")
+    serve.add_argument("--host", help="address to listen on (default: viewer.host)")
+    serve.add_argument("--port", type=_port, help="port, 0 for any free one (default: viewer.port)")
     doctor = add("doctor", cmd_doctor, "check config, export, tools, storage and session")
     doctor.add_argument("--offline", action="store_true", help="skip storage and session checks")
     doctor.add_argument("--infer-tz", action="store_true",
@@ -398,13 +432,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_init(args)
         path = Path(args.config or os.environ.get("VKBACKUP_CONFIG") or DEFAULT_CONFIG_NAME)
         cfg = load_config(path.expanduser())
-        # Private, because the catalog lists chats and signed links.
-        cfg.state.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        serving = args.command == "serve"  # works on a read-only state folder
+        if not serving:
+            # Private, because the catalog lists chats and signed links.
+            cfg.state.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         run_id = new_run_id()
         setup_logging(
             cfg.logging,
             run_id,
-            cfg.state.dir / "logs" / "events.jsonl",
+            None if serving else cfg.state.dir / "logs" / "events.jsonl",
             verbose=args.verbose,
         )
         code: int = args.func(cfg, args, run_id)

@@ -93,6 +93,23 @@ enabled = false
 # [enriched.options]
 # path = "/mnt/photos/VK"
 
+[viewer]
+# `vkbackup serve`: browse the backup. For your own network only, never for the open internet.
+# host = "127.0.0.1"
+# port = 8080
+# Thumbnails. Default: <state.dir>/viewer-cache
+# cache_dir = ""
+# thumb_cache_mb = 500
+# Messages per request.
+# page_size = 50
+# Show the enriched copy of a file if there is one.
+# prefer_enriched = true
+# Default: export.timezone
+# timezone = ""
+# Ask for a login. The password can also come from $VKBACKUP_VIEWER_PASSWORD.
+# basic_auth_user = ""
+# basic_auth_password = ""
+
 [logging]
 # level = "INFO"
 # "human" (uses rich if installed), "plain" or "json".

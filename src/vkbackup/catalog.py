@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS messages(
     seq INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(peer_id, msg_id)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_messages_time ON messages(peer_id, ts, seq);
+CREATE INDEX IF NOT EXISTS idx_messages_time ON messages(peer_id, ts, seq, msg_id);
 CREATE TABLE IF NOT EXISTS message_text(
     id INTEGER PRIMARY KEY,
     peer_id INTEGER NOT NULL,
@@ -177,6 +177,41 @@ class Catalog:
         self.db.executescript(SCHEMA)
         self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.db.commit()
+
+    @classmethod
+    def open_readonly(cls, path: Path) -> Catalog:
+        """For the viewer: never creates, upgrades or changes anything.
+
+        Reading a WAL database needs its -shm file, which SQLite cannot create on a read-only
+        mount. If there is no WAL to read, the file is opened as immutable instead.
+        """
+        if not path.is_file():
+            raise VkBackupError(f"no catalog at {path}; run `vkbackup index` first")
+        uri = f"{path.absolute().as_uri()}?mode=ro"
+        wal = path.with_name(f"{path.name}-wal")
+        attempts = [uri]
+        if not wal.exists() or wal.stat().st_size == 0:
+            attempts.append(f"{uri}&immutable=1")
+        error: sqlite3.Error | None = None
+        for attempt in attempts:
+            db = sqlite3.connect(attempt, uri=True, check_same_thread=False)
+            try:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            except sqlite3.Error as exc:
+                db.close()
+                error = exc
+                continue
+            if version != SCHEMA_VERSION:
+                db.close()
+                wanted = "a newer version" if version > SCHEMA_VERSION else "an older version"
+                hint = "" if version > SCHEMA_VERSION else "; run `vkbackup index` once"
+                raise VkBackupError(f"{path} was created by {wanted} of vkbackup{hint}")
+            catalog = cls.__new__(cls)
+            catalog.path, catalog.db = path, db
+            db.row_factory = sqlite3.Row
+            return catalog
+        raise VkBackupError(f"cannot read {path}: {error}")
 
     def _migrate(self, version: int) -> None:
         """All steps in one transaction, so a failure leaves the old catalog intact."""
