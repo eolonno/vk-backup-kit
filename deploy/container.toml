@@ -1,0 +1,12 @@
+# Settings of the container image. Change them with environment variables, see
+# docs/configuration.md#environment-variables.
+
+[state]
+dir = "/data"
+
+[viewer]
+host = "0.0.0.0"
+cache_dir = "/cache"
+
+[logging]
+console = "plain"

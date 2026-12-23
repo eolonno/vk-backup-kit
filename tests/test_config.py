@@ -178,3 +178,18 @@ def test_viewer_settings_from_the_environment(tmp_path):
 def test_bad_environment_values_name_the_variable(tmp_path, name, value):
     with pytest.raises(ConfigError, match=f"^{name}: must be"):
         build(tmp_path, {name: value})
+
+
+@pytest.mark.parametrize("backend", ["local", "rclone"])
+def test_container_config_works_with_both_backends(backend):
+    from vkbackup.storage import create_backends
+
+    env = {
+        "VKBACKUP_STORAGE_PATH": "/backup",  # set by the image
+        "VKBACKUP_STORAGE_BACKEND": backend,
+        "VKBACKUP_RCLONE_REMOTE": "store:VK",
+    }
+    cfg = load_config(EXAMPLES.parent / "deploy" / "container.toml", env=env)
+    primary, _ = create_backends(cfg)
+    assert primary.identity == {"local": "local:/backup", "rclone": "rclone:store:VK/"}[backend]
+    assert cfg.viewer.host == "0.0.0.0" and cfg.state.dir == Path("/data")

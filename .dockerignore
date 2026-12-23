@@ -1,0 +1,10 @@
+# Only what the image needs. Private data can never get into the build.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src
+!deploy/container.toml
+!deploy/entrypoint.sh
+**/__pycache__
+**/*.pyc

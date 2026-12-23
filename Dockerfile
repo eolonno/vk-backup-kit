@@ -1,0 +1,58 @@
+# The viewer: `vkbackup serve` plus rclone. See docs/viewer.md.
+
+FROM python:3.13-slim AS build
+
+ARG TARGETARCH=amd64
+ARG RCLONE_VERSION=1.76.1
+ARG RCLONE_SHA256_AMD64=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+ARG RCLONE_SHA256_ARM64=3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) sum="$RCLONE_SHA256_AMD64" ;; \
+        arm64) sum="$RCLONE_SHA256_ARM64" ;; \
+        *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    name="rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}"; \
+    curl -fsSL -o /tmp/rclone.zip "https://downloads.rclone.org/v${RCLONE_VERSION}/${name}.zip"; \
+    echo "${sum}  /tmp/rclone.zip" | sha256sum -c -; \
+    unzip -q /tmp/rclone.zip -d /tmp; \
+    install -m 0755 "/tmp/${name}/rclone" /usr/local/bin/rclone
+
+WORKDIR /src
+COPY pyproject.toml README.md LICENSE ./
+COPY src ./src
+RUN python -m venv /opt/vkbackup && /opt/vkbackup/bin/pip install --no-cache-dir .
+
+FROM python:3.13-slim
+
+COPY --from=build /usr/local/bin/rclone /usr/local/bin/rclone
+COPY --from=build /opt/vkbackup /opt/vkbackup
+COPY deploy/container.toml /etc/vkbackup/vkbackup.toml
+COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint
+
+# The folders are writable for every user, because compose may run the container as your own.
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin vkbackup \
+    && mkdir -p /data /cache /backup \
+    && chmod 1777 /data /cache
+
+ENV PATH="/opt/vkbackup/bin:$PATH" \
+    HOME=/tmp \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    VKBACKUP_CONFIG=/etc/vkbackup/vkbackup.toml \
+    VKBACKUP_STORAGE_PATH=/backup
+
+USER 10001
+VOLUME ["/cache"]
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('VKBACKUP_VIEWER_PORT', '8080') + '/healthz', timeout=8)"]
+
+ENTRYPOINT ["entrypoint"]
+CMD ["serve"]
