@@ -26,3 +26,7 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Build artifacts
+*.whl
+dist/

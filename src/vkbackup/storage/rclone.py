@@ -121,8 +121,11 @@ class RcloneBackend(StorageBackend):
             stderr=subprocess.PIPE,
         )
         assert process.stdin is not None and process.stderr is not None  # noqa: S101
+        sent = 0
         try:
-            shutil.copyfileobj(stream, process.stdin, CHUNK)
+            while chunk := stream.read(CHUNK):
+                process.stdin.write(chunk)
+                sent += len(chunk)
             process.stdin.close()
         except BrokenPipeError:
             pass  # rclone gave up early; its exit code and stderr say why
@@ -134,6 +137,11 @@ class RcloneBackend(StorageBackend):
         process.stderr.close()
         if code := process.wait():
             raise self._error("rcat", code, stderr)
+        if sent != size:
+            # Older rclone versions accept a short stream silently; never keep a
+            # truncated object.
+            self._run("deletefile", self._remote(rel), ok=(0, *_NOT_FOUND))
+            raise StorageError(f"rcat {rel}: sent {sent} bytes, expected {size}")
 
     def stat(self, rel: str) -> FileStat | None:
         result = self._run(

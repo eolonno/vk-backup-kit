@@ -125,7 +125,10 @@ def _console_handler(style: str, run_id: str) -> logging.Handler:
         except ImportError:
             pass
         else:
-            return RichHandler(show_path=False, markup=False, highlighter=None)
+            rich_handler: logging.Handler = RichHandler(
+                show_path=False, markup=False, highlighter=None
+            )
+            return rich_handler
     handler = logging.StreamHandler()
     handler.setFormatter(JsonFormatter(run_id) if style == "json" else HumanFormatter())
     return handler
