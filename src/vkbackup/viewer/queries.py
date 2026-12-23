@@ -95,6 +95,8 @@ def reason(status: str | None, category: str, detail: str, http_status: int | No
         return "The catalog has no details of this file"
     if status == Status.PLACEHOLDER:
         return _NO_LINK.get(category, "The export has no link to it")
+    if status == Status.EXCLUDED and detail.lower().startswith("removed"):
+        return "Removed from the backup"
     if status == Status.NOT_FOUND_OR_DENIED:
         for text, meaning in _DENIED:
             if text in detail.lower():
@@ -405,13 +407,14 @@ class Queries:
             )
             params += [*key[:3], *key]
         order = "ASC" if after is not None else "DESC"
-        # CROSS JOIN keeps the messages, which are read in order, in the outer loop.
+        # CROSS JOIN fixes the order of the loops: messages first, which are read in order.
+        # With a plain JOIN anywhere, SQLite may start from all results of the catalog.
         rows = self.db.execute(
             f"SELECT {_ATTACHMENT}, m.sender_id, m.sender_name, m.is_self, m.ts, m.ts_text"
             " FROM messages m CROSS JOIN attachments a"
             " ON a.peer_id = m.peer_id AND a.msg_id = m.msg_id"
-            " JOIN results r ON r.att_id = a.att_id AND r.status = 'verified'"
-            " JOIN files f ON f.sha256 = r.sha256"
+            " CROSS JOIN results r ON r.att_id = a.att_id AND r.status = 'verified'"
+            " CROSS JOIN files f ON f.sha256 = r.sha256"
             f" WHERE m.peer_id = ? {position} AND ({where})"
             f" ORDER BY m.ts {order}, m.seq {order}, m.msg_id {order}, a.ord {order} LIMIT ?",
             (*params, limit + 1),

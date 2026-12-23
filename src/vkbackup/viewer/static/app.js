@@ -22,7 +22,7 @@ const STATUSES = {
     external: "Hosted outside VK",
     unsupported: "No file to download",
     not_a_file: "Empty or damaged",
-    excluded: "Too large",
+    excluded: "Left out of the backup",
     placeholder: "Not in the export",
 };
 const MAX_MESSAGES = 600; // in the page at once; older or newer ones are loaded again
@@ -97,6 +97,11 @@ function linkified(text) {
     }
     out.push(text.slice(end));
     return out;
+}
+
+/** Our own notes: `commands` in backticks become <code>. */
+function note(text) {
+    return text.split("`").map((part, i) => (i % 2 ? el("code", {}, part) : part));
 }
 
 function bar(title, ...tools) {
@@ -192,7 +197,7 @@ function attachment(item, chat, message, single) {
             "div.missing",
             {},
             item.type || item.category,
-            el("div.muted", {}, item.reason),
+            el("div.muted", {}, ...note(item.reason)),
             item.link ? external(item.link, "Open the original page") : null,
         );
     }
@@ -260,7 +265,7 @@ function openChat(current, id, messageId) {
             : el(
                   "p.notice",
                   {},
-                  "The catalog has no message texts. Run `vkbackup index` to add them.",
+                  ...note("The catalog has no message texts. Run `vkbackup index` to add them."),
               ),
         list,
     );

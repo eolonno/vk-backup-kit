@@ -18,7 +18,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -35,7 +35,7 @@ from vkbackup.indexer import index_export
 from vkbackup.models import Status
 from vkbackup.storage import create_backends
 from vkbackup.viewer.media import RangeError, ThumbCache, parse_range, render_thumbnail
-from vkbackup.viewer.queries import link, reason, search_expression, snippet
+from vkbackup.viewer.queries import Queries, link, reason, search_expression, snippet
 from vkbackup.viewer.server import ViewerServer
 
 XSS = "<script>alert(1)</script><img src=x onerror=alert(2)>"
@@ -243,6 +243,20 @@ def test_paging_does_not_scan(cfg):
     ).fetchall()
     db.close()
     assert len(plan) == 1 and "idx_messages_time (peer_id=? AND (ts,seq" in plan[0][3]
+
+
+def test_gallery_reads_messages_in_order(cfg):
+    """Starting from the results of all chats would take minutes in a large catalog."""
+    catalog = Catalog.open_readonly(cfg.state.dir / "catalog.sqlite")
+    statements: list[str] = []
+    catalog.db.set_trace_callback(statements.append)
+    Queries(catalog, UTC).media(fx.ALICE, 10)
+    catalog.db.set_trace_callback(None)
+    query = next(s for s in statements if "CROSS JOIN" in s)
+    plan = [row[3] for row in catalog.db.execute(f"EXPLAIN QUERY PLAN {query}")]
+    catalog.close()
+    loops = [step.split()[1] for step in plan if step.startswith(("SEARCH", "SCAN"))]
+    assert loops == ["m", "a", "r", "f"]
 
 
 def test_message_with_attachments(client):
@@ -639,6 +653,8 @@ def test_command_line(cfg, tmp_path):
         ("not_found_or_denied", "photo", "", 404, "Deleted from VK"),
         ("not_found_or_denied", "photo", "", 403, "Deleted or not accessible"),
         ("auth_required", "doc", "", None, "Needs a login; run `vkbackup fetch --session`"),
+        ("excluded", "video", "over fetch.max_file_mb", 200, "Larger than the configured limit"),
+        ("excluded", "video", "removed by the owner", None, "Removed from the backup"),
         ("placeholder", "photo", "", None, "The export has no link to it"),
         ("from_the_future", "photo", "", None, "from_the_future"),
     ],
