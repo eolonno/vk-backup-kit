@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from vkbackup.catalog import SCHEMA_VERSION, Catalog, is_damage
+from vkbackup.catalog import SCHEMA_VERSION, Catalog, describe, is_damage
 from vkbackup.config import Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
 from vkbackup.logs import log_event
@@ -67,24 +67,33 @@ def publish(cfg: Config, catalog: Catalog) -> None:
                 log_event(log, "published", "catalog published", bytes=size)
             if cfg.publish.upload and storage:
                 _upload(cfg, catalog, storage, copy, size)
-    except (OSError, sqlite3.Error) as exc:
-        if isinstance(exc, sqlite3.Error) and is_damage(exc):
-            raise _damaged(cfg) from exc
+    except sqlite3.Error as exc:
+        raise PublishError(explain(cfg, exc)) from exc
+    except OSError as exc:
         raise PublishError(f"the catalog could not be published: {exc}") from exc
     except StorageError as exc:
         raise PublishError(f"the catalog could not be stored: {exc}") from exc
 
 
-def _damaged(cfg: Config) -> PublishError:
+def damage_message(cfg: Config) -> str:
+    """The copy for the web app comes first: it is made before the upload, so it is never older."""
     away = f"move catalog.sqlite* out of {cfg.state.dir} and"
-    if cfg.publish.upload:
-        advice = f"To go back to the stored copy, {away} run `vkbackup restore-catalog`"
-    else:
+    if cfg.publish.path and cfg.publish.path.is_file():
         advice = (
             f"{cfg.publish.path} may be the last good one, so save it first. To go back to it,"
             f" {away} put a copy of that file there as catalog.sqlite"
         )
-    return PublishError(f"the catalog is damaged, so no copy of it is replaced. {advice}")
+    elif cfg.publish.upload:
+        advice = f"To go back to the stored copy, {away} run `vkbackup restore-catalog`"
+    else:
+        advice = f"There is no other copy that vkbackup knows; use a backup of {cfg.state.dir}"
+    return f"the catalog is damaged, so no copy of it is replaced. {advice}"
+
+
+def explain(cfg: Config, exc: sqlite3.Error) -> str:
+    if is_damage(exc):
+        return damage_message(cfg)
+    return f"the catalog cannot be used now: {describe(exc)}"
 
 
 def _storage(cfg: Config) -> StorageBackend | None:
@@ -139,7 +148,7 @@ def _copy(cfg: Config, catalog: Catalog, target: Path, upload_id: int) -> Iterat
             db.commit()
             db.execute(f"PRAGMA application_id = {upload_id}")
         if _problem(part):  # a copy has the same damage, and must not replace a good one
-            raise _damaged(cfg)
+            raise PublishError(damage_message(cfg))
         with part.open("rb") as handle:
             os.fsync(handle.fileno())
         yield part
@@ -239,7 +248,8 @@ def restore(cfg: Config) -> None:
                 target.with_name(target.name + suffix).unlink(missing_ok=True)
             part.replace(target)
     except (OSError, sqlite3.Error) as exc:
-        raise VkBackupError(f"the catalog could not be restored: {exc}") from exc
+        reason = describe(exc) if isinstance(exc, sqlite3.Error) else exc
+        raise VkBackupError(f"the catalog could not be restored: {reason}") from exc
     log_event(log, "catalog_restored", "catalog restored from the storage", bytes=size)
 
 

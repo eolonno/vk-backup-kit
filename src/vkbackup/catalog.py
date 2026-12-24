@@ -180,6 +180,11 @@ def is_damage(exc: sqlite3.Error) -> bool:
     return code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 
 
+def describe(exc: sqlite3.Error) -> str:
+    """For messages. Errors of Python itself, unlike those of SQLite, can quote private text."""
+    return str(exc) if hasattr(exc, "sqlite_errorcode") else "it has text that cannot be read"
+
+
 class Catalog:
     """Thin, typed wrapper around the database. Used by one process at a time."""
 

@@ -13,7 +13,7 @@ import pytest
 
 from tests.conftest import VOICE, A, B, C, Project, damage, jpeg
 from vkbackup import cli
-from vkbackup.catalog import Catalog
+from vkbackup.catalog import Catalog, is_damage
 from vkbackup.errors import StorageError
 from vkbackup.publish import _problem
 from vkbackup.storage import FileStat, LocalBackend
@@ -483,7 +483,21 @@ def test_a_check_that_cannot_run_is_not_called_damage(project, monkeypatch, comm
     assert project.run(command) == 1
     message = capsys.readouterr().err
     assert "disk I/O error" in message and "damaged" not in message
+    if command == "restore-catalog":
+        assert "could not be restored" in message
     assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_damage_is_recognised_by_its_detailed_code():
+    assert is_damage(failing(sqlite3.SQLITE_CORRUPT_INDEX, "malformed"))
+    assert not is_damage(failing(sqlite3.SQLITE_IOERR_READ, "disk I/O error"))
+    assert not is_damage(sqlite3.OperationalError("raised by Python itself"))
+
+
+def test_a_failed_first_import_has_only_its_own_error(project, published, capsys):
+    (project.root / "Archive.zip").write_bytes(b"broken")
+    assert project.run("index") == 1
+    assert "catalog is empty" not in capsys.readouterr().err
 
 
 def test_the_check_tells_damage_from_other_errors(tmp_path):
@@ -508,6 +522,123 @@ def test_damage_during_a_paused_run_does_not_hide_the_pause(project, web, publis
 
     monkeypatch.setattr(Catalog, "finish_run", finish)
     assert project.run("fetch") == 2
+
+
+def test_the_advice_never_loses_newer_results(project, media, monkeypatch, capsys):
+    """The upload failed, so only the copy for the web app has the downloads."""
+    configure(project, 'path = "out/catalog.sqlite"\nupload = true')
+    published = project.root / "out" / "catalog.sqlite"
+    project.run("index")
+
+    def fail(self, local, rel, sha256=None):
+        raise StorageError("offline")
+
+    with monkeypatch.context() as patch:
+        original = LocalBackend.put
+        patch.setattr(
+            LocalBackend,
+            "put",
+            lambda self, local, rel, sha256=None: (
+                fail(self, local, rel) if rel == REMOTE else original(self, local, rel, sha256)
+            ),
+        )
+        assert project.run("fetch") == 1
+    good = published.read_bytes()
+    own = project.root / "state" / "catalog.sqlite"
+    damage(own, "message_text")
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    message = capsys.readouterr().err
+    assert str(published) in message and "save it first" in message
+    lose_the_state(project)
+    own.parent.mkdir(exist_ok=True)
+    own.write_bytes(good)
+    assert project.run("verify") == 0
+    assert project.statuses()["verified"] == 4
+    assert count(project.store / REMOTE, "stored") == 3
+
+
+@pytest.mark.parametrize("place", ["conversations", "header"])
+@pytest.mark.parametrize("command", ["verify", "publish", "status"])
+def test_every_command_gives_the_advice(project, media, published, place, command, capsys):
+    project.run("index")
+    own = project.root / "state" / "catalog.sqlite"
+    if place == "header":
+        own.write_bytes(b"\xff" * 4096 + own.read_bytes()[4096:])
+    else:
+        damage(own, place)
+    capsys.readouterr()
+    assert project.run(command) == 1
+    message = capsys.readouterr().err
+    assert "damaged" in message and str(published) in message
+
+
+def test_without_any_copy_the_advice_promises_none(project, capsys):
+    project.run("index")
+    damage(project.root / "state" / "catalog.sqlite", "conversations")
+    capsys.readouterr()
+    assert project.run("status") == 1
+    message = capsys.readouterr().err
+    assert "damaged" in message and "restore-catalog" not in message and "None" not in message
+
+
+@pytest.mark.parametrize("command", ["index", "publish"])
+def test_an_emptied_file_does_not_replace_a_good_copy(project, media, published, command, capsys):
+    project.run("index")
+    project.run("fetch")
+    good = published.read_bytes()
+    lose_the_state(project)
+    (project.root / "state").mkdir(exist_ok=True)
+    (project.root / "state" / "catalog.sqlite").touch()
+    capsys.readouterr()
+    assert project.run(command) == 1
+    assert "damaged" in capsys.readouterr().err
+    assert published.read_bytes() == good
+
+
+def test_an_empty_file_without_a_copy_is_a_new_start(project):
+    (project.root / "state").mkdir(exist_ok=True)
+    (project.root / "state" / "catalog.sqlite").touch()
+    assert project.run("index") == 0
+
+
+@pytest.mark.parametrize("method", ["finish_run", "queue"])
+@pytest.mark.parametrize("paused", [True, False])
+def test_damage_at_the_end_of_a_run(project, web, published, monkeypatch, method, paused):
+    """A pause stays a pause, and a run that could not be recorded is no success."""
+    for url in (A, B, C, VOICE):
+        web.add(url, status=500) if paused else web.add(url, jpeg("red"))
+    project.run("index")
+    original, calls = getattr(Catalog, method), []
+
+    def broken(self, *args, **more):
+        calls.append(1)
+        if method == "queue" and len(calls) == 1:  # the first one is for the work itself
+            return original(self, *args, **more)
+        raise failing(sqlite3.SQLITE_CORRUPT, "database disk image is malformed")
+
+    monkeypatch.setattr(Catalog, method, broken)
+    assert project.run("fetch") == (2 if paused else 1)
+    assert calls
+
+
+@pytest.mark.parametrize("command", ["report", "publish"])
+def test_an_error_shows_no_text_of_the_catalog(project, published, command, monkeypatch, capsys):
+    project.run("index")
+    db = sqlite3.connect(project.root / "state" / "catalog.sqlite")
+    db.execute("UPDATE conversations SET title = CAST(X'536563726574FF' AS TEXT)")
+    db.commit()
+    db.close()
+    if command == "publish":
+
+        def totals(self):
+            return {"conversations": self.db.execute("SELECT title FROM conversations").fetchall()}
+
+        monkeypatch.setattr(Catalog, "totals", totals)
+    capsys.readouterr()
+    assert project.run(command) == 1
+    shown = capsys.readouterr()
+    assert "Secret" not in shown.err + shown.out and "cannot be read" in shown.err
 
 
 def test_an_empty_catalog_is_not_published(project, capsys):
