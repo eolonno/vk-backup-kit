@@ -651,7 +651,7 @@ def test_the_advice_skips_a_damaged_copy(project, media, capsys):
     capsys.readouterr()
     assert project.run("publish") == 1
     message = capsys.readouterr().err
-    assert "restore-catalog" in message and str(published) not in message
+    assert "restore-catalog" in message and f"{published} is damaged too" in message
     lose_the_state(project)
     assert project.run("restore-catalog") == 0
     assert project.run("publish") == 0
@@ -667,6 +667,40 @@ def test_with_two_copies_the_advice_names_both(project, capsys):
     assert project.run("publish") == 1
     message = capsys.readouterr().err
     assert str(project.root / "out" / "catalog.sqlite") in message and "restore-catalog" in message
+
+
+@pytest.mark.parametrize("copy", ["damaged", "missing"])
+def test_the_advice_with_upload_works_if_nothing_was_stored(project, capsys, copy):
+    configure(project, 'path = "out/catalog.sqlite"\nupload = true')
+    published = project.root / "out" / "catalog.sqlite"
+    project.run("index")
+    (project.store / REMOTE).unlink()
+    damage(project.root / "state" / "catalog.sqlite", "conversations")
+    if copy == "damaged":
+        damage(published, "messages")
+    else:
+        published.unlink()
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    message = capsys.readouterr().err
+    assert "restore-catalog" in message and "If nothing is stored there" in message
+    assert (f"{published} is damaged too" in message) == (copy == "damaged")
+    lose_the_state(project)
+    assert project.run("restore-catalog") == 1
+    assert project.run("index") == 0 and count(published) == 6
+
+
+@pytest.mark.parametrize("size", [0, 511])
+def test_two_cut_off_files_are_a_new_start(project, published, size):
+    """There is nothing to save in a file that is shorter than one page."""
+    project.run("index")
+    start = published.read_bytes()[:size]
+    lose_the_state(project)
+    (project.root / "state").mkdir(exist_ok=True)
+    (project.root / "state" / "catalog.sqlite").write_bytes(b"")
+    published.write_bytes(start)
+    assert project.run("index") == 0
+    assert count(published) == 6
 
 
 def test_the_catalog_is_not_called_its_own_copy(project, capsys):
