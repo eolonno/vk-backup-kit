@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from vkbackup import __version__
-from vkbackup.catalog import Catalog
+from vkbackup.catalog import Catalog, is_damage
 from vkbackup.config import DEFAULT_CONFIG_NAME, Config, config_template, load_config
 from vkbackup.derive import Deriver
 from vkbackup.doctor import guess_timezone, run_checks
@@ -126,11 +127,12 @@ def _tracked(
 
 def _publish_after(cfg: Config, catalog: Catalog) -> bool:
     """A problem here is reported, but never hides how the run itself ended."""
-    if not is_enabled(cfg) or not catalog.totals()["conversations"]:
+    if not is_enabled(cfg):
         return True
     try:
-        publish(cfg, catalog)
-    except VkBackupError as exc:
+        if catalog.totals()["conversations"]:
+            publish(cfg, catalog)
+    except (VkBackupError, sqlite3.Error) as exc:
         log.error("%s", exc)
         return False
     return True
@@ -528,6 +530,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("vkbackup: interrupted; progress is saved", file=sys.stderr)
         return 2
+    except sqlite3.Error as exc:
+        problem = "is damaged" if is_damage(exc) else "cannot be used now"
+        print(f"vkbackup: the catalog {problem}: {exc}", file=sys.stderr)
+        return 1
     except BrokenPipeError:  # for example `vkbackup report | head`
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 1

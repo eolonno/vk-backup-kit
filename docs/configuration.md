@@ -230,6 +230,9 @@ an empty one. A catalog in the storage is only replaced by a later state of itse
 example from a second computer, is left alone, and the command reports an error. Do not run two
 computers with the same `remote_path` at the same time.
 
+If the structure of the catalog is damaged, for example by a failing disk, it is not copied: the command
+reports it, and both copies stay as they are. Single changed characters cannot be noticed.
+
 The copy has the same private data as the catalog: messages, names and links.
 
 ## `[logging]`

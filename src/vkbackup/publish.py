@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from vkbackup.catalog import SCHEMA_VERSION, Catalog
+from vkbackup.catalog import SCHEMA_VERSION, Catalog, is_damage
 from vkbackup.config import Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
 from vkbackup.logs import log_event
@@ -41,23 +41,25 @@ def is_enabled(cfg: Config) -> bool:
 
 def publish(cfg: Config, catalog: Catalog) -> None:
     """Replace the published copy and, if configured, the one in the storage."""
-    if catalog.get_meta(IMPORT_RUNNING):
-        raise PublishError("the last import did not finish; run `vkbackup index` again")
-    if not catalog.totals()["conversations"]:
-        raise PublishError("the catalog is empty; run `vkbackup index` first")
-    target = cfg.publish.path or cfg.state.dir / "upload.sqlite"
-    own = cfg.state.dir / "catalog.sqlite"
-    if _same_file(target, own):
-        raise ConfigError("publish.path: must not be the catalog itself")
-    storage = _storage(cfg)
-    if isinstance(storage, LocalBackend) and _same_file(
-        target, storage.root / cfg.publish.remote_path
-    ):
-        # It would be replaced without a look at what is there.
-        raise ConfigError("publish.path: is the copy in the storage; use publish.upload for that")
     try:
+        if catalog.get_meta(IMPORT_RUNNING):
+            raise PublishError("the last import did not finish; run `vkbackup index` again")
+        if not catalog.totals()["conversations"]:
+            raise PublishError("the catalog is empty; run `vkbackup index` first")
+        target = cfg.publish.path or cfg.state.dir / "upload.sqlite"
+        own = cfg.state.dir / "catalog.sqlite"
+        if _same_file(target, own):
+            raise ConfigError("publish.path: must not be the catalog itself")
+        storage = _storage(cfg)
+        if isinstance(storage, LocalBackend) and _same_file(
+            target, storage.root / cfg.publish.remote_path
+        ):
+            # It would be replaced without a look at what is there.
+            raise ConfigError(
+                "publish.path: is the copy in the storage; use publish.upload for that"
+            )
         upload_id = _new_upload_id(catalog) if cfg.publish.upload else 0
-        with _copy(catalog, target, upload_id) as copy:
+        with _copy(cfg, catalog, target, upload_id) as copy:
             size = copy.stat().st_size
             if cfg.publish.path:
                 copy.replace(target)
@@ -66,9 +68,23 @@ def publish(cfg: Config, catalog: Catalog) -> None:
             if cfg.publish.upload and storage:
                 _upload(cfg, catalog, storage, copy, size)
     except (OSError, sqlite3.Error) as exc:
+        if isinstance(exc, sqlite3.Error) and is_damage(exc):
+            raise _damaged(cfg) from exc
         raise PublishError(f"the catalog could not be published: {exc}") from exc
     except StorageError as exc:
         raise PublishError(f"the catalog could not be stored: {exc}") from exc
+
+
+def _damaged(cfg: Config) -> PublishError:
+    away = f"move catalog.sqlite* out of {cfg.state.dir} and"
+    if cfg.publish.upload:
+        advice = f"To go back to the stored copy, {away} run `vkbackup restore-catalog`"
+    else:
+        advice = (
+            f"{cfg.publish.path} may be the last good one, so save it first. To go back to it,"
+            f" {away} put a copy of that file there as catalog.sqlite"
+        )
+    return PublishError(f"the catalog is damaged, so no copy of it is replaced. {advice}")
 
 
 def _storage(cfg: Config) -> StorageBackend | None:
@@ -102,7 +118,7 @@ def _part(target: Path) -> Iterator[Path]:
 
 
 @contextmanager
-def _copy(catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
+def _copy(cfg: Config, catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
     """A complete copy next to ``target`` in a single file, without a WAL."""
     with _part(target) as part:
         pages, page_size = (
@@ -122,6 +138,8 @@ def _copy(catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
             db.execute("DELETE FROM meta WHERE key = ?", (_UPLOAD_PENDING,))
             db.commit()
             db.execute(f"PRAGMA application_id = {upload_id}")
+        if _problem(part):  # a copy has the same damage, and must not replace a good one
+            raise _damaged(cfg)
         with part.open("rb") as handle:
             os.fsync(handle.fileno())
         yield part
@@ -214,24 +232,27 @@ def restore(cfg: Config) -> None:
             part.touch(mode=0o600)
             storage.download(rel, part)
             part.chmod(0o600)
-            _check(part)
+            if problem := _problem(part):
+                raise VkBackupError(f"the catalog in the storage {problem}")
             size = part.stat().st_size
             for suffix in ("-wal", "-shm"):  # leftovers would be applied to the new file
                 target.with_name(target.name + suffix).unlink(missing_ok=True)
             part.replace(target)
-    except OSError as exc:
+    except (OSError, sqlite3.Error) as exc:
         raise VkBackupError(f"the catalog could not be restored: {exc}") from exc
     log_event(log, "catalog_restored", "catalog restored from the storage", bytes=size)
 
 
-def _check(path: Path) -> None:
+def _problem(path: Path) -> str:
+    """What is wrong with a copy of a catalog, or nothing."""
     try:
         with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             healthy = db.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        if not is_damage(exc):
+            raise
         version, healthy = 0, False
     if not healthy or not version:
-        raise VkBackupError("the catalog in the storage is damaged or not a catalog")
-    if version > SCHEMA_VERSION:
-        raise VkBackupError("the catalog in the storage was made by a newer version of vkbackup")
+        return "is damaged or not a catalog"
+    return "was made by a newer version of vkbackup" if version > SCHEMA_VERSION else ""
