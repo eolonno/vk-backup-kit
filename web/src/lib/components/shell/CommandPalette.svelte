@@ -2,6 +2,7 @@
     import { goto } from '$app/navigation';
     import { Command, Dialog } from 'bits-ui';
     import ChartColumn from '@lucide/svelte/icons/chart-column';
+    import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
     import House from '@lucide/svelte/icons/house';
     import Info from '@lucide/svelte/icons/info';
     import Search from '@lucide/svelte/icons/search';
@@ -22,6 +23,7 @@
             label: `${t.nav.stats}: ${feature.title}`,
             icon: ChartColumn,
         })),
+        { href: '/backup', label: t.nav.backup, icon: HardDriveDownload },
         { href: '/about', label: t.nav.about, icon: Info },
     ];
 

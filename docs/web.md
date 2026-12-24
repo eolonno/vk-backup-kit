@@ -2,7 +2,8 @@
 
 A site for browsing your backup: chats with their photos, voice messages and videos, a gallery per
 chat, search in all messages, and statistics. It lives in [`web/`](../web) and runs on
-[Bun](https://bun.sh). It only reads; nothing can be changed or sent from it.
+[Bun](https://bun.sh). The pages only read. With a login, the Backup page can also start and stop jobs
+of the worker, see [below](#start-backups-from-the-site).
 
 [`vkbackup serve`](viewer.md) is the smaller alternative that needs nothing but Python.
 
@@ -64,6 +65,22 @@ Without a login, the site answers only to IP addresses, names without a dot such
 `localhost`. If you open it under another name, such as `vk.example.org` or `nas.local`, put that name
 into `VKBACKUP_VIEWER_ALLOWED_HOSTS`; several are separated by commas. This keeps other websites from
 reading your messages through your browser.
+
+## Start backups from the site
+
+The Backup page shows what the worker does, and starts and stops imports, downloads, checks of the
+stored files and updates of the metadata. It needs three things:
+
+- `vkbackup worker`, which `compose.yaml` runs next to the site,
+- `VKBACKUP_WORKER_SOCKET` for both, which `compose.yaml` sets as well,
+- a login: set `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD`. Everyone who knows it can start
+  jobs.
+
+Downloads from VK start only when you press a button, keep the limits in `[fetch]`, and never use your
+VK session. No job deletes files. A stopped job keeps what is done so far.
+
+A reverse proxy must pass on the `Host` header unchanged. Otherwise the site takes your own requests for
+those of another website and refuses them.
 
 ## Good to know
 

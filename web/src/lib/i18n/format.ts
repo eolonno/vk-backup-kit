@@ -89,5 +89,23 @@ export function dayIso(day: number): string {
     return new Date(day * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** `24 Dec 2026, 18:05`, for a point in time as ISO text, in the configured time zone. */
+export function moment(iso: string, zone: string): string {
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return '';
+    const fixed = /^([+-])(\d\d):(\d\d)$/.exec(zone);
+    const minutes = fixed
+        ? (fixed[1] === '-' ? -1 : 1) * (Number(fixed[2]) * 60 + Number(fixed[3]))
+        : 0;
+    return format(new Date(ms + minutes * 60_000), {
+        timeZone: fixed ? 'UTC' : zone,
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+}
+
 /** `+03:00` reads better as `UTC+03:00`. */
 export const zoneName = (zone: string) => (/^[+-]/.test(zone) ? `UTC${zone}` : zone);

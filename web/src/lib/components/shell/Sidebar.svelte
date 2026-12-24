@@ -1,6 +1,7 @@
 <script lang="ts">
     import { page } from '$app/state';
     import ChartColumn from '@lucide/svelte/icons/chart-column';
+    import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
     import Info from '@lucide/svelte/icons/info';
     import Search from '@lucide/svelte/icons/search';
     import X from '@lucide/svelte/icons/x';
@@ -17,6 +18,7 @@
     const LINKS = [
         { href: '/search', label: t.nav.search, icon: Search },
         { href: '/stats', label: t.nav.stats, icon: ChartColumn },
+        { href: '/backup', label: t.nav.backup, icon: HardDriveDownload },
         { href: '/about', label: t.nav.aboutShort, icon: Info },
     ];
 
@@ -59,7 +61,7 @@
             <a
                 {href}
                 aria-current={page.url.pathname.startsWith(href) ? 'page' : undefined}
-                class="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg text-[0.8125rem] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary lg:h-9"
+                class="flex h-12 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary lg:h-9 lg:flex-row lg:gap-1.5 lg:text-[0.8125rem]"
             >
                 <Icon class="size-4" />
                 {label}
