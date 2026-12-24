@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
+import logging
 import shutil
 import time
 from pathlib import Path
 
 import pytest
 
+from vkbackup import cli, doctor
+from vkbackup.catalog import Catalog
 from vkbackup.errors import ConfigError, StorageError
 from vkbackup.storage import (
     LocalBackend,
@@ -189,9 +193,12 @@ def test_rclone_size_only_copy_reads_nothing_back(fake_rclone, source):
 @pytest.mark.parametrize(
     ("name", "shown"),
     [
-        ("rclone:nc,pass=HUNTER2:vk/", "rclone:nc,[options hidden]:vk/"),
-        ('rclone:nc,url="https://u:HUNTER2@x/",vendor=other:vk/', "rclone:nc,[options hidden]:vk/"),
-        ('rclone:nc,pass="a:HUNTER2,b":', "rclone:nc,[options hidden]:"),
+        ("rclone:nc,pass=HUNTER2:vk/", "rclone:nc,[options hidden]"),
+        ('rclone:nc,url="https://u:HUNTER2@x/",vendor=other:vk/', "rclone:nc,[options hidden]"),
+        ('rclone:nc,pass="a:HUNTER2,b":', "rclone:nc,[options hidden]"),
+        ("rclone:nc,user=o'x,pass='a:HUNTER2':vk/", "rclone:nc,[options hidden]"),
+        ("rclone:nc,pass=a:HUNTER2:vk/", "rclone:nc,[options hidden]"),
+        ("rclone:nc,pass='a:HUNTER2", "rclone:nc,[options hidden]"),
         ("rclone:secret:VK, old/", "rclone:secret:VK, old/"),
         ("local:/srv/a,b=c:d", "local:/srv/a,b=c:d"),
         ("mine", "mine"),
@@ -199,6 +206,41 @@ def test_rclone_size_only_copy_reads_nothing_back(fake_rclone, source):
 )
 def test_names_are_shown_without_inline_options(name, shown):
     assert public_name(name) == shown
+
+
+INLINE = "nc,pass='a:HUNTER2':vk"
+
+
+def test_messages_hide_inline_options(make_config, tmp_path, caplog, monkeypatch):
+    options = {"remote": INLINE}
+    cfg = make_config(
+        storage={"backend": "rclone", "options": options},
+        enriched={"enabled": True, "backend": "rclone", "options": options},
+    )
+    backend = RcloneBackend(INLINE)
+    catalog = Catalog(tmp_path / "names.sqlite")
+    catalog.mark_stored("x", "other", "x")
+    catalog.db.execute("INSERT INTO enriched(backend, path, sha256) VALUES('other', 'x', 'x')")
+    with pytest.raises(ConfigError) as error:
+        cli._require_known_storage(cfg, catalog, backend)
+    monkeypatch.setattr(logging.getLogger("vkbackup"), "propagate", True)
+    cli._warn_unknown_enriched(cfg, catalog, backend)
+    catalog.close()
+    shown = [
+        str(error.value),
+        caplog.text,
+        doctor._describe(backend, ""),
+        doctor._describe(backend, backend.identity),
+    ]
+    for text in shown:
+        assert "rclone:nc,[options hidden]" in text and "HUNTER2" not in text
+
+
+@pytest.mark.parametrize("remote", [INLINE, ":webdav,pass='a:HUNTER2':vk"])
+def test_an_error_of_rclone_hides_inline_options(remote):
+    stderr = f'CRITICAL: Failed to create file system for "{remote}/x": no such host'.encode()
+    message = str(RcloneBackend(remote)._error("lsjson", 1, stderr))
+    assert "HUNTER2" not in message and "no such host" in message
 
 
 def test_rclone_identity_hides_inline_credentials():
@@ -284,3 +326,11 @@ def test_rclone_asks_the_remote_for_the_range_only(fake_rclone, source):
     with backend.open_range("x", 1, 3) as stream:
         assert stream.read() == b"ell"
     assert fake_rclone.calls()[-1] == ["cat", "--offset", "1", "--count", "3", "fake:store/x"]
+
+
+@pytest.mark.parametrize("password", ['"HUNTER2"', "'a\\\\HUNTER2'", '"a""HUNTER2"'])
+def test_an_error_of_rclone_hides_options_that_it_escapes(password):
+    remote = f"nc,pass={password}:vk"
+    stderr = f"CRITICAL: Failed to create file system for {json.dumps(remote + '/x')}: refused"
+    message = str(RcloneBackend(remote)._error("lsjson", 1, stderr.encode()))
+    assert "HUNTER2" not in message and "refused" in message

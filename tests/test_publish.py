@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import shutil
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 
-from tests.conftest import VOICE, A, B, C, Project, jpeg
+from tests.conftest import VOICE, A, B, C, Project, damage, jpeg
 from vkbackup import cli
 from vkbackup.catalog import Catalog
 from vkbackup.errors import StorageError
-from vkbackup.storage import LocalBackend
+from vkbackup.storage import FileStat, LocalBackend
 
 REMOTE = "catalog/catalog.sqlite"
 
@@ -224,6 +226,113 @@ def test_going_back_to_an_earlier_storage(project, media):
     assert project.run("publish") == 0
     path.write_text(first)
     assert project.run("publish") == 0
+
+
+@pytest.mark.parametrize("path", ["backup/catalog/catalog.sqlite", "link/catalog.sqlite"])
+def test_the_path_cannot_be_the_copy_in_the_storage(project, media, path, capsys):
+    configure(project, "upload = true")
+    project.run("index")
+    project.run("fetch")
+    before = (project.store / REMOTE).read_bytes()
+    lose_the_state(project)
+    (project.root / "link").symlink_to(project.store / "catalog")
+    configure(project, f'path = "{path}"')
+    assert project.run("index") == 1
+    assert "publish.path" in capsys.readouterr().err
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def interrupt_an_upload(project, monkeypatch):
+    def fail(self, local, rel, sha256=None):
+        raise StorageError("offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LocalBackend, "put", fail)
+        assert project.run("publish") == 1
+
+
+def test_an_interrupted_upload_allows_nothing_at_another_place(project, media, monkeypatch):
+    configure(project, "upload = true")
+    project.run("index")
+    interrupt_an_upload(project, monkeypatch)
+    notes = project.store / "notes.txt"
+    notes.write_bytes(b"my notes " * 50)
+    configure(project, 'upload = true\nremote_path = "notes.txt"')
+    assert project.run("publish") == 1
+    assert notes.read_bytes() == b"my notes " * 50
+
+
+def test_a_restored_catalog_has_no_interrupted_upload(project, media, monkeypatch):
+    configure(project, "upload = true")
+    project.run("index")
+    interrupt_an_upload(project, monkeypatch)
+    pending = "SELECT COUNT(*) FROM meta WHERE key = 'upload_pending'"
+    assert project.sql(pending) == [(1,)]
+    assert project.run("publish") == 0
+    assert project.sql(pending) == [(0,)]
+    lose_the_state(project)
+    assert project.run("restore-catalog") == 0
+    assert project.sql(pending) == [(0,)]
+
+
+@pytest.mark.parametrize("answer", ["unknown size", "empty read"])
+def test_an_unclear_answer_of_the_storage_replaces_nothing(project, media, monkeypatch, answer):
+    configure(project, "upload = true")
+    project.run("index")
+    interrupt_an_upload(project, monkeypatch)
+    db = sqlite3.connect(project.store / REMOTE)
+    db.execute("PRAGMA application_id = 77")
+    db.close()
+    before = (project.store / REMOTE).read_bytes()
+    with monkeypatch.context() as patch:
+        if answer == "unknown size":
+            patch.setattr(LocalBackend, "stat", lambda self, rel: FileStat(rel, -1))
+        else:
+            patch.setattr(LocalBackend, "open_range", lambda *_: nullcontext(io.BytesIO()))
+        assert project.run("publish") == 1
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_a_stored_catalog_without_an_id_is_kept(project, media):
+    configure(project, "upload = true")
+    project.run("index")
+    db = sqlite3.connect(project.store / REMOTE)
+    db.execute("PRAGMA application_id = 0")
+    db.close()
+    before = (project.store / REMOTE).read_bytes()
+    assert project.run("publish") == 1
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_restore_reports_a_folder_it_cannot_read(project, monkeypatch, capsys):
+    configure(project, "upload = true")
+
+    def denied(self, rel):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(LocalBackend, "stat", denied)
+    assert project.run("restore-catalog") == 1
+    assert "could not be restored" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["publish", "verify"])
+@pytest.mark.parametrize("table", ["message_text", "runs", "conversations"])
+def test_a_damaged_catalog_replaces_nothing(project, media, table, command, capsys):
+    configure(project, 'path = "out/catalog.sqlite"\nupload = true')
+    project.run("index")
+    project.run("fetch")
+    copies = [project.root / "out" / "catalog.sqlite", project.store / REMOTE]
+    before = [path.read_bytes() for path in copies]
+    damage(project.root / "state" / "catalog.sqlite", table)
+    capsys.readouterr()
+    assert project.run(command) == 1
+    assert [path.read_bytes() for path in copies] == before
+    assert not list((project.root / "out").glob(".*.part"))
+    if command == "publish":
+        assert "damaged" in capsys.readouterr().err
+    lose_the_state(project)
+    assert project.run("restore-catalog") == 0
+    assert project.sql("SELECT COUNT(*) FROM message_text") == [(count(copies[0], "message_text"),)]
 
 
 def test_an_empty_catalog_is_not_published(project, capsys):
