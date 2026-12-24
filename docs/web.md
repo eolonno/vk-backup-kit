@@ -76,7 +76,8 @@ reading your messages through your browser.
 - Thumbnails are made when they are first seen. From a slow remote, the first look at a gallery takes
   a while.
 - The built-in login is HTTP Basic. Without HTTPS the password can be read on the network.
-- `GET /healthz` answers without a login, for health checks: `ok`, or `setup` while there is no catalog.
+- `GET /healthz` answers without a login, for health checks: `ok`, or `setup` until the
+  first import is finished. A catalog that is lost or cannot be read later is an error.
 - The JSON API under `/api/v1/` has the same data as the pages, and the same login.
 
 ## Keyboard

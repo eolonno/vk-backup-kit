@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { buildFixture, type Fixture } from '../../../../tests/fixture/build.ts';
 import { createApp, type App } from '../app.ts';
 import { parseConfig } from '../config/index.ts';
+import { SetupService } from './setup.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'vkweb-setup-'));
 const catalog = join(root, 'published', 'catalog.sqlite');
@@ -91,6 +92,8 @@ describe('when the catalog appears', () => {
         rmSync(catalog);
         renameSync(fixture.catalog, catalog);
         const db = new Database(catalog);
+        const runs = db.query("SELECT status FROM runs WHERE command = 'index'").values();
+        db.run("UPDATE runs SET status = 'running' WHERE command = 'index'");
         db.run("INSERT INTO meta VALUES('import_running', '1')");
         expect(app.setup.catalog()).toBe('importing');
         expect(app.setup.waiting()).toBe(true);
@@ -98,6 +101,17 @@ describe('when the catalog appears', () => {
         expect(app.setup.catalog()).toBe('ready');
         db.run("INSERT INTO meta VALUES('import_running', '1')");
         expect(app.setup.catalog()).toBe('ready'); // a later import hides nothing
+        // Also for a site that starts only now, if an earlier import was completed.
+        const restarted = new SetupService(app.catalog, null);
+        expect(restarted.catalog()).toBe('importing');
+        db.run(
+            `INSERT INTO runs(run_id, command, started_at, status, params)
+             VALUES('earlier', 'index', '2024-01-01', 'done', '{}')`,
+        );
+        expect(restarted.catalog()).toBe('ready');
+        db.run("DELETE FROM runs WHERE run_id = 'earlier'");
+        for (const [status] of runs)
+            db.run("UPDATE runs SET status = ? WHERE command = 'index'", [status as string]);
         db.run("DELETE FROM meta WHERE key = 'import_running'");
         db.close();
         renameSync(catalog, fixture.catalog);

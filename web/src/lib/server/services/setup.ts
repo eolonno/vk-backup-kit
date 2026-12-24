@@ -33,7 +33,12 @@ export class SetupService {
             const chats = !!db.query('SELECT 1 FROM conversations LIMIT 1').get();
             // Without a worker, `vkbackup index` may be writing into this very file. Later imports
             // only add to it, so they do not hide what is already shown.
-            const partial = !!db.query("SELECT 1 FROM meta WHERE key = 'import_running'").get();
+            const partial = !!db
+                .query(
+                    `SELECT 1 FROM meta WHERE key = 'import_running' AND NOT EXISTS
+                     (SELECT 1 FROM runs WHERE command = 'index' AND status = 'done')`,
+                )
+                .get();
             if (!this.#seen && (!chats || partial)) return 'importing';
             this.#seen = true;
             this.#logged = '';
