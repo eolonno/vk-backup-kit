@@ -38,6 +38,7 @@ from vkbackup.locking import is_locked
 from vkbackup.logs import log_event
 from vkbackup.progress import progress_path
 from vkbackup.publish import IMPORT_RUNNING, is_uploaded
+from vkbackup.report import estimate
 from vkbackup.storage import RcloneBackend, create_backends
 from vkbackup.util import now_iso, write_json_atomic
 
@@ -63,6 +64,7 @@ _COMMANDS = {
     "verify": ("verifying", ("verify",)),
     "metadata": ("updating", ("metadata",)),
 }
+_CHOICE = ("kinds", "chats")
 _RESULTS = {0: "done", 1: "errors", 2: "paused"}  # exit codes; every other one is "failed"
 _RUN_COMMANDS = ("index", "fetch", "verify", "metadata", "organize")
 _RUNS = 50
@@ -132,6 +134,7 @@ class Worker:
         self._last_job: dict[str, Any] | None = None
         self._job_number = 0
         self._job_begun = False
+        self._planning = threading.Lock()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
         self._imports = 0
         #: Archives that were there when the user stopped an import, by name, and since when.
@@ -257,16 +260,33 @@ class Worker:
         except (VkBackupError, sqlite3.Error):
             return []
 
-    def submit(self, action: str, kinds: list[str]) -> None:
+    def _require_catalog(self) -> None:
+        if not self.catalog.exists():
+            raise RefusedError("no_catalog")
+        if self._unfinished:  # the results of a job could not be published
+            raise RefusedError("import_unfinished")
+
+    def plan(self, action: str, kinds: list[str], chats: list[int]) -> dict[str, int]:
+        """How many files a download would ask for, and the least time for it. Asks nobody."""
+        self._require_catalog()
+        cfg = self.cfg
+        with self._planning:  # each one can need much memory
+            try:
+                with closing(Catalog.open_readonly(self.catalog)) as catalog:
+                    return estimate(cfg, catalog, action == "retry", kinds, chats)
+            except (VkBackupError, sqlite3.Error):
+                raise RefusedError("no_catalog") from None
+
+    def submit(self, action: str, kinds: list[str], chats: list[int]) -> None:
         with self._lock:
             if self._job or is_locked(self.cfg.state.dir):
                 raise RefusedError("busy")
-            if action != "import" and not self.catalog.exists():
-                raise RefusedError("no_catalog")
-            if action != "import" and self._unfinished:  # its results could not be published
-                raise RefusedError("import_unfinished")
+            if action != "import":
+                self._require_catalog()
             self._job_number += 1
-            self._job = {"id": self._job_number, "action": action, "kinds": kinds}
+            self._job = {
+                "id": self._job_number, "action": action, "kinds": kinds, "chats": chats,
+            }  # fmt: skip
 
     def stop_job(self) -> None:
         there = {}
@@ -311,8 +331,8 @@ class Worker:
                 result = "failed" if error else "nothing"
         else:
             state, command = _COMMANDS[action]
-            kinds = [f"--kinds={','.join(job['kinds'])}"] if job["kinds"] else []
-            code = self._run(*command, *kinds, state=state)
+            choice = [f"--{key}={','.join(map(str, job[key]))}" for key in _CHOICE if job[key]]
+            code = self._run(*command, *choice, state=state)
             result = _RESULTS.get(code, "failed")
             self._checked = False  # the catalog has changed
         self._end_job(result)

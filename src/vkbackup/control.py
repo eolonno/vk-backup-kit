@@ -5,7 +5,8 @@ parameters, never a command line, and answers have no names, paths or links.
 
     GET  /status   what the worker does, the running job and how the last one ended
     GET  /runs     the latest runs
-    POST /jobs     {"action": "fetch", "kinds": ["photo"]}
+    POST /plan     {"action": "fetch", "kinds": ["photo"], "chats": [1]}: files and seconds
+    POST /jobs     the same fields; begins the job
     POST /stop     ends the running job; what is done so far is kept
 """
 
@@ -28,31 +29,37 @@ from vkbackup.models import CATEGORIES
 
 #: What the site can ask for. No action deletes anything or uses a VK session.
 ACTIONS = ("import", "fetch", "retry", "verify", "metadata")
-_WITH_KINDS = ("fetch", "retry")
-_MAX_BODY = 10_000
+_DOWNLOADS = ("fetch", "retry")
+_MAX_BODY = 40_000
+_MAX_CHATS = 2000
 _MAX_CLIENTS = 16
 
 
 class Jobs(Protocol):
     def status(self) -> dict[str, Any]: ...
     def runs(self) -> list[dict[str, Any]]: ...
-    def submit(self, action: str, kinds: list[str]) -> None: ...
+    def submit(self, action: str, kinds: list[str], chats: list[int]) -> None: ...
+    def plan(self, action: str, kinds: list[str], chats: list[int]) -> dict[str, int]: ...
     def stop_job(self) -> None: ...
 
 
-def parse_job(body: bytes) -> tuple[str, list[str]]:
-    """The action and the types of files. ValueError for anything that is not expected."""
+def parse_job(body: bytes) -> tuple[str, list[str], list[int]]:
+    """The action, the types of files and the chats. ValueError for anything else."""
     data = json.loads(body)  # its errors, also for wrong UTF-8, are ValueErrors
-    if not isinstance(data, dict) or data.keys() - {"action", "kinds"}:
+    if not isinstance(data, dict) or data.keys() - {"action", "kinds", "chats"}:
         raise ValueError("unknown fields")
-    action, kinds = data.get("action"), data.get("kinds", [])
+    action, kinds, chats = data.get("action"), data.get("kinds", []), data.get("chats", [])
     if action not in ACTIONS:
         raise ValueError("unknown action")
     if not isinstance(kinds, list) or any(kind not in CATEGORIES for kind in kinds):
         raise ValueError("unknown kinds")
-    if kinds and action not in _WITH_KINDS:
-        raise ValueError("kinds are not possible here")
-    return action, kinds
+    if not isinstance(chats, list) or len(chats) > _MAX_CHATS:
+        raise ValueError("unknown chats")
+    if any(type(chat) is not int or abs(chat) >= 2**63 for chat in chats):  # True is an int too
+        raise ValueError("unknown chats")
+    if (kinds or chats) and action not in _DOWNLOADS:
+        raise ValueError("a choice is not possible here")
+    return action, kinds, chats
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -87,7 +94,7 @@ class _Handler(BaseHTTPRequestHandler):
         length = self.headers.get("Content-Length", "0")
         size = int(length) if length.isascii() and length.isdigit() and len(length) < 10 else -1
         body = self.rfile.read(min(size, 64 << 10)) if size > 0 else b""
-        if self.path not in ("/jobs", "/stop"):
+        if self.path not in ("/jobs", "/plan", "/stop"):
             self._answer(404, {"error": "not_found"})
             return
         if not 0 <= size <= _MAX_BODY:
@@ -96,20 +103,27 @@ class _Handler(BaseHTTPRequestHandler):
         if len(body) < size:
             self._answer(400, {"error": "bad_request"})
             return
+        status = 202
+        answer: dict[str, Any] = {"ok": True}
         try:
             if self.path == "/stop":
                 self.server.jobs.stop_job()
             elif self.headers.get_content_type() != "application/json":
                 self._answer(415, {"error": "not_json"})
                 return
-            else:
+            elif self.path == "/jobs":
                 self.server.jobs.submit(*parse_job(body))
+            else:
+                action, kinds, chats = parse_job(body)
+                if action not in _DOWNLOADS:
+                    raise ValueError("only downloads have a plan")
+                status, answer = 200, self.server.jobs.plan(action, kinds, chats)
         except (ValueError, TypeError, RecursionError):
             self._answer(400, {"error": "bad_request"})
         except RefusedError as exc:
             self._answer(409, {"error": str(exc)})
         else:
-            self._answer(202, {"ok": True})
+            self._answer(status, answer)
 
 
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

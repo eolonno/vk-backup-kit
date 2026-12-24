@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from vkbackup.config import ScopeConfig
 from vkbackup.errors import BadExportError, VkBackupError
 from vkbackup.indexer import imported_exports, index_export
 from vkbackup.models import Status
+from vkbackup.report import estimate
 
 ALL = ScopeConfig()
 
@@ -448,3 +450,19 @@ def test_readonly_catalog_needs_the_current_schema(tmp_path):
     old.close()
     with pytest.raises(VkBackupError, match="older version"):
         Catalog.open_readonly(tmp_path / "old.sqlite")
+
+
+def test_chosen_chats_only_narrow_the_scope(indexed):
+    def size(scope: ScopeConfig, *chats: int) -> int:
+        return len(indexed.queue(scope, chats=chats))
+
+    assert size(ALL, fx.TEAM) == 2
+    assert size(ALL, 7) == 0
+    assert size(ScopeConfig(exclude_chats=(fx.TEAM,)), fx.TEAM) == 0
+
+
+def test_an_estimate_uses_the_configured_pace(indexed, make_config):
+    cfg = make_config()
+    slow = replace(cfg, fetch=replace(cfg.fetch, interval_s=2.0, jitter_s=1.0))
+    assert estimate(slow, indexed, False, [], []) == {"files": 4, "seconds": 10}
+    assert estimate(slow, indexed, False, ["voice"], []) == {"files": 1, "seconds": 2}

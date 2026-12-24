@@ -382,7 +382,12 @@ def test_init_and_usage_errors(tmp_path, capsys, monkeypatch):
     assert cli.main(["status"]) == 1
     assert "vkbackup index" in capsys.readouterr().err
     assert cli.main(["-c", "none.toml", "status"]) == 3
-    for argv in (["nonsense"], ["fetch", "--kinds", "cats"], ["fetch", "--limit", "0"]):
+    for argv in (
+        ["nonsense"],
+        ["fetch", "--kinds", "cats"],
+        ["plan", "--chats", "x"],
+        ["fetch", "--limit", "0"],
+    ):
         with pytest.raises(SystemExit) as error:
             cli.main(argv)
         assert error.value.code == 3

@@ -424,8 +424,12 @@ class Catalog:
 
     # -- scope --------------------------------------------------------------------------
 
-    def _scope_sql(self, scope: ScopeConfig) -> tuple[str, list[Any]]:
-        """WHERE clause for the configured scope (chats go through a temporary table)."""
+    def _scope_sql(self, scope: ScopeConfig, only: Iterable[int] = ()) -> tuple[str, list[Any]]:
+        """WHERE clause for the configured scope (chats go through a temporary table).
+
+        ``only`` narrows it to these chats. It never adds one that the scope leaves out.
+        """
+        only = set(only)
 
         def matches(rules: Iterable[int | str], peer: int, title: str) -> bool:
             return any(
@@ -439,6 +443,7 @@ class Catalog:
             (peer,)
             for peer, title, kind in self.conversations()
             if kind in scope.chat_kinds
+            and (not only or peer in only)
             and (not scope.include_chats or matches(scope.include_chats, peer, title))
             and not matches(scope.exclude_chats, peer, title)
         ]
@@ -472,6 +477,7 @@ class Catalog:
         session: bool = False,
         retry_failed: bool = False,
         kinds: Sequence[str] = (),
+        chats: Sequence[int] = (),
     ) -> list[AttachmentRef]:
         """Attachments that still need work, in a safe order.
 
@@ -484,7 +490,7 @@ class Catalog:
             done |= set(Status) - {Status.RETRYABLE}
         if session:
             done.discard(Status.AUTH_REQUIRED)
-        where, params = self._scope_sql(scope)
+        where, params = self._scope_sql(scope, chats)
         if kinds:
             where += f" AND a.category IN ({_marks(kinds)})"
             params += kinds
