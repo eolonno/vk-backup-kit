@@ -129,6 +129,8 @@ enabled = false
 # `vkbackup worker`: imports archives that appear in a folder. Used by the containers.
 # import_dir = ""
 # status_file = ""
+# Unix socket where the web app can start and stop jobs, also downloads from VK.
+# socket = ""
 # poll_s = 5.0
 # An archive must be unchanged for this long, so that it is not read while it is copied.
 # settle_s = 30.0

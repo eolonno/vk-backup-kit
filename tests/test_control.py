@@ -1,0 +1,382 @@
+"""The control socket of the worker: a fixed list of actions, and nothing private in the answers."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import VOICE, A, B, C, jpeg
+from tests.test_worker import Box
+from vkbackup.config import load_config
+from vkbackup.errors import ConfigError
+from vkbackup.locking import state_lock
+from vkbackup.worker import Worker
+
+
+class Control:
+    """A worker that runs in a thread, and a client for its socket."""
+
+    def __init__(self, box: Box, path: Path) -> None:
+        self.box, self.path = box, path
+        self.requests = box.root / "requests.txt"
+        config = box.root / "vkbackup.toml"
+        text = config.read_text().replace("settle_s = 30", "settle_s = 0")
+        config.write_text(text.replace("[worker]\n", f'[worker]\nsocket = "{path}"\n'))
+        self.worker = Worker(load_config(config, env={}), config)
+        self.thread = threading.Thread(target=self.worker.run)
+
+    def __enter__(self) -> Control:
+        self.thread.start()
+        self.until(self.ready)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.worker.stop.set()
+        self.thread.join(90)
+        assert not self.thread.is_alive()
+
+    def until(self, check, seconds: float = 40):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if value := check():
+                return value
+            time.sleep(0.05)
+        raise AssertionError("it never happened")
+
+    def ready(self) -> bool:
+        try:
+            return self.status()["state"] != "starting"
+        except (FileNotFoundError, ConnectionRefusedError):  # none yet, or an old one
+            return False
+
+    def call(self, method: str, path: str, body: object = None, **headers: str):
+        connection = http.client.HTTPConnection("worker", timeout=10)
+        connection.sock = socket.socket(socket.AF_UNIX)
+        connection.sock.settimeout(10)
+        connection.sock.connect(str(self.path))
+        data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
+        connection.request(method, path, data, {"Content-Type": "application/json", **headers})
+        reply = connection.getresponse()
+        answer = json.loads(reply.read())
+        connection.close()
+        return reply.status, answer
+
+    def status(self) -> dict:
+        return self.call("GET", "/status")[1]
+
+    def imported(self) -> None:
+        self.box.drop()
+        self.until(lambda: self.status()["state"] == "idle")
+
+    def job(self, **body: object) -> dict:
+        before = self.status()["last_job"]
+        assert self.call("POST", "/jobs", body) == (202, {"ok": True})
+        return self.until(
+            lambda: (
+                (s := self.status())["job"] is None and s["last_job"] != before and s["last_job"]
+            )
+        )
+
+
+#: The worker starts commands as processes, where the fakes of the other tests do not reach.
+#: Without this, `fetch` would contact the real servers.
+OFFLINE = """
+import io
+import requests
+
+def send(self, request, **_more):
+    with open({log!r}, "a") as log:
+        log.write(request.url + "\\n")
+    reply = requests.Response()
+    reply.status_code, reply.url, reply.request = 200, request.url, request
+    reply.raw = io.BytesIO(bytes.fromhex({body!r}))
+    return reply
+
+requests.adapters.HTTPAdapter.send = send
+"""
+
+
+@pytest.fixture
+def control(project, monkeypatch):
+    folder = Path(tempfile.mkdtemp(prefix="vk"))  # the path of a socket must be short
+    control = Control(Box(project, monkeypatch), folder / "s")
+    offline = project.root / "offline"
+    offline.mkdir()
+    text = OFFLINE.format(log=str(control.requests), body=jpeg("red").hex())
+    (offline / "sitecustomize.py").write_text(text)
+    monkeypatch.setenv("PYTHONPATH", str(offline))
+    yield control
+    shutil.rmtree(folder)
+
+
+def test_a_full_cycle(control):
+    with control:
+        assert control.status()["state"] == "waiting" and control.status()["version"]
+        assert control.call("POST", "/jobs", {"action": "fetch"}) == (409, {"error": "no_catalog"})
+        control.imported()
+        assert not control.requests.exists()  # none without being asked
+        for action in ("fetch", "retry", "verify", "metadata"):
+            assert control.job(action=action)["action"] == action
+        assert set(control.requests.read_text().split()) == {A, B, C, VOICE}
+        assert control.box.project.statuses()["verified"] >= 3
+        status, answer = control.call("GET", "/runs")
+        assert status == 200
+        assert {run["command"] for run in answer["runs"]} == {
+            "index", "fetch", "verify", "metadata",
+        }  # fmt: skip
+        assert all(run["result"] and run["started_at"] for run in answer["runs"])
+    assert not control.path.exists()
+
+
+def test_commands_are_built_from_fixed_parts(control):
+    with control:
+        control.imported()
+        control.box.commands.clear()
+        control.job(action="fetch", kinds=["photo", "voice"])
+        control.job(action="retry")
+    assert control.box.commands[:2] == [
+        ["fetch", "--kinds=photo,voice"],
+        ["fetch", "--retry-failed"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        [],
+        "fetch",
+        b"{",
+        b"\xff",
+        {"action": "serve"},
+        {"action": ["fetch"]},
+        {"action": "fetch", "session": True},
+        {"action": "fetch", "kinds": "photo"},
+        {"action": "fetch", "kinds": ["--session"]},
+        {"action": "fetch", "kinds": [["photo"]]},
+        {"action": "verify", "kinds": ["photo"]},
+    ],
+)
+def test_anything_else_is_refused(control, body):
+    with control:
+        control.imported()
+        control.box.commands.clear()
+        status, answer = control.call("POST", "/jobs", body)
+        assert status == 400 and set(answer) == {"error"}
+        assert control.status()["job"] is None
+    assert not control.box.commands
+
+
+def test_a_request_that_is_too_large_is_refused(control):
+    with control:
+        body = b'{"action": "import"}' + b" " * 10_000  # correct, except for its size
+        assert control.call("POST", "/jobs", body) == (413, {"error": "too_large"})
+        assert control.status()["last_job"] is None
+
+
+def test_unknown_addresses_and_methods(control):
+    with control:
+        assert control.call("GET", "/nope")[0] == 404
+        assert control.call("GET", "/jobs")[0] == 404
+        assert control.call("POST", "/status", {})[0] == 404
+        assert (
+            control.call("POST", "/jobs", {"action": "fetch"}, **{"Content-Type": "text/plain"})[0]
+            == 415
+        )
+
+
+def slow(monkeypatch, seconds=60):
+    """Every command but the import takes its time, and ends when it is asked to."""
+    original = Worker._command
+
+    def command(worker, *args):
+        real = original(worker, *args)
+        return real if args[0] == "index" else ["sleep", str(seconds)]
+
+    monkeypatch.setattr(Worker, "_command", command)
+
+
+def test_one_job_at_a_time_and_stop(control, monkeypatch):
+    slow(monkeypatch)
+    with control:
+        assert control.call("POST", "/stop") == (409, {"error": "no_job"})
+        control.imported()
+        assert control.call("POST", "/jobs", {"action": "fetch"})[0] == 202
+        assert control.call("POST", "/jobs", {"action": "verify"}) == (409, {"error": "busy"})
+        control.until(lambda: control.status()["state"] == "fetching")
+        assert control.status()["job"]["action"] == "fetch"
+        started = time.monotonic()
+        assert control.call("POST", "/stop") == (202, {"ok": True})
+        control.until(lambda: control.status()["job"] is None)
+        assert time.monotonic() - started < 20
+        assert control.status()["last_job"]["result"] == "stopped"
+        control.until(lambda: control.status()["state"] == "idle")
+        assert control.call("POST", "/jobs", {"action": "verify"})[0] == 202  # not stopped as well
+        control.until(lambda: control.status()["state"] == "verifying")
+
+
+def test_a_command_by_hand_is_not_disturbed(control):
+    with control:
+        control.imported()
+        with state_lock(control.box.root / "state"):
+            assert control.call("POST", "/jobs", {"action": "fetch"}) == (409, {"error": "busy"})
+        assert control.status()["job"] is None
+
+
+@pytest.mark.parametrize(
+    ("code", "result"), [(0, "done"), (1, "errors"), (2, "paused"), (3, "failed"), (-9, "failed")]
+)
+def test_how_a_job_ended(control, monkeypatch, code, result):
+    original = Worker._run
+
+    def run(worker, *args, **more):
+        return code if args[0] == "verify" else original(worker, *args, **more)
+
+    monkeypatch.setattr(Worker, "_run", run)
+    with control:
+        control.imported()
+        assert control.job(action="verify")["result"] == result
+
+
+def test_a_bug_during_a_job_does_not_block_the_next(control, monkeypatch):
+    original = Worker._run
+
+    def run(worker, *args, **more):
+        if args[0] == "verify":
+            raise RuntimeError("bug")
+        return original(worker, *args, **more)
+
+    monkeypatch.setattr(Worker, "_run", run)
+    with control:
+        control.imported()
+        assert control.job(action="verify")["result"] == "failed"
+        assert control.job(action="metadata")["action"] == "metadata"
+
+
+def test_import_tries_a_bad_archive_again(control):
+    with control:
+        control.imported()
+        data = control.box.archive.read_bytes()
+        control.box.drop("bad.zip", data[: len(data) // 2])
+        control.until(lambda: control.status()["error"] == "archive")
+        count = len(control.box.commands)
+        assert control.job(action="import")["result"] == "failed"
+        assert len(control.box.commands) > count
+
+
+def test_answers_have_nothing_private(control, monkeypatch):
+    with control:
+        control.imported()
+        monkeypatch.setattr(
+            "vkbackup.catalog.Catalog.recent_runs",
+            lambda *_: [
+                {
+                    "run_id": "../../secret",
+                    "command": "fetch",
+                    "started_at": "2026-01-01T00:00:00+00:00",
+                    "finished_at": None,
+                    "status": "failed: cannot read /home/me/Alice for Alice",
+                }
+            ],
+        )
+        runs = control.call("GET", "/runs")[1]["runs"]
+        assert runs[0]["result"] == "failed"
+        text = json.dumps([runs, control.status()])
+    for private in ("Alice", "home", "secret", str(control.box.root), "https"):
+        assert private not in text
+
+
+def test_runs_without_a_catalog(control):
+    with control:
+        assert control.call("GET", "/runs") == (200, {"runs": []})
+
+
+def test_the_socket_is_private_and_replaces_an_old_one(control):
+    old = socket.socket(socket.AF_UNIX)
+    old.bind(str(control.path))
+    old.close()  # as after a crash: the file stays
+    with control:
+        control.until(lambda: stat.S_IMODE(control.path.stat().st_mode) == 0o600)
+        assert control.status()["state"] == "waiting"
+
+
+def test_another_file_is_not_replaced(control):
+    control.path.write_text("mine")
+    control.worker.stop.set()  # so that a mistake fails here and does not wait
+    with pytest.raises(ConfigError, match=r"worker\.socket"):
+        control.worker.run()
+    assert control.path.read_text() == "mine"
+
+
+def test_a_path_that_is_too_long_is_explained(control):
+    config = control.box.root / "vkbackup.toml"
+    config.write_text(config.read_text().replace(str(control.path), f"/{'x' * 200}"))
+    with pytest.raises(ConfigError, match=r"worker\.socket"):
+        Worker(load_config(config, env={}), config).run()
+
+
+def test_a_silent_client_does_not_block_others(control):
+    with control:
+        silent = socket.socket(socket.AF_UNIX)
+        silent.connect(str(control.path))
+        assert control.status()["state"] == "waiting"
+        silent.close()
+
+
+def test_a_stopped_import_does_not_begin_again_by_itself(control, monkeypatch):
+    with control:
+        control.imported()
+        data = control.box.archive.read_bytes()
+        control.box.drop("bad.zip", data[: len(data) // 2])
+        control.until(lambda: control.status()["error"] == "archive")
+        original = Worker._command
+        monkeypatch.setattr(Worker, "_command", lambda *_: ["sleep", "60"])
+        assert control.call("POST", "/jobs", {"action": "import"})[0] == 202
+        control.until(lambda: control.status()["state"] == "importing")
+        assert control.call("POST", "/stop")[0] == 202
+        control.until(lambda: control.status()["job"] is None)
+        assert control.status()["last_job"]["result"] == "stopped"
+        monkeypatch.setattr(Worker, "_command", original)
+        control.box.commands.clear()
+        time.sleep(3)  # the worker looks every second
+        assert ["index"] not in control.box.commands
+        assert control.job(action="import")["result"] == "failed"  # asked for, so tried again
+        assert ["index"] in control.box.commands
+
+
+def test_the_socket_cannot_be_moved_while_running(control):
+    config = control.box.root / "vkbackup.toml"
+    with control:
+        config.write_text(config.read_text().replace(str(control.path), f"{control.path}2"))
+        control.until(lambda: control.status()["error"] == "worker")  # visible, and still there
+        assert not control.path.with_name("s2").exists()
+
+
+def test_the_worker_can_be_imported_without_unix_sockets():
+    code = "import socketserver; del socketserver.UnixStreamServer; import vkbackup.worker"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_a_job_that_waits_for_a_command_by_hand_can_be_stopped(control):
+    with control:
+        control.imported()
+        control.box.commands.clear()
+        with state_lock(control.box.root / "state"):
+            with control.worker._lock:  # accepted just before the command began
+                control.worker._job = {"id": 7, "action": "fetch", "kinds": []}
+            control.until(lambda: control.status()["state"] == "busy")
+            assert control.call("POST", "/stop")[0] == 202
+            control.until(lambda: control.status()["job"] is None, seconds=10)
+            assert control.status()["last_job"]["result"] == "stopped"
+    assert ["fetch"] not in control.box.commands

@@ -722,6 +722,10 @@
           "description": "What the worker is doing, for the web app. Has no names or paths.",
           "type": "string"
         },
+        "socket": {
+          "description": "Unix socket where the web app can start and stop jobs. Off by default.",
+          "type": "string"
+        },
         "poll_s": {
           "description": "Seconds between two looks at the folder.",
           "type": "number",
