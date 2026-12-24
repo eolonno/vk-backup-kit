@@ -37,6 +37,10 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
         if complete:  # an import only adds, so everything from before is still there
             catalog.delete_meta(IMPORT_RUNNING)
             catalog.commit()
+        elif not catalog.totals()["conversations"]:  # nothing of it is left
+            catalog.delete_meta(IMPORT_RUNNING)
+            catalog.delete_meta("owner_id")
+            catalog.commit()
         raise
     if archive:
         catalog.set_meta(LAST_EXPORT, json.dumps(archive))

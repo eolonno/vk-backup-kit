@@ -250,7 +250,8 @@ and `publish.upload` is on. It needs `publish.path`, and never makes a request t
 
 You can run other commands next to it. The worker waits until they are finished.
 
-A damaged archive is reported and left alone until you replace it. Other problems, such as a storage that
+A damaged archive is reported and left alone until you replace it. Chats that could be read before the
+damaged page are kept. An archive with a date in the future is used only if there is no other. Other problems, such as a storage that
 is offline, are tried again after 30 seconds, and then with pauses of up to an hour.
 
 ## `[logging]`

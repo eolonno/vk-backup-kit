@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -20,9 +21,10 @@ from tests.fake_export import Msg
 from vkbackup.catalog import Catalog
 from vkbackup.config import load_config
 from vkbackup.errors import StorageError
+from vkbackup.export import fingerprint
 from vkbackup.fetcher import Fetcher
 from vkbackup.locking import state_lock
-from vkbackup.storage import LocalBackend
+from vkbackup.storage import LocalBackend, RcloneBackend
 from vkbackup.util import write_json_atomic
 from vkbackup.worker import Worker
 
@@ -466,6 +468,197 @@ def test_an_empty_catalog_does_not_block_the_import(box):
     for _ in range(3):
         box.tick(31)
     assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 6
+
+
+INTERRUPTED_UPLOAD = """
+import os, sys, time
+from vkbackup import cli
+from vkbackup.storage import LocalBackend
+
+def put(self, local, rel, sha256=None):
+    target = self._path(rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(local.read_bytes()[:5000])  # a storage that writes in place
+    os.kill(os.getpid(), int(sys.argv[1]))
+    time.sleep(10)
+
+LocalBackend.put = put
+sys.exit(cli.main(sys.argv[2:]))
+"""
+
+
+@pytest.mark.parametrize("command", ["index", "verify", "publish"])
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGKILL])
+def test_an_upload_cut_off_by_a_stop_is_repeated(box, command, signum):
+    """The worker is gone too, so only the catalog can tell."""
+    use_upload(box)
+    archive = box.drop()
+    if command != "index":
+        box.tick()
+        box.tick(31)
+    config = str(box.root / "vkbackup.toml")
+    subprocess.run(
+        [sys.executable, "-c", INTERRUPTED_UPLOAD, str(int(signum)), "-c", config, command],
+        env={**os.environ, "VKBACKUP_EXPORT": str(archive)},
+        check=False,
+    )
+    stored = box.project.store / "catalog" / "catalog.sqlite"
+    assert stored.stat().st_size == 5000
+    box.commands.clear()
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(31)
+    assert box.commands == [["publish"]] and box.status["state"] == "idle"
+    with closing(sqlite3.connect(stored)) as db:
+        assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone() == (6,)
+    box.worker = box.new_worker()
+    box.tick()
+    assert len(box.commands) == 1  # and only once
+
+
+def test_another_storage_gets_its_copy_after_a_restart(box):
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    path = box.root / "vkbackup.toml"
+    other = 'upload = true\nremote_path = "b.sqlite"'
+    path.write_text(path.read_text().replace("upload = true", other))
+    box.worker = box.new_worker()
+    box.tick()
+    assert (box.project.store / "b.sqlite").exists()
+
+
+def test_a_damaged_catalog_that_is_moved_away_is_restored(box):
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    damage(box.root / "state" / "catalog.sqlite", "conversations")
+    box.worker = box.new_worker()
+    box.tick()
+    assert box.status["error"] == "publish"
+    for path in (box.root / "state").glob("catalog.sqlite*"):
+        path.unlink()
+    box.commands.clear()
+    box.tick(1)
+    assert box.commands[0] == ["restore-catalog"]
+    box.tick(3600)
+    assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 6
+
+
+def mark_unfinished(box):
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        db.execute("INSERT INTO meta VALUES('import_running', '1')")
+        db.commit()
+
+
+def test_an_unfinished_import_is_repeated_or_shown(box):
+    archive = box.drop()
+    box.tick()
+    box.tick(31)
+    mark_unfinished(box)
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(31)
+    assert box.commands == [["index"], ["index"]] and box.status["state"] == "idle"
+    mark_unfinished(box)
+    archive.unlink()
+    box.worker = box.new_worker()
+    box.tick()
+    assert (box.status["state"], box.status["error"]) == ("failed", "import")
+
+
+def test_an_archive_from_the_future_does_not_hide_others(box):
+    fx.build(box.inbox / "b.zip", {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    future = box.drop("future.zip")
+    os.utime(future, (time.time() + 10**7, time.time() + 10**7))
+    for _ in range(4):
+        box.tick(31)
+    assert box.commands == [["index"]] and box.status["counts"]["messages"] == 1
+
+
+def test_a_new_catalog_gets_an_archive_that_was_refused(box):
+    archive = box.drop()
+    box.worker._remember(bad=fingerprint(archive))
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(31)
+    assert box.commands == [["index"]] and box.status["state"] == "idle"
+
+
+@pytest.mark.parametrize("value", ['["a", "b", "c"]', "[1]", "7", "x"])
+def test_a_strange_note_about_the_last_archive_is_ignored(box, value):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        db.execute("UPDATE meta SET value = ? WHERE key = 'last_export'", (value,))
+        db.commit()
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(31)
+    assert len(box.commands) == 2 and box.status["state"] == "idle"
+
+
+def test_a_storage_that_hangs_has_a_time_limit(box, monkeypatch):
+    use_upload(box)
+    seen = []
+
+    class Slow(RcloneBackend):
+        def stat(self, rel):
+            seen.append((self.stat_timeout_s, box.status["state"]))
+            raise StorageError("timed out")
+
+    monkeypatch.setattr("vkbackup.worker.create_backends", lambda _cfg: (Slow("x:y"),) * 2)
+    box.tick()
+    assert seen == [(30.0, "restoring")]
+
+
+def test_a_command_by_hand_is_noticed(box):
+    box.tick()
+    with state_lock(box.root / "state"):
+        box.tick()
+    config = str(box.root / "vkbackup.toml")
+    subprocess.run(
+        [sys.executable, "-m", "vkbackup", "-c", config, "index"],
+        env={**os.environ, "VKBACKUP_EXPORT": str(box.archive)},
+        check=True,
+    )
+    box.tick()
+    assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 6
+
+
+def bad_archive(path):
+    """The last page of a chat cannot be read."""
+    chats = {fx.ALICE: ("Alice", [Msg(n, "7:00:00 am on 4 Apr 2022") for n in range(500, 700)])}
+    data = fx.build(path, chats).read_bytes()
+    middle = data.rindex(b"7:00:00")
+    path.write_bytes(data[:middle] + b"9" + data[middle + 1 :])
+
+
+def test_a_bad_archive_never_makes_half_an_import_publishable(project, monkeypatch):
+    bad = project.root / "bad.zip"
+    bad_archive(bad)
+    project.run("index")
+    with closing(sqlite3.connect(project.root / "state" / "catalog.sqlite")) as db:
+        db.execute("INSERT INTO meta VALUES('import_running', '1')")  # an earlier one was cut off
+        db.commit()
+    monkeypatch.setenv("VKBACKUP_EXPORT", str(bad))
+    assert project.run("index") == 4
+    assert project.sql("SELECT COUNT(*) FROM meta WHERE key = 'import_running'") == [(1,)]
+    assert project.sql("SELECT COUNT(*) FROM messages") == [(6,)]  # no half of a chat
+
+
+def test_a_bad_first_archive_does_not_decide_the_account(project, monkeypatch):
+    bad = project.root / "bad.zip"
+    bad_archive(bad)
+    with monkeypatch.context() as patch:
+        patch.setenv("VKBACKUP_EXPORT", str(bad))
+        assert project.run("index") == 4
+    assert project.sql("SELECT key FROM meta WHERE key IN ('owner_id', 'import_running')") == []
+    assert project.run("index") == 0
 
 
 def test_a_bad_archive_does_not_block_what_is_there(box):
