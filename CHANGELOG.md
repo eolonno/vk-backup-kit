@@ -21,6 +21,8 @@ All notable changes are listed here. The format follows
 - `storage.id`: keeps the name of a storage in the catalog when its path or remote name changes.
   Commands that write now stop if the catalog has files, but does not know the configured storage.
   `enriched.id` does the same for a separate backend of enriched copies, and `status` lists the names.
+- `[publish]`: a finished copy of the catalog after every run, for the web app and in the storage.
+  `vkbackup publish` makes it at any time, `vkbackup restore-catalog` brings it back.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
   [docs/web.md](docs/web.md).
 

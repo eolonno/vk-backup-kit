@@ -26,6 +26,7 @@ from vkbackup.fetcher import Fetcher
 from vkbackup.indexer import index_export
 from vkbackup.logs import close_logging, log_event, redact, setup_logging
 from vkbackup.models import CATEGORIES, AttachmentRef
+from vkbackup.publish import is_enabled, publish, restore
 from vkbackup.report import chat_summary, plan_text, report_text, status_text
 from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.session import add_cookies, check_login, load_cookies
@@ -119,7 +120,20 @@ def _tracked(
             write_json_atomic(cfg.state.dir / "runs" / f"{run_id}.json", metrics)
             if cfg.logging.metrics_file:
                 write_json_atomic(cfg.logging.metrics_file, metrics)
-        return code
+            published = _publish_after(cfg, catalog)
+        return code if published else code or 1
+
+
+def _publish_after(cfg: Config, catalog: Catalog) -> bool:
+    """A problem here is reported, but never hides how the run itself ended."""
+    if not is_enabled(cfg) or not catalog.totals()["conversations"]:
+        return True
+    try:
+        publish(cfg, catalog)
+    except VkBackupError as exc:
+        log.error("%s", exc)
+        return False
+    return True
 
 
 @contextmanager
@@ -329,6 +343,20 @@ def cmd_verify(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     return _tracked(cfg, run_id, "verify", {"requeue": args.requeue}, work)
 
 
+def cmd_publish(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    if not is_enabled(cfg):
+        raise ConfigError("nothing to do: set publish.path or publish.upload")
+    with _lock(cfg.state.dir), _catalog(cfg) as catalog:
+        publish(cfg, catalog)
+    return 0
+
+
+def cmd_restore_catalog(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    with _lock(cfg.state.dir):
+        restore(cfg)
+    return 0
+
+
 def cmd_report(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     with _catalog(cfg) as catalog:
         text = report_text(chat_summary(catalog, cfg.scope), args.format)
@@ -457,6 +485,8 @@ def build_parser() -> argparse.ArgumentParser:
     verify = add("verify", cmd_verify, "read all stored originals and compare their hashes")
     verify.add_argument("--requeue", action="store_true",
                         help="fetch missing and damaged files again on the next run")  # fmt: skip
+    add("publish", cmd_publish, "copy the catalog to where the web app reads it")
+    add("restore-catalog", cmd_restore_catalog, "bring the catalog back from the storage")
     report = add("report", cmd_report, "per-chat summary")
     report.add_argument("--format", choices=("table", "json", "csv"), default="table")
     report.add_argument("-o", "--output", help="write to a file instead of the terminal")

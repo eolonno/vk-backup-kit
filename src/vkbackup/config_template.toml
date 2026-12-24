@@ -118,6 +118,13 @@ enabled = false
 # basic_auth_user = ""
 # basic_auth_password = ""
 
+[publish]
+# A finished copy of the catalog for other programs, replaced after every run.
+# path = ""
+# Keep a copy in the storage as well. `vkbackup restore-catalog` brings it back.
+# upload = false
+# remote_path = "catalog/catalog.sqlite"
+
 [logging]
 # level = "INFO"
 # "human" (uses rich if installed), "plain" or "json".

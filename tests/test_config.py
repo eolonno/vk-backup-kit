@@ -68,6 +68,8 @@ INVALID = [
     ({"viewer": {"port": 70000}}, "viewer.port: must be between"),
     ({"viewer": {"page_size": 0}}, "viewer.page_size: must be between"),
     ({"viewer": {"timezone": "Mars/Base"}}, "viewer.timezone: unknown timezone"),
+    ({"publish": {"remote_path": "../up.sqlite"}}, "publish.remote_path: must be a relative path"),
+    ({"publish": {"remote_path": ""}}, "publish.remote_path: must be a relative path"),
     ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
     ({"logging": {"console": "pretty"}}, "logging.console: must be"),
     ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),

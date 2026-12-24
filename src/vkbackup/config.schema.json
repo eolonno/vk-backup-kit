@@ -678,6 +678,37 @@
         }
       }
     },
+    "publish": {
+      "description": "A finished copy of the catalog, replaced after every run.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "File for the copy, for example for the web app. Default: none.",
+          "type": "string"
+        },
+        "upload": {
+          "description": "Also keep a copy in the storage.",
+          "type": "boolean",
+          "default": false
+        },
+        "remote_path": {
+          "description": "Path of that copy in the storage.",
+          "type": "string",
+          "default": "catalog/catalog.sqlite",
+          "allOf": [
+            {
+              "pattern": "^[^\\\\]+$"
+            },
+            {
+              "not": {
+                "pattern": "(?:^|/)\\.{0,2}(?:/|$)"
+              }
+            }
+          ]
+        }
+      }
+    },
     "logging": {
       "description": "Console output, log file and metrics.",
       "type": "object",
