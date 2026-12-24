@@ -9,6 +9,7 @@ import { ChatService } from './services/chats.ts';
 import { MediaService } from './services/media.ts';
 import { PeopleService } from './services/people.ts';
 import { SearchService } from './services/search.ts';
+import { SetupService } from './services/setup.ts';
 import { createStorage, type Storage } from './storage/index.ts';
 import { ThumbCache } from './thumbs/cache.ts';
 import { Clock } from './time.ts';
@@ -26,13 +27,13 @@ export interface App {
     people: PeopleService;
     search: SearchService;
     media: MediaService;
+    setup: SetupService;
 }
 
 export async function createApp(config: Config): Promise<App> {
     setLevel(config.logLevel);
     const clock = new Clock(config.timezone);
     const catalog = new Catalog(config.catalog);
-    void catalog.db; // fail now rather than on the first request
     const storage = createStorage(config.storage);
     const thumbs = await ThumbCache.open(config.cacheDir, config.thumbCacheBytes);
     const dimensions = (sha256: string) => thumbs.dimensions(sha256);
@@ -50,6 +51,7 @@ export async function createApp(config: Config): Promise<App> {
         people: new PeopleService(snapshots),
         search: new SearchService(new SearchRepository(clock), catalog, clock),
         media: new MediaService(mediaList, storage, thumbs, config),
+        setup: new SetupService(catalog, config.statusFile),
     };
 }
 
@@ -58,7 +60,10 @@ let app: Promise<App> | null = null;
 export function getApp(): Promise<App> {
     app ??= createApp(parseConfig(process.env)).then((created) => {
         // Reads the whole catalog ahead of the first visitor.
-        created.snapshots.get().catch((error) => log.error('cannot read the catalog', { error }));
+        if (created.setup.catalog() === 'ready')
+            created.snapshots
+                .get()
+                .catch((error) => log.error('cannot read the catalog', { error }));
         return created;
     });
     return app;
