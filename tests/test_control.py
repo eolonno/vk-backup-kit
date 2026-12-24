@@ -634,7 +634,7 @@ def test_a_stop_of_another_job_holds_no_archive(control, monkeypatch):
 
 def test_unknown_methods_get_json(control):
     with control:
-        assert control.call("PUT", "/jobs", {}) == (501, {"error": "bad_request"})
+        assert control.call("PUT", "/jobs") == (501, {"error": "bad_request"})
 
 
 def test_a_stopped_archive_that_is_still_copied_stays_stopped(control):
