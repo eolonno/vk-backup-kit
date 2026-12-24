@@ -1,8 +1,8 @@
 # VK backup web app
 
-A read-only site for a backup made with `vkbackup`: chats, media, search and statistics.
-SvelteKit (Svelte 5) and Tailwind CSS on Bun. Python makes the backup and the catalog; this app only
-reads them.
+A site for a backup made with `vkbackup`: chats, media, search and statistics. SvelteKit (Svelte 5)
+and Tailwind CSS on Bun. Python makes the backup and the catalog; this app only reads them, and can
+ask `vkbackup worker` to start or stop a job.
 
 To run it on your own backup, see [docs/web.md](../docs/web.md). This page is for development.
 
@@ -30,7 +30,7 @@ bun run dev
 
 ```text
 src/
-  hooks.server.ts        login, read-only rule, headers, request log
+  hooks.server.ts        login, who may change something, headers, request log
   routes/                pages, and the JSON API under api/v1/
   lib/
     server/

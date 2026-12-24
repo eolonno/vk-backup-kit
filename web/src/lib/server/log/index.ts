@@ -19,11 +19,19 @@ export function redact(text: string): string {
         );
 }
 
-function describe(error: unknown): Fields {
+/** The cause only by its code or kind: its text can hold the path of a socket. */
+function causeOf({ cause }: Error): string | undefined {
+    if (!(cause instanceof Error)) return undefined;
+    const { code } = cause as { code?: unknown };
+    return typeof code === 'string' && /^\w+$/.test(code) ? code : cause.name;
+}
+
+export function describeError(error: unknown): Fields {
     if (!(error instanceof Error)) return { message: redact(String(error)) };
     return {
         name: error.name,
         message: redact(error.message),
+        cause: causeOf(error),
         stack: error.stack ? redact(error.stack) : undefined,
     };
 }
@@ -31,7 +39,9 @@ function describe(error: unknown): Fields {
 function write(level: Level, message: string, { error, ...fields }: Fields = {}): void {
     if (LEVELS.indexOf(level) < threshold) return;
     const entry = { time: new Date().toISOString(), level, message, ...fields };
-    const line = JSON.stringify(error === undefined ? entry : { ...entry, error: describe(error) });
+    const line = JSON.stringify(
+        error === undefined ? entry : { ...entry, error: describeError(error) },
+    );
     process[level === 'error' || level === 'warn' ? 'stderr' : 'stdout'].write(`${line}\n`);
 }
 

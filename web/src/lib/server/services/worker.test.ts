@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describeError } from '../log/index.ts';
 import { sameOrigin } from '../http/origin.ts';
 import { WorkerClient } from './worker.ts';
 
@@ -108,6 +109,49 @@ describe('the worker', () => {
         await expect(worker.stop()).rejects.toMatchObject({ status: 409, message: 'busy' });
         answer = () => Response.json({ error: '/home/me/secret' }, { status: 409 });
         await expect(worker.stop()).rejects.toMatchObject({ status: 502 });
+    });
+
+    test('gets no list that is longer than there are types', async () => {
+        const kinds = Array<string>(20).fill('photo');
+        await expect(worker.start({ action: 'fetch', kinds })).rejects.toMatchObject({
+            status: 400,
+        });
+        expect(seen).toEqual([]);
+    });
+
+    test('cannot fill the memory with its answer', async () => {
+        let sent = 0;
+        answer = () =>
+            new Response(
+                new ReadableStream({
+                    pull(controller) {
+                        if (sent > 50e6) return controller.close();
+                        sent += 1e6;
+                        controller.enqueue(new Uint8Array(1e6).fill(32));
+                    },
+                }),
+            );
+        const patient = new WorkerClient(socket, 20_000);
+        await expect(patient.status()).rejects.toMatchObject({ status: 502 });
+        expect(sent).toBeLessThan(20e6);
+    });
+
+    test('is not asked any longer if the visitor has left', async () => {
+        answer = () => Bun.sleep(3000).then(() => Response.json(STATUS));
+        const patient = new WorkerClient(socket, 20_000);
+        const started = performance.now();
+        const visitor = AbortSignal.timeout(100);
+        await expect(patient.status(visitor)).rejects.toThrow();
+        await expect(patient.runs(AbortSignal.abort())).rejects.toThrow();
+        expect(performance.now() - started).toBeLessThan(2000);
+    });
+
+    test('leaves a reason for the log, without the path', async () => {
+        const away = new WorkerClient(join(root, 'none'));
+        const error = await away.status().catch((e: unknown) => e);
+        const text = JSON.stringify(describeError(error));
+        expect(text).toMatch(/"cause":"\w+"/);
+        expect(text).not.toContain(root);
     });
 
     test('may be broken, slow or away', async () => {

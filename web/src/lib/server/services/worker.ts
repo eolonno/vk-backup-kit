@@ -60,9 +60,21 @@ const refusedSchema = z.object({
 const jobSchema = z
     .strictObject({
         action: z.enum(JOB_ACTIONS),
-        kinds: z.array(z.enum(CATEGORIES)).optional(),
+        kinds: z.array(z.enum(CATEGORIES)).max(CATEGORIES.length).optional(),
     })
     .refine(({ action, kinds }) => !kinds?.length || ['fetch', 'retry'].includes(action));
+
+const MAX_ANSWER = 1e6;
+
+async function readAnswer(response: Response): Promise<unknown> {
+    const decoder = new TextDecoder();
+    let text = '';
+    for await (const chunk of response.body ?? []) {
+        text += decoder.decode(chunk, { stream: true });
+        if (text.length > MAX_ANSWER) throw new Error('the answer is too long');
+    }
+    return JSON.parse(text + decoder.decode());
+}
 
 /** Talks to `vkbackup worker` over its Unix socket. */
 export class WorkerClient {
@@ -71,36 +83,41 @@ export class WorkerClient {
         private readonly timeoutMs = 10_000,
     ) {}
 
-    status(): Promise<BackupStatus> {
-        return this.#ask('/status', statusSchema);
+    status(signal?: AbortSignal): Promise<BackupStatus> {
+        return this.#ask('/status', statusSchema, { signal });
     }
 
-    async runs(): Promise<BackupRun[]> {
-        return (await this.#ask('/runs', runsSchema)).runs;
+    async runs(signal?: AbortSignal): Promise<BackupRun[]> {
+        return (await this.#ask('/runs', runsSchema, { signal })).runs;
     }
 
     async start(job: unknown): Promise<void> {
         const { success, data } = jobSchema.safeParse(job);
         if (!success) throw new BadRequest('unknown job');
-        await this.#ask('/jobs', okSchema, data);
+        await this.#ask('/jobs', okSchema, { body: data });
     }
 
     async stop(): Promise<void> {
-        await this.#ask('/stop', okSchema, {});
+        await this.#ask('/stop', okSchema, { body: {} });
     }
 
-    async #ask<T>(path: string, schema: z.ZodType<T>, body?: object): Promise<T> {
+    async #ask<T>(
+        path: string,
+        schema: z.ZodType<T>,
+        { body, signal }: { body?: object; signal?: AbortSignal },
+    ): Promise<T> {
+        const timeout = AbortSignal.timeout(this.timeoutMs);
         try {
             const response = await fetch(`http://worker${path}`, {
                 unix: this.socket,
-                signal: AbortSignal.timeout(this.timeoutMs),
+                signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
                 ...(body && {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(body),
                 }),
             });
-            const answer: unknown = await response.json();
+            const answer = await readAnswer(response);
             if (response.status === 409) throw new AppError(409, refusedSchema.parse(answer).error);
             if (!response.ok) throw new Error(`status ${response.status}`);
             return schema.parse(answer);

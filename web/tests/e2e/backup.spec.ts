@@ -7,6 +7,7 @@ const JOB = { action: 'verify' };
 test('without a login nobody can start a job', async ({ request, baseURL }) => {
     const info = await request.get('/api/v1/backup');
     expect(await info.json()).toEqual({ access: 'no_login', status: null });
+    expect(await (await request.get('/api/v1/backup/runs')).json()).toEqual({ runs: [] });
     for (const path of ['jobs', 'stop']) {
         const reply = await request.post(`/api/v1/backup/${path}`, {
             headers: { Origin: baseURL! },
@@ -14,6 +15,12 @@ test('without a login nobody can start a job', async ({ request, baseURL }) => {
         });
         expect(reply.status()).toBe(403);
     }
+});
+
+test('the page explains how to set a login', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(page.getByText('Set a login first')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Import now' })).toHaveCount(0);
 });
 
 test('jobs need the login, this site and JSON', async ({ request }) => {
@@ -38,4 +45,5 @@ test('everything else stays read-only', async ({ request }) => {
     }
     const reply = await request.delete(`${LOGIN_URL}/api/v1/backup/jobs`, { headers, data: {} });
     expect(reply.status()).toBe(405);
+    expect(reply.headers()['allow']).toBe('POST');
 });

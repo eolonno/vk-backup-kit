@@ -25,7 +25,8 @@ images are not available, Docker builds them, which takes a few minutes.
 ## Download the media
 
 The import reads the archive, which has only links to photos, voice messages and files. The worker never
-contacts VK by itself. To download them:
+contacts VK by itself. To download them, set a login in `.env`, run `docker compose up -d` again, and use
+the Backup page of the site. Or use the terminal:
 
 ```bash
 docker compose exec worker vkbackup plan
@@ -77,6 +78,7 @@ contain passwords, so keep it private.
 | `backup/` | The downloaded files, and a copy of the catalog |
 | volume `worker-state` | The catalog, logs and unfinished downloads |
 | volume `published` | The copy of the catalog that the site reads |
+| volume `control` | The socket where the worker takes jobs from the site |
 | volumes `cache`, `viewer-cache` | Thumbnails |
 
 Back up `backup/`. If the volumes are lost, the worker brings the catalog back from there at the next

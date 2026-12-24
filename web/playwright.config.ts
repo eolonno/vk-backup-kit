@@ -6,6 +6,9 @@ export const SETUP_URL = `http://127.0.0.1:${SETUP_PORT}`;
 export const SETUP_DATA = 'test-results/.setup';
 const LOGIN_PORT = 4176;
 export const LOGIN_URL = `http://127.0.0.1:${LOGIN_PORT}`;
+const BACKUP_PORT = 4177;
+export const BACKUP_URL = `http://127.0.0.1:${BACKUP_PORT}`;
+export const BACKUP_SOCKET = 'test-results/worker.sock';
 
 const server = (port: number, data: string, catalog: string, env = {}) => ({
     command: `bun run fixture ${data} && exec bun build/index.js`,
@@ -48,6 +51,12 @@ export default defineConfig({
             VKBACKUP_VIEWER_PASSWORD: 'right',
             // Each try of the test has an address of its own.
             ADDRESS_HEADER: 'X-Real-IP',
+        }),
+        // `backup-page.spec.ts` answers on the socket.
+        server(BACKUP_PORT, 'test-results/.backup', 'catalog.sqlite', {
+            VKBACKUP_VIEWER_USER: 'me',
+            VKBACKUP_VIEWER_PASSWORD: 'right',
+            VKBACKUP_WORKER_SOCKET: BACKUP_SOCKET,
         }),
     ],
 });

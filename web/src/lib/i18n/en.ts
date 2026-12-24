@@ -116,6 +116,7 @@ export const en = {
         stats: 'Statistics',
         about: 'About this backup',
         aboutShort: 'About',
+        backup: 'Backup',
         toggleSidebar: 'Show or hide the chat list',
         theme: 'Theme',
         loading: 'Loading',
@@ -311,7 +312,123 @@ export const en = {
         status: 'Result',
         noRuns: 'No runs are recorded.',
         privacy:
-            'This site only reads. It never changes the catalog or the stored files, and it loads nothing from other sites.',
+            'The pages only read, and load nothing from other sites. Only the Backup page can start something, and only with a login.',
+    },
+    backup: {
+        title: 'Backup',
+        now: 'Now',
+        progress: (done: number, total: number) => `${number(done)} of ${number(total)}`,
+        stop: 'Stop',
+        stopping: 'Stopping…',
+        stopHint: 'What is done so far is kept.',
+        noLogin: {
+            title: 'Set a login first',
+            hint: 'Everyone who can open this site could start a backup. Set `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD`, and restart the site.',
+        },
+        noWorker: {
+            title: 'There is no worker here',
+            hint: 'Backups can be started from this page if `vkbackup worker` runs next to the site, and `VKBACKUP_WORKER_SOCKET` is set for both.',
+        },
+        away: {
+            title: 'The worker does not answer',
+            hint: 'Check that it is running, and look at its log. This page tries again by itself.',
+        },
+        states: {
+            starting: { title: 'The worker is starting', hint: '' },
+            idle: { title: 'Nothing is running', hint: 'New archives are imported automatically.' },
+            waiting: {
+                title: 'Waiting for an archive',
+                hint: 'Put the ZIP file from VK into the `import` folder.',
+            },
+            copying: {
+                title: 'Archive found',
+                hint: 'The import starts when the file is completely copied.',
+            },
+            importing: { title: 'Importing an archive', hint: '' },
+            fetching: {
+                title: 'Downloading from VK',
+                hint: 'Slowly on purpose, so that VK does not block you. You can close this page.',
+            },
+            verifying: { title: 'Checking the stored files', hint: '' },
+            updating: { title: 'Updating the metadata', hint: '' },
+            publishing: { title: 'Saving the catalog', hint: '' },
+            restoring: { title: 'Restoring the catalog', hint: 'It comes from your storage.' },
+            busy: {
+                title: 'The worker is busy',
+                hint: 'A command was started by hand. Jobs are possible when it is done.',
+            },
+        } as Record<string, { title: string; hint: string }>,
+        problems: {
+            archive: {
+                title: 'An archive cannot be read',
+                hint: 'It may be incomplete, or not an archive from VK that includes messages. Put a new file into the `import` folder.',
+            },
+            stopped: {
+                title: 'An import was stopped',
+                hint: 'Its archive waits until you start the import again.',
+            },
+        } as Record<string, { title: string; hint: string }>,
+        problem: {
+            title: 'The worker has a problem',
+            hint: 'It tries again by itself. Its log has the reason.',
+        },
+        last: 'Last job',
+        actions: {
+            import: 'Import',
+            fetch: 'Download',
+            retry: 'Try again',
+            verify: 'Check stored files',
+            metadata: 'Update metadata',
+        } as Record<string, string>,
+        download: 'Download files',
+        downloadHint:
+            'Gets the photos, voice messages and files behind the links in your archive from VK. Your VK login is never used, so some files cannot be reached.',
+        kinds: 'Types of files',
+        allKinds: 'Select none to get all types.',
+        wait: 'You can start something when the worker is free.',
+        fetch: 'Download what is missing',
+        retry: 'Try failed files again',
+        coverage: 'See what is missing',
+        care: 'Archive and stored files',
+        import: 'Import now',
+        importHint:
+            'Looks into the import folder now, and tries archives again that failed or were stopped.',
+        verify: 'Check stored files',
+        verifyHint:
+            'Reads every stored file and compares it with its checksum. This can take hours.',
+        metadata: 'Update metadata',
+        metadataHint: 'Writes the details next to the stored files where they are missing or old.',
+        started: 'Started',
+        refused: {
+            busy: 'Something else is running. Try again when it is done.',
+            no_catalog: 'Import an archive first.',
+            import_unfinished: 'The import is not finished. Import a complete archive first.',
+            no_job: 'There is no job to stop. It may have just ended.',
+        } as Record<string, string>,
+        unsure: 'No clear answer. Check below whether the job is running before you try again.',
+        history: 'History',
+        command: 'What',
+        startedAt: 'Started',
+        took: 'Took',
+        result: 'Result',
+        none: 'Nothing has run yet.',
+        commands: {
+            index: 'Import',
+            fetch: 'Download',
+            verify: 'Check stored files',
+            metadata: 'Update metadata',
+            organize: 'Sort files into folders',
+            other: 'Other command',
+        } as Record<string, string>,
+        results: {
+            done: 'Done',
+            errors: 'Done, with errors',
+            paused: 'Paused, can go on',
+            stopped: 'Stopped',
+            failed: 'Failed',
+            nothing: 'Nothing new',
+            running: 'Running',
+        } as Record<string, string>,
     },
     palette: {
         title: 'Jump to a chat or page',
@@ -344,7 +461,7 @@ export const en = {
         },
         stopped: {
             title: 'The import was stopped',
-            hint: 'Restart the `worker` container to begin again. A new archive is imported by itself.',
+            hint: 'Restart the worker to begin again. A new archive is imported by itself.',
         },
         worker: {
             waiting: {

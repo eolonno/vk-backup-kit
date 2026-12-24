@@ -43,7 +43,9 @@ export const handle: Handle = async ({ event, resolve }) => {
     const reads = event.request.method === 'GET' || event.request.method === 'HEAD';
     const changes = event.request.method === 'POST' && CHANGING.has(event.route.id ?? '');
     if (!reads && !changes)
-        response = problem(405, 'this site is read-only', event, { Allow: 'GET, HEAD' });
+        response = problem(405, 'this site is read-only', event, {
+            Allow: CHANGING.has(event.route.id ?? '') ? 'POST' : 'GET, HEAD',
+        });
     else if (!(await knownHost(event)))
         response = problem(
             403,
