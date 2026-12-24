@@ -50,12 +50,13 @@ _STATIC_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
 }
 _SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';"
-        " media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';"
-        " frame-ancestors 'none'"
+        " font-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none';"
+        " form-action 'none'; frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -434,7 +435,7 @@ class Handler(BaseHTTPRequestHandler):
 _ROUTES: tuple[tuple[re.Pattern[str], Callable[..., None]], ...] = tuple(
     (re.compile(pattern, re.ASCII), action)
     for pattern, action in (
-        (r"/static/([a-z]+\.[a-z]+)", Handler._static),
+        (r"/static/([a-z-]+\.[a-z0-9]+)", Handler._static),
         (r"/api/chats", Handler._chats),
         (r"/api/chats/(-?\d{1,18})/messages", Handler._messages),
         (r"/api/chats/(-?\d{1,18})/media", Handler._media_list),

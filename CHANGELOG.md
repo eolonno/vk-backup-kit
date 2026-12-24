@@ -9,7 +9,7 @@ All notable changes are listed here. The format follows
 ### Added
 
 - `vkbackup serve`: a read-only web viewer with chats, media, galleries and search. See
-  [docs/viewer.md](docs/viewer.md).
+  [docs/viewer.md](docs/viewer.md). It looks like the web app and brings its own fonts.
 - `index` keeps the message texts in the catalog, with full-text search. Existing catalogs are
   upgraded; run `index` once to add the texts, or set `export.index_text = false`.
 - `open_range` for storage backends, with a default for existing plugins.

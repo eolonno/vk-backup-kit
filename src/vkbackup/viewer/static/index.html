@@ -11,6 +11,10 @@
     </head>
     <body>
         <aside id="sidebar">
+            <div class="brand">
+                <a class="home" href="#/"><img src="static/icon.svg" alt="" />VK backup</a>
+                <a id="overview" class="tab" href="#/stats">Overview</a>
+            </div>
             <form id="search-form" role="search">
                 <input
                     id="search"
@@ -29,27 +33,33 @@
                     placeholder="Find a chat"
                     aria-label="Find a chat by title"
                 />
-                <select id="kind-filter" aria-label="Kind of chat">
-                    <option value="">All chats</option>
-                    <option value="dm">Direct messages</option>
-                    <option value="self">Saved Messages</option>
-                    <option value="group">Groups</option>
-                    <option value="community">Communities</option>
-                </select>
+                <div id="kind-filter" role="group" aria-label="Kind of chat">
+                    <button type="button" value="" aria-pressed="true">All</button>
+                    <button type="button" value="dm" aria-pressed="false">Direct</button>
+                    <button type="button" value="group" aria-pressed="false">Groups</button>
+                    <button type="button" value="community" aria-pressed="false">
+                        Communities
+                    </button>
+                    <button type="button" value="self" aria-pressed="false">Saved</button>
+                </div>
             </div>
             <nav id="chats" aria-label="Chats"></nav>
-            <footer>
-                <a href="#/stats">Overview</a>
-                <span id="version"></span>
-            </footer>
+            <footer id="version"></footer>
         </aside>
         <main id="main" tabindex="-1"></main>
         <dialog id="lightbox" aria-label="Photo or video">
+            <header>
+                <div id="lightbox-info"></div>
+                <button id="lightbox-close" type="button" aria-label="Close" title="Close"></button>
+            </header>
             <div id="lightbox-stage"></div>
-            <button id="lightbox-prev" class="round" type="button" aria-label="Previous">‹</button>
-            <button id="lightbox-next" class="round" type="button" aria-label="Next">›</button>
-            <button id="lightbox-close" class="round" type="button" aria-label="Close">×</button>
-            <div id="lightbox-info"></div>
+            <button
+                id="lightbox-prev"
+                type="button"
+                aria-label="Previous"
+                title="Previous"
+            ></button>
+            <button id="lightbox-next" type="button" aria-label="Next" title="Next"></button>
         </dialog>
         <noscript>This page needs JavaScript.</noscript>
     </body>

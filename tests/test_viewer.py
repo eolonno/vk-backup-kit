@@ -183,6 +183,15 @@ def test_smoke(client):
     assert client.get(f"/media/{sha(PHOTOS['red'])}").body == PHOTOS["red"]
 
 
+def test_fonts_come_from_the_viewer(client):
+    style = client.get("/static/style.css").body.decode()
+    fonts = re.findall(r'url\("([^"]+)"\)', style)
+    assert fonts and "font-src 'self'" in client.get("/").headers["Content-Security-Policy"]
+    for font in fonts:
+        reply = client.get(f"/static/{font}")
+        assert reply.status == 200 and reply.headers["Content-Type"] == "font/woff2"
+
+
 def test_chat_list(client):
     data = client.json("/api/chats")
     assert data["has_text"] is True and data["page_size"] == 50
