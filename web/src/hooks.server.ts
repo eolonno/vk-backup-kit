@@ -75,12 +75,21 @@ async function knownHost(event: Parameters<Handle>[0]['event']): Promise<boolean
 
 const guard = new LoginGuard();
 
+/** Visitors without a known address share one limit. An error here would lock everybody out. */
+function clientAddress(event: Parameters<Handle>[0]['event']): string {
+    try {
+        return event.getClientAddress() ?? '';
+    } catch {
+        return ''; // the header in ADDRESS_HEADER is missing
+    }
+}
+
 async function loginProblem(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
     if (event.route.id === '/healthz') return null;
     const { login } = (await getApp()).config;
     if (!login) return null;
     const header = event.request.headers.get('Authorization');
-    const result = guard.check(event.getClientAddress(), header, login);
+    const result = guard.check(clientAddress(event), header, login);
     if (result === 'ok') return null;
     if (result === 'wrong')
         return problem(401, 'login required', event, {

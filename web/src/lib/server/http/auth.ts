@@ -17,10 +17,11 @@ export function loginMatches(header: string | null, login: Login): boolean {
 
 /** One client can use every address of its IPv6 network, so these count together. */
 export function clientKey(address: string): string {
-    const plain = address.replace(/^::ffff:(?=\d+\.)/i, '');
+    const plain = address.replace(/%.*$/, '').replace(/^::ffff:(?=\d+\.)/i, '');
     if (isIP(plain) !== 6) return plain;
-    const [head = [], tail = []] = plain
-        .toLowerCase()
+    // `URL` writes every spelling of an address in the same way.
+    const [head = [], tail = []] = new URL(`http://[${plain}]`).hostname
+        .slice(1, -1)
         .split('::')
         .map((part) => part.split(':').filter(Boolean));
     const zeros = Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0');
@@ -72,8 +73,10 @@ export class LoginGuard {
         // Browsers ask without one first.
         if (header) {
             failures ??= { until: 0, guesses: new Set() };
+            const guess = digest(header).toString('base64');
             // A program with an old password repeats it, which is no guessing.
-            failures.guesses.add(digest(header).toString('base64'));
+            if (failures.guesses.has(guess)) return 'wrong';
+            failures.guesses.add(guess);
             failures.until = now + this.#blockMs;
             this.#failures.delete(client);
             this.#failures.set(client, failures);

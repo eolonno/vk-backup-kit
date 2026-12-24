@@ -1,12 +1,16 @@
 import { expect, test } from '@playwright/test';
 import { LOGIN_URL } from '../../playwright.config.ts';
 
-test('asks for a login, and stops guessing', async ({ request }) => {
+const basic = (password: string) => `Basic ${Buffer.from(`me:${password}`).toString('base64')}`;
+
+test('asks for a login, and stops guessing', async ({ request }, { retry, repeatEachIndex }) => {
+    const address = `10.0.${retry}.${repeatEachIndex + 1}`;
     const get = (path: string, password?: string) =>
         request.get(`${LOGIN_URL}${path}`, {
-            headers: password
-                ? { Authorization: `Basic ${Buffer.from(`me:${password}`).toString('base64')}` }
-                : {},
+            headers: {
+                'X-Real-IP': address,
+                ...(password ? { Authorization: basic(password) } : {}),
+            },
         });
     const first = await get('/');
     expect(first.status()).toBe(401);
@@ -19,4 +23,10 @@ test('asks for a login, and stops guessing', async ({ request }) => {
     expect(blocked.status()).toBe(429);
     expect(Number(blocked.headers()['retry-after'])).toBeGreaterThan(0);
     expect((await get('/healthz')).status()).toBe(200);
+});
+
+test('works if the address of a visitor is not known', async ({ request }) => {
+    const get = (headers = {}) => request.get(`${LOGIN_URL}/api/v1/chats`, { headers });
+    expect((await get()).status()).toBe(401);
+    expect((await get({ Authorization: basic('right') })).status()).toBe(200);
 });
