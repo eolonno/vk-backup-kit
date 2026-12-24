@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import shutil
 import socket
 import stat
@@ -158,6 +159,7 @@ def test_commands_are_built_from_fixed_parts(control):
         [],
         "fetch",
         b"{",
+        b"[" * 9000,
         b"\xff",
         {"action": "serve"},
         {"action": ["fetch"]},
@@ -380,3 +382,133 @@ def test_a_job_that_waits_for_a_command_by_hand_can_be_stopped(control):
             control.until(lambda: control.status()["job"] is None, seconds=10)
             assert control.status()["last_job"]["result"] == "stopped"
     assert ["fetch"] not in control.box.commands
+
+
+def test_an_import_stopped_before_it_begins_stays_stopped(control, monkeypatch):
+    with control:
+        control.imported()
+        data = control.box.archive.read_bytes()
+        control.box.drop("bad.zip", data[: len(data) // 2])
+        control.until(lambda: control.status()["error"] == "archive")
+        control.box.commands.clear()
+        original = Worker._restore
+
+        def restore(worker):  # the stop arrives before the import has a process
+            if worker._job:
+                worker.stop_job()
+            return original(worker)
+
+        monkeypatch.setattr(Worker, "_restore", restore)
+        assert control.job(action="import")["result"] == "stopped"
+        time.sleep(3)  # the worker looks every second
+        assert ["index"] not in control.box.commands
+        assert control.status()["error"] == "stopped"  # visible
+
+
+def test_a_stop_does_not_hit_the_work_of_the_worker_itself(control, monkeypatch):
+    original, begun, go_on = Worker._run, threading.Event(), threading.Event()
+
+    def run(worker, *args, **more):
+        if args[0] == "index":  # a job is accepted just before the import takes the lock
+            begun.set()
+            assert go_on.wait(20)
+        return original(worker, *args, **more)
+
+    monkeypatch.setattr(Worker, "_run", run)
+    with control:
+        try:
+            control.box.drop()
+            assert begun.wait(20)
+            with control.worker._lock:
+                control.worker._job = {"id": 7, "action": "fetch", "kinds": []}
+            assert control.call("POST", "/stop")[0] == 202
+            assert control.status()["job"] is None  # at once
+            assert control.status()["last_job"]["result"] == "stopped"
+        finally:
+            go_on.set()
+        control.until(lambda: control.status()["state"] == "idle")
+        assert control.status()["counts"]["messages"] == 6
+    assert ["fetch"] not in control.box.commands
+
+
+def test_import_without_a_new_archive_after_a_restart(control):
+    with control:
+        control.imported()
+    worker = Worker(control.worker.cfg, control.worker.config_path)
+    assert worker._import_now() == "nothing"
+
+
+def test_the_number_of_clients_is_limited(control):
+    with control:
+        before = threading.active_count()
+        clients = [socket.socket(socket.AF_UNIX) for _ in range(100)]
+        for client in clients:
+            client.settimeout(10)
+            client.connect(str(control.path))
+        time.sleep(1)
+        assert threading.active_count() - before <= 32
+        for client in clients:
+            client.close()
+        control.until(control.ready)
+
+
+def test_the_socket_of_another_worker_is_not_removed(control):
+    with control:
+        control.path.unlink()
+        other = socket.socket(socket.AF_UNIX)
+        other.bind(str(control.path))
+    assert control.path.exists()
+    other.close()
+
+
+def test_the_socket_of_a_running_worker_is_not_replaced(control):
+    with control:
+        second = Worker(control.worker.cfg, control.worker.config_path)
+        second.stop.set()
+        with pytest.raises(ConfigError, match="another worker"):
+            second.run()
+        assert control.ready()
+
+
+def test_after_a_stop_only_new_archives_are_imported(control):
+    with control:
+        control.imported()
+        data = control.box.archive.read_bytes()
+        for name in ("bad1.zip", "bad2.zip"):
+            control.box.drop(name, data[: len(data) // 2])
+            time.sleep(0.02)
+        control.until(lambda: control.status()["error"] == "archive")
+        with control.worker._lock:  # stopped before it begins
+            control.worker.submit("import", [])
+            control.worker.stop_job()
+        control.until(lambda: control.status()["error"] == "stopped")
+        control.box.commands.clear()
+        new = control.box.drop("new.zip")
+        os.utime(new, (time.time() + 5, time.time() + 5))
+        control.until(lambda: ["index"] in control.box.commands)
+        # The stopped ones are older than what is there now, so nobody needs them.
+        control.until(lambda: control.status()["state"] == "idle")
+        time.sleep(2)
+        assert control.box.commands.count(["index"]) == 1
+
+
+def test_no_downloads_into_half_an_import(control):
+    with control:
+        control.imported()
+        control.worker._unfinished = True
+        assert control.call("POST", "/jobs", {"action": "fetch"}) == (
+            409, {"error": "import_unfinished"},
+        )  # fmt: skip
+
+
+def test_a_body_that_is_cut_off_is_refused(control):
+    with control:
+        body = b'{"action": "import"}'
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(20)
+            client.connect(str(control.path))
+            head = "POST /jobs HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 50"
+            client.sendall(f"{head}\r\n\r\n".encode() + body)
+            client.shutdown(socket.SHUT_WR)
+            assert b" 400 " in client.recv(1000)
+        assert control.status()["last_job"] is None

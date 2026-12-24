@@ -264,6 +264,11 @@ curl --unix-socket worker.sock http://worker/jobs --json '{"action": "fetch", "k
 curl --unix-socket worker.sock http://worker/stop -X POST
 ```
 
+`kinds` is possible for `fetch` and `retry`, with the names that `vkbackup fetch --help` lists. If a job
+is not possible now, the answer has status 409 and one of these errors: `busy`, `no_catalog`,
+`import_unfinished` (run `import` first) or `no_job`. After you stop an import, the archives that are in
+the folder wait until the next `import` job or a restart of the worker. New ones are imported as usual.
+
 A damaged archive is reported and left alone until you replace it. Chats that could be read before the
 damaged page are kept, and an older archive only adds to them. An archive with a date in the future is
 imported after all others. Other problems, such as a storage that is offline, are tried again after 30

@@ -127,12 +127,16 @@ class Worker:
         self._exists = self._unreadable = self._unfinished = False
         self._status_failed = False
         self._status: dict[str, Any] = {"state": "starting", "error": None}
-        self._lock = threading.Lock()  # for the jobs, which come from another thread
+        self._lock = threading.RLock()  # for the jobs, which come from another thread
         self._job: dict[str, Any] | None = None
         self._last_job: dict[str, Any] | None = None
         self._job_number = 0
-        self._stop_job = threading.Event()
-        self._held: Fingerprint | None = None  # its import was stopped by the user
+        self._job_begun = False
+        self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
+        self._imports = 0
+        self._hold = False  # the user stopped an import: leave alone what is there now
+        self._held: set[Fingerprint] = set()
+        self._holds = False  # one of them is still there
 
     def _use(self, cfg: Config) -> None:
         if cfg.worker.import_dir is None:
@@ -194,11 +198,9 @@ class Worker:
         if is_locked(self.cfg.state.dir):  # somebody runs a command by hand
             self._checked = False  # it may change or publish the catalog
             self._write_status("busy")
-            if self._stop_job.is_set():
-                self._end_job("stopped")  # it was still waiting
             return
-        if self._job:
-            self._do_job(self._job)
+        if job := self._begin_job():
+            self._do_job(job)
         state, error = self._work()
         if not self.stop.is_set():
             self._write_status(state, error)
@@ -257,6 +259,8 @@ class Worker:
                 raise RefusedError("busy")
             if action != "import" and not self.catalog.exists():
                 raise RefusedError("no_catalog")
+            if action != "import" and self._unfinished:  # its results could not be published
+                raise RefusedError("import_unfinished")
             self._job_number += 1
             self._job = {"id": self._job_number, "action": action, "kinds": kinds}
 
@@ -264,7 +268,15 @@ class Worker:
         with self._lock:
             if not self._job:
                 raise RefusedError("no_job")
-            self._stop_job.set()
+            if self._job_begun:
+                self._stop_job.set()
+            else:
+                self._end_job("stopped")
+
+    def _begin_job(self) -> dict[str, Any] | None:
+        with self._lock:
+            self._job_begun = self._job is not None
+            return self._job
 
     def _stopping(self) -> bool:
         return self.stop.is_set() or self._stop_job.is_set()
@@ -279,8 +291,6 @@ class Worker:
             kinds = [f"--kinds={','.join(job['kinds'])}"] if job["kinds"] else []
             code = self._run(*command, *kinds, state=state)
             result = _RESULTS.get(code, "failed")
-            if code and self._stopping():
-                result = "stopped"
             self._checked = False  # the catalog has changed
         self._end_job(result)
 
@@ -288,22 +298,26 @@ class Worker:
         """Look at the archives at once, also at those that were given up."""
         self._pauses.clear()
         self._remember(bad=None)
-        self._held, self._checked, before = None, False, self._imported
+        self._held, self._hold, self._checked, before = set(), False, False, self._imports
         state, error = self._work()
-        if self._stopping():
-            return "stopped"
+        if self._imports > before:
+            return "done"
         if error:
             return "failed"
         if state == "copying":  # it is imported as soon as it is complete
             return "waiting"
-        return "done" if self._imported != before else "nothing"
+        return "nothing"
 
     def _end_job(self, result: str) -> None:
         with self._lock:
-            self._stop_job.clear()
             if not self._job:
                 return
-            job, self._job = self._job, None
+            if result != "done" and self._stopping():
+                result = "stopped"
+            job, self._job, self._job_begun = self._job, None, False
+            if job["action"] == "import" and (result == "stopped" or self._stop_job.is_set()):
+                self._hold = True  # or it would begin again at once
+            self._stop_job.clear()
             self._last_job = {
                 "id": job["id"],
                 "action": job["action"],
@@ -392,10 +406,8 @@ class Worker:
         found = self._newest()
         if found is None or self._stopping():
             self._seen = None
-            return resting
+            return ("failed", "stopped") if self._holds else resting
         path, archive = found
-        if archive == self._held:
-            return resting
         if archive in self._bad():
             return "failed", "archive"
         if self._seen is None or self._seen[0] != archive:
@@ -411,7 +423,6 @@ class Worker:
             return resting
         self._look()
         if self._stop_job.is_set() and self._imported != archive:
-            self._held = archive  # or it would begin again at once
             return resting
         if code == BadExportError.exit_code:
             self._checked = False  # some chats may be new, and not stored yet
@@ -421,6 +432,7 @@ class Worker:
         if code != 0 and self._imported != archive:
             self._pause(archive)
             return "failed", "import"
+        self._imports += 1
         self._pauses.clear()
         self._remember(publish=code != 0)
         return "idle", ""
@@ -440,20 +452,30 @@ class Worker:
     def _newest(self) -> tuple[Path, Fingerprint] | None:
         """The newest archive that was not imported yet, or a bad one if there is no other.
 
+        After the user stopped an import, those that were there wait for the next import job.
+
         Those with a wrong date come last and all of them are imported, so the oldest is first.
         """
         bad = self._bad()
         archives = []
+        self._holds = False
         try:
             for path in self.import_dir.iterdir():
                 if path.suffix.lower() == ".zip" and path.name[0] != "." and path.is_file():
                     archive = fingerprint(path)
-                    if self._is_new(archive):
+                    if not self._is_new(archive):
+                        continue
+                    if self._hold:
+                        self._held.add(archive)
+                    if archive in self._held:
+                        self._holds = True
+                    else:
                         ahead = _in_future(archive)
                         order = -archive[2] if ahead else archive[2]
                         archives.append((archive not in bad, not ahead, order, path, archive))
         except FileNotFoundError:
-            return None
+            archives = []
+        self._hold = False
         if not archives:
             return None
         *_order, path, archive = max(archives)
@@ -552,8 +574,8 @@ class Worker:
     def _write_status(self, state: str, error: str = "", *, started_at: str | None = None) -> None:
         """No names, paths or texts: this file is for other programs.
 
-        ``error`` is ``archive`` (needs another file), or ``import``, ``publish``, ``restore`` or
-        ``worker``, which are tried again.
+        ``error`` is ``archive`` (needs another file), ``stopped`` (waits for an import job), or
+        ``import``, ``publish``, ``restore`` or ``worker``, which are tried again.
         """
         working = state not in ("idle", "waiting", "copying", "failed")
         status = {

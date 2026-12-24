@@ -30,6 +30,7 @@ from vkbackup.models import CATEGORIES
 ACTIONS = ("import", "fetch", "retry", "verify", "metadata")
 _WITH_KINDS = ("fetch", "retry")
 _MAX_BODY = 10_000
+_MAX_CLIENTS = 16
 
 
 class Jobs(Protocol):
@@ -62,6 +63,9 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args: object) -> None:
         """The web app has a log of its own."""
 
+    def send_error(self, code: int, *_args: object) -> None:
+        self._answer(code, {"error": "bad_request"})  # instead of a page in HTML
+
     def _answer(self, status: int, data: dict[str, Any]) -> None:
         body = json.dumps(data).encode()
         self.send_response(status)
@@ -89,6 +93,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not 0 <= size <= _MAX_BODY:
             self._answer(413, {"error": "too_large"})
             return
+        if len(body) < size:
+            self._answer(400, {"error": "bad_request"})
+            return
         try:
             if self.path == "/stop":
                 self.server.jobs.stop_job()
@@ -107,10 +114,28 @@ class _Handler(BaseHTTPRequestHandler):
 
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True  # a silent client must not keep the worker from ending
+    request_queue_size = 128
 
     def __init__(self, path: Path, jobs: Jobs) -> None:
         self.jobs = jobs
+        self._free = threading.BoundedSemaphore(_MAX_CLIENTS)
         super().__init__(str(path), _Handler)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._free.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # no thread was started
+            self._free.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._free.release()
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         """A client that left early is no problem of the worker."""
@@ -143,6 +168,7 @@ def serve(path: Path, jobs: Jobs) -> Iterator[None]:
         before = os.umask(0o177)  # only the owner can use it, from the first moment
         try:
             server = _Server(path, jobs)
+            mine = path.lstat()
         finally:
             os.umask(before)
     except OSError as exc:
@@ -155,6 +181,7 @@ def serve(path: Path, jobs: Jobs) -> Iterator[None]:
     finally:
         server.shutdown()
         thread.join()
+        with suppress(OSError):  # somebody may have replaced it
+            if os.path.samestat(path.lstat(), mine):
+                path.unlink()
         server.server_close()
-        with suppress(OSError):
-            path.unlink()
