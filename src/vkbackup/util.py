@@ -39,10 +39,14 @@ def new_run_id() -> str:
 def write_json_atomic(path: Path, data: Any, *, mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.part")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str) + "\n", "utf-8")
-    if mode is not None:
-        tmp.chmod(mode)
-    os.replace(tmp, path)  # noqa: PTH105
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str) + "\n", "utf-8")
+        if mode is not None:
+            tmp.chmod(mode)
+        os.replace(tmp, path)  # noqa: PTH105
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def human_bytes(n: float) -> str:

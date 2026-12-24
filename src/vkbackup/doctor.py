@@ -40,7 +40,7 @@ def _export(cfg: Config) -> Check:
 
 def _describe(backend: StorageBackend, name: str) -> str:
     shown = public_name(backend.identity)
-    return f"{shown} (id {name!r})" if name else shown
+    return f"{shown} (id {public_name(name)!r})" if name else shown
 
 
 def _storage(cfg: Config) -> Iterator[Check]:

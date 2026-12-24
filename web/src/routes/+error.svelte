@@ -23,7 +23,12 @@
             {t.errors.request(page.error.requestId)}
         {/if}
     </p>
-    <a href="/" class="mt-2 flex min-h-11 items-center font-medium text-primary hover:underline">
+    <!-- A full load: the chat list may be missing after an error. -->
+    <a
+        href="/"
+        data-sveltekit-reload
+        class="mt-2 flex min-h-11 items-center font-medium text-primary hover:underline"
+    >
         {t.errors.home}
     </a>
 </div>

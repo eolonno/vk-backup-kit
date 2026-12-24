@@ -119,8 +119,12 @@ set it. Do not use `verify --requeue` before that: with a wrong path, all files 
 be fetched again.
 
 If a storage lost its files, run `vkbackup verify`, `vkbackup verify --requeue` and `vkbackup fetch`, in
-this order. The options inside a remote name such as `nc,pass=...:VK` are not shown by `status`, because
-they can hold a password. Put them into the rclone configuration instead.
+this order. If they stop because the storage is not known, set `id` to its name in the list first.
+
+The options inside a remote name such as `nc,pass=...:VK`, and the path after them, are not shown,
+because they can hold a password. Put them into the rclone configuration instead. A hidden name cannot
+be copied from the list: `id` must then be `rclone:` and the whole old remote, with a `/` at the end if
+it has a path.
 
 ### Options for `local`
 
@@ -226,6 +230,9 @@ an empty one. A catalog in the storage is only replaced by a later state of itse
 example from a second computer, is left alone, and the command reports an error. Do not run two
 computers with the same `remote_path` at the same time.
 
+If the structure of the catalog is damaged, for example by a failing disk, it is not copied: the command
+reports it, and both copies stay as they are. Single changed characters cannot be noticed.
+
 The copy has the same private data as the catalog: messages, names and links.
 
 ## `[worker]`
@@ -243,7 +250,8 @@ and `publish.upload` is on. It needs `publish.path`, and never makes a request t
 
 You can run other commands next to it. The worker waits until they are finished.
 
-A damaged archive is reported and left alone until you replace it. Other problems, such as a storage that
+A damaged archive is reported and left alone until you replace it. Chats that could be read before the
+damaged page are kept. An archive with a date in the future is used only if there is no other. Other problems, such as a storage that
 is offline, are tried again after 30 seconds, and then with pauses of up to an hour.
 
 ## `[logging]`

@@ -256,3 +256,15 @@ def media(web):
     web.add(C, jpeg("red"))  # the same picture under another link
     web.add(VOICE, b"OggS" + b"\0" * 60)
     return web
+
+
+def damage(path: Path, table: str) -> None:
+    """Overwrite the first page of a table, as a failing disk might."""
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    page = db.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+    size = db.execute("PRAGMA page_size").fetchone()[0]
+    db.close()
+    with path.open("r+b") as handle:
+        handle.seek((page - 1) * size)
+        handle.write(b"\xff" * size)
