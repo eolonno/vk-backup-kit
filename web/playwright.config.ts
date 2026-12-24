@@ -1,6 +1,25 @@
 import { defineConfig } from '@playwright/test';
 
 const PORT = 4174;
+const SETUP_PORT = 4175;
+export const SETUP_URL = `http://127.0.0.1:${SETUP_PORT}`;
+export const SETUP_DATA = 'test-results/.setup';
+
+const server = (port: number, data: string, catalog: string) => ({
+    command: `bun run fixture ${data} && exec bun build/index.js`,
+    url: `http://127.0.0.1:${port}/healthz`,
+    env: {
+        HOST: '127.0.0.1',
+        PORT: String(port),
+        VKBACKUP_CATALOG: `${data}/${catalog}`,
+        VKBACKUP_STATUS_FILE: `${data}/status.json`,
+        VKBACKUP_STORAGE_BACKEND: 'local',
+        VKBACKUP_LOCAL_ROOT: `${data}/backup`,
+        VKBACKUP_CACHE_DIR: `${data}/cache`,
+        LOG_LEVEL: 'warn',
+    },
+    reuseExistingServer: false,
+});
 
 /** Runs against the built server and made-up data, see `tests/fixture`. */
 export default defineConfig({
@@ -16,18 +35,9 @@ export default defineConfig({
         colorScheme: 'light',
         trace: 'retain-on-failure',
     },
-    webServer: {
-        command: 'bun run fixture test-results/.data && exec bun build/index.js',
-        url: `http://127.0.0.1:${PORT}/healthz`,
-        env: {
-            HOST: '127.0.0.1',
-            PORT: String(PORT),
-            VKBACKUP_CATALOG: 'test-results/.data/catalog.sqlite',
-            VKBACKUP_STORAGE_BACKEND: 'local',
-            VKBACKUP_LOCAL_ROOT: 'test-results/.data/backup',
-            VKBACKUP_CACHE_DIR: 'test-results/.data/cache',
-            LOG_LEVEL: 'warn',
-        },
-        reuseExistingServer: false,
-    },
+    webServer: [
+        server(PORT, 'test-results/.data', 'catalog.sqlite'),
+        // The catalog appears only during the test.
+        server(SETUP_PORT, SETUP_DATA, 'published.sqlite'),
+    ],
 });

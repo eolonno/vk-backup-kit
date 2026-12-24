@@ -179,3 +179,19 @@ export interface ApiError {
     error: string;
     requestId?: string;
 }
+
+export type CatalogState = 'ready' | 'missing' | 'broken';
+
+export interface WorkerStatus {
+    /** `silent`: it has not reported for a while. */
+    state:
+        'waiting' | 'copying' | 'importing' | 'restoring' | 'idle' | 'failed' | 'busy' | 'silent';
+    /** From 0 to 1, if known. */
+    progress: number | null;
+}
+
+export interface SetupInfo {
+    catalog: CatalogState;
+    /** Null if the site runs without a worker. */
+    worker: WorkerStatus | null;
+}

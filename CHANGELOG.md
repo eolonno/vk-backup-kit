@@ -27,7 +27,7 @@ All notable changes are listed here. The format follows
   date.
 - Commands end cleanly on SIGTERM, and a run that was killed is no longer listed as running.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
-  [docs/web.md](docs/web.md).
+  [docs/web.md](docs/web.md). Without a catalog it shows a setup page that follows the import.
 
 ## [0.1.0] - 2026-12-23
 

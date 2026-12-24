@@ -8,8 +8,12 @@ import { log } from '#lib/server/log/index.ts';
 
 export const init: ServerInit = async () => {
     try {
-        const { config, storage } = await getApp();
-        log.info('ready', { storage: storage.label, timezone: config.timezone });
+        const { config, setup, storage } = await getApp();
+        log.info('ready', {
+            storage: storage.label,
+            timezone: config.timezone,
+            catalog: setup.catalog(),
+        });
     } catch (error) {
         log.error('cannot start', { reason: (error as Error).message });
         process.exit(1);

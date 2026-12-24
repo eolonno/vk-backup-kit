@@ -1,4 +1,4 @@
-import type { Category, ChatKind, MediaKind, Reason } from '#lib/types/api.ts';
+import type { Category, ChatKind, MediaKind, Reason, WorkerStatus } from '#lib/types/api.ts';
 import { count, number } from './format.ts';
 
 const kinds: Record<ChatKind, string> = {
@@ -321,6 +321,53 @@ export const en = {
         chats: 'Chats',
         searchFor: (text: string) => `Search messages for “${text}”`,
         none: 'Nothing found',
+    },
+    setup: {
+        title: 'Set up your backup',
+        intro: 'Your chats appear here as soon as the archive from VK is imported.',
+        offlineHint: 'This page tries again by itself.',
+        broken: {
+            title: 'The catalog cannot be read',
+            hint: 'It may come from another version. Check the log of the server for the reason.',
+        },
+        manual: {
+            title: 'There is no catalog yet',
+            hint: 'Run `vkbackup index`, and set `VKBACKUP_CATALOG` to the file it writes.',
+        },
+        worker: {
+            waiting: {
+                title: 'Waiting for your archive',
+                hint: 'Put the ZIP file from VK into the `import` folder.',
+            },
+            copying: {
+                title: 'Archive found',
+                hint: 'The import starts when the file is completely copied.',
+            },
+            importing: {
+                title: 'Importing',
+                hint: 'A large archive takes a few minutes. You can close this page.',
+            },
+            restoring: {
+                title: 'Restoring the catalog',
+                hint: 'It comes from your storage. You can close this page.',
+            },
+            idle: { title: 'Almost there', hint: 'The import is finished.' },
+            failed: {
+                title: 'The import failed',
+                hint: 'The file may be incomplete, or not an archive from VK that includes messages. Check the log of the worker for the reason, then put a new file into the `import` folder.',
+            },
+            busy: { title: 'The worker is busy', hint: 'It continues here when it is done.' },
+            silent: {
+                title: 'The worker does not answer',
+                hint: 'Check that the `worker` container is running, and look at its log.',
+            },
+        } satisfies Record<WorkerStatus['state'], { title: string; hint: string }>,
+        request: 'Request your archive from VK',
+        requestHint: 'and choose to include messages. VK tells you when it is ready.',
+        steps: [
+            'Download the ZIP file. Do not unpack it.',
+            'Copy it into the `import` folder next to `compose.yaml`.',
+        ],
     },
     errors: {
         notFound: 'This page does not exist',
