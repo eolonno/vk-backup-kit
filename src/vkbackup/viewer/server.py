@@ -32,7 +32,7 @@ from vkbackup import __version__
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
-from vkbackup.storage import create_backends
+from vkbackup.storage import create_backends, enriched_name, storage_name
 from vkbackup.viewer.media import (
     BusyError,
     MediaStore,
@@ -145,7 +145,9 @@ class Viewer:
         self.pool = CatalogPool(cfg.state.dir / "catalog.sqlite")
         with self.pool.catalog() as catalog:  # fail now rather than on the first request
             self.has_text = catalog.has_text
-        self.media = MediaStore(*create_backends(cfg), viewer.prefer_enriched)
+        primary, enriched = create_backends(cfg)
+        self.storage_names = storage_name(cfg, primary), enriched_name(cfg, enriched)
+        self.media = MediaStore(primary, enriched, viewer.prefer_enriched)
         cache_dir = viewer.cache_dir or cfg.state.dir / "viewer-cache"
         try:
             self.thumbs = ThumbCache(cache_dir, viewer.thumb_cache_mb << 20)
@@ -397,9 +399,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self.viewer.cached("stats", Queries.stats))
 
     def _lookup(self, sha256: str) -> MediaFile:
-        media = self.viewer.media
         with self.viewer.queries() as q:
-            return q.file(sha256, media.primary.key, media.enriched.key)
+            return q.file(sha256, *self.viewer.storage_names)
 
     def _media(self, sha256: str) -> None:
         file = self._lookup(sha256)

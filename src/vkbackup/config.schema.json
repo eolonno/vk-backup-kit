@@ -513,6 +513,9 @@
               },
               "options": {
                 "maxProperties": 0
+              },
+              "id": {
+                "maxLength": 0
               }
             }
           }
@@ -531,6 +534,11 @@
             "local",
             "rclone"
           ]
+        },
+        "id": {
+          "description": "Like storage.id, for a separate backend of enriched copies.",
+          "type": "string",
+          "pattern": "^(?:\\S(?:.*\\S)?)?$"
         },
         "prefix": {
           "description": "Folder for all enriched copies. Must not overlap storage.layout.",

@@ -85,6 +85,8 @@ path = "backup"
 enabled = false
 # Default: the same backend as [storage]. Set options below if you choose another one.
 # backend = ""
+# Like storage.id, if enriched copies have a backend of their own.
+# id = ""
 # prefix = "enriched"
 # Variables: {chat_group} {chat_kind} {chat_title} {chat_id} {year} {month} {date}
 #            {sender_name} {msg_id} {ord} {sha256} {sha2} {sha8} {ext}

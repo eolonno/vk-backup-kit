@@ -34,7 +34,7 @@ from vkbackup.layout import (
 from vkbackup.logs import log_event
 from vkbackup.metadata import build_xmp
 from vkbackup.models import MediaMeta, media_kind
-from vkbackup.storage import StorageBackend
+from vkbackup.storage import StorageBackend, enriched_name, storage_name
 from vkbackup.util import sha256_file
 
 log = logging.getLogger("vkbackup.derive")
@@ -58,6 +58,8 @@ class Deriver:
         self.catalog = catalog
         self.primary = primary
         self.enriched = enriched
+        self.primary_name = storage_name(cfg, primary)
+        self.enriched_name = enriched_name(cfg, enriched)
         self.enrichers: list[Enricher] = []
         if cfg.enriched.enabled:
             for enricher in load_enrichers():
@@ -70,7 +72,7 @@ class Deriver:
 
     def _metas(self, shas: Iterable[str] | None = None) -> list[MediaMeta]:
         wanted = None if shas is None else list(shas)
-        files = {f.sha256: f for f in self.catalog.stored_files(self.primary.key, wanted)}
+        files = {f.sha256: f for f in self.catalog.stored_files(self.primary_name, wanted)}
         return [
             MediaMeta(files[sha], occurrences[0], occurrences)
             for sha, occurrences in self.catalog.occurrences(wanted)
@@ -123,7 +125,7 @@ class Deriver:
 
     def _sidecars(self, metas: list[MediaMeta], force: bool, limit: int | None) -> Counter[str]:
         stats: Counter[str] = Counter()
-        target = self.primary.key
+        target = self.primary_name
         known = {} if force else self.catalog.sidecar_digests(target)
         todo: list[tuple[MediaMeta, bytes, str]] = []
 
@@ -178,7 +180,7 @@ class Deriver:
         layout = self._layout()
         rows: dict[str, dict[str, tuple[str, str | None, str | None]]] = defaultdict(dict)
         placed = {}
-        for path, sha, content, digest in self.catalog.enriched_rows(self.enriched.key):
+        for path, sha, content, digest in self.catalog.enriched_rows(self.enriched_name):
             rows[sha][path_key(path)] = (path, content, digest)
             placed[path_key(path)] = sha
         chosen = [(meta, e) for meta in metas if (e := self._enricher(meta))]
@@ -259,25 +261,25 @@ class Deriver:
         if not owned and sha not in path and self.enriched.exists(path):
             raise StorageError(f"{path} exists and was not created by vkbackup")
         self.enriched.put(copy, path, content)
-        self.catalog.set_enriched(self.enriched.key, path, sha, content, digest)
+        self.catalog.set_enriched(self.enriched_name, path, sha, content, digest)
 
     def _rows_for(self, sha: str) -> list[Mapping[str, str]]:
         rows = self.catalog.db.execute(
             "SELECT path FROM enriched WHERE backend = ? AND sha256 = ?",
-            (self.enriched.key, sha),
+            (self.enriched_name, sha),
         )
         return [dict(r) for r in rows]
 
     def _place(self, src: str, dst: str, content: str, sha: str, digest: str | None) -> None:
         self.enriched.copy(src, dst, content or None)
-        self.catalog.set_enriched(self.enriched.key, dst, sha, content or None, digest)
+        self.catalog.set_enriched(self.enriched_name, dst, sha, content or None, digest)
 
     # -- organize -----------------------------------------------------------------------
 
     def plan(self) -> Plan:
         """Compare the destination with the template. Lists the destination once."""
         layout = self._layout()
-        target = self.enriched.key
+        target = self.enriched_name
         listed = {path_key(s.path): s.path for s in self.enriched.list(self.cfg.enriched.prefix)}
         placed: dict[str, str] = {}
         for path, sha, _content, _digest in self.catalog.enriched_rows(target):
@@ -324,7 +326,7 @@ class Deriver:
         return first, errors or len(plan.actions)
 
     def _apply(self, actions: list[Action]) -> int:
-        target, errors = self.enriched.key, 0
+        target, errors = self.enriched_name, 0
         info = {r["path"]: r for r in self.catalog.enriched_rows(target)}
         for number, action in enumerate(actions, 1):
             row = info.get(action.src)

@@ -108,11 +108,15 @@ Variables for `layout`: `{sha256}`, `{sha2}` (first two characters), `{sha8}` (f
 Choose the layout before the first run: files that are already stored are not moved.
 
 The catalog remembers in which storage a file is. If the same backup gets another path or another
-remote name, for example in a container, set `id` to the name that is recorded. `vkbackup fetch`
-prints it. Without that, `fetch`, `metadata`, `organize` and `verify --requeue` stop instead of
+remote name, for example in a container, set `id` to the name that is recorded. `vkbackup status`
+lists the names. Without that, `fetch`, `metadata`, `organize` and `verify --requeue` stop instead of
 storing everything a second time. If you copied the files to a new place, run `vkbackup verify` there
 once instead: it reads all of them and records the new storage. If you want to begin a new, empty
 backup, use another `state.dir`.
+
+With an `id`, `vkbackup` trusts you that this is the same storage. Run `vkbackup verify` once after you
+set it. Do not use `verify --requeue` before that: with a wrong path, all files would count as lost and
+be fetched again.
 
 ### Options for `local`
 
@@ -148,6 +152,7 @@ Enriched files are copies with the date and a description embedded. Originals ar
 | --- | --- | --- |
 | `enabled` | `false` | Create enriched copies |
 | `backend` | same as `[storage]` | Store them in a different backend |
+| `id` | made from the target | Like `storage.id`, for that backend |
 | `options` | | Options for that backend; only used together with `backend` |
 | `prefix` | `"enriched"` | Folder for all enriched copies |
 | `template` | `"{chat_group}/{sha256}.{ext}"` | Path below the prefix |
@@ -223,7 +228,7 @@ They take precedence over the file.
 | `VKBACKUP_COOKIES` | `fetch.session.cookies_file` |
 | `VKBACKUP_LOG_LEVEL` | `logging.level` |
 | `VKBACKUP_RCLONE_CONFIG` | the `config` option of rclone backends |
-| `VKBACKUP_STORAGE_BACKEND` | `storage.backend`; if it differs, `storage.options` of the file are ignored |
+| `VKBACKUP_STORAGE_BACKEND` | `storage.backend`; if it differs, `storage.options` and `storage.id` of the file are ignored |
 | `VKBACKUP_STORAGE_ID` | `storage.id` |
 | `VKBACKUP_STORAGE_PATH` | the `path` option, if the storage backend is `local` |
 | `VKBACKUP_RCLONE_REMOTE` | the `remote` option, if the storage backend is `rclone` |

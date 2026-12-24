@@ -103,6 +103,7 @@ class MetadataConfig:
 class EnrichedConfig:
     enabled: bool = False
     backend: str = ""
+    id: str = ""
     prefix: str = "enriched"
     template: str = "{chat_group}/{sha256}.{ext}"
     kinds: tuple[str, ...] = ("photo", "video")
@@ -296,9 +297,8 @@ def _validate(cfg: Config) -> None:
         "set either cookies_file or browser, not both",
     )
 
-    _check(
-        cfg.storage.id == cfg.storage.id.strip(), "storage.id", "must not start or end with a space"
-    )
+    for section, name in (("storage", cfg.storage.id), ("enriched", cfg.enriched.id)):
+        _check(name == name.strip(), f"{section}.id", "must not start or end with a space")
     _check(cfg.storage.spool_mb >= 1, "storage.spool_mb", "must be at least 1")
     layout = Template(cfg.storage.layout, ORIGINAL_VARS, "storage.layout")
     _check("sha256" in layout.fields, "storage.layout", "must contain {sha256}")
@@ -325,6 +325,7 @@ def _validate(cfg: Config) -> None:
         _check(
             not cfg.enriched.options, "enriched.options", "needs enriched.backend to be set as well"
         )
+        _check(not cfg.enriched.id, "enriched.id", "needs enriched.backend to be set as well")
 
     viewer = cfg.viewer
     _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")
@@ -409,7 +410,8 @@ def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> None:
     in_file = data.get("storage", {})
     chosen = env.get("VKBACKUP_STORAGE_BACKEND")
     if isinstance(in_file, dict) and chosen and chosen != in_file.get("backend", "local"):
-        in_file.pop("options", None)  # they belong to the other backend
+        for key in ("options", "id"):  # they belong to the other backend
+            in_file.pop(key, None)
     for name, keys in ENV_KEYS.items():
         if value := env.get(name):
             put(keys, _env_value(name, keys, value))

@@ -143,6 +143,9 @@ MIGRATIONS = {
     ),
 }
 
+#: Prefix in ``meta`` for storages that lost files.
+_EMPTIED = "storage:"
+
 _JOIN = """
     FROM attachments a
     JOIN messages m ON m.peer_id = a.peer_id AND m.msg_id = a.msg_id
@@ -535,6 +538,8 @@ class Catalog:
 
     def requeue(self, sha256: str, backend: str) -> None:
         """The stored copy is missing or damaged: fetch the file again."""
+        # The last row may go, but the storage stays known, so that it can be filled again.
+        self.db.execute("INSERT OR IGNORE INTO meta VALUES(?, '1')", (_EMPTIED + backend,))
         self.db.execute("DELETE FROM stored WHERE sha256 = ? AND backend = ?", (sha256, backend))
         self.db.execute("DELETE FROM results WHERE sha256 = ?", (sha256,))
 
@@ -566,9 +571,18 @@ class Catalog:
         )
         return [tuple(r) for r in rows]
 
-    def storage_keys(self) -> list[str]:
-        """The storages that hold files, by the names recorded for them."""
-        rows = self.db.execute("SELECT DISTINCT backend FROM stored ORDER BY backend")
+    def storages(self) -> dict[str, int]:
+        """Every storage that was ever used, by its recorded name, and how many files it has."""
+        emptied = self.db.execute(
+            "SELECT substr(key, ?) FROM meta WHERE key LIKE ? || '%'",
+            (len(_EMPTIED) + 1, _EMPTIED),
+        )
+        counts = {r[0]: 0 for r in emptied}
+        rows = self.db.execute("SELECT backend, COUNT(*) FROM stored GROUP BY backend")
+        return dict(sorted((counts | {r[0]: r[1] for r in rows}).items()))
+
+    def enriched_storages(self) -> list[str]:
+        rows = self.db.execute("SELECT DISTINCT backend FROM enriched ORDER BY backend")
         return [r[0] for r in rows]
 
     def count_only_elsewhere(self, backend: str) -> int:

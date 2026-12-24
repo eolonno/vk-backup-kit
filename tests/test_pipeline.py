@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import json
+import re
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -318,9 +320,69 @@ def test_an_unknown_storage_stops_before_it_writes(project, media, capsys, comma
     capsys.readouterr()
     assert project.run(command) == 3
     message = capsys.readouterr().err
-    assert recorded[0][1] in message and "storage.id" in message and "verify" in message
+    assert "storage.id" in message and "vkbackup status" in message and "verify" in message
     assert project.files() == before and len(media.calls) == calls
     assert project.sql("SELECT * FROM stored ORDER BY sha256") == recorded
+
+
+def test_an_adopted_storage_that_lost_everything_is_filled_again(project, media):
+    project.run("index")
+    project.run("fetch")
+    shutil.copytree(project.store, project.root / "copy")
+    project.store = project.root / "copy"
+    project.configure(options='path = "copy"')
+    assert project.run("verify") == 0  # adopts the copy
+    shutil.rmtree(project.store)
+    assert project.run("verify", "--requeue") == 1
+    assert project.run("verify", "--requeue") == 1  # still allowed
+    assert project.run("fetch") == 0
+    assert len([f for f in project.files("objects") if f.endswith(".jpg")]) == 2
+    assert project.run("verify") == 0 and project.metrics["verify"] == {"ok": 3}
+
+
+def test_everything_new_is_recorded_under_the_id(project, media, capsys):
+    path = project.root / "vkbackup.toml"
+    path.write_text(path.read_text().replace("[storage]", '[storage]\nid = "mine"'))
+    project.run("index")
+    project.run("fetch", "--kinds", "voice")
+    assert project.run("fetch") == 0
+    for table in ("stored", "sidecars", "enriched"):
+        assert project.sql(f"SELECT DISTINCT backend FROM {table}") == [("mine",)], table
+    project.configure(template="{year}/{sha256}.{ext}")
+    path.write_text(path.read_text().replace("[storage]", '[storage]\nid = "mine"'))
+    assert project.run("organize") == 0
+    assert project.sql("SELECT DISTINCT backend FROM enriched") == [("mine",)]
+    capsys.readouterr()
+    project.run("status")
+    out = capsys.readouterr().out
+    assert "different backend" not in out and re.search(r"mine +3 +\(configured\)", out)
+    project.run("doctor")
+    assert "(id 'mine')" in capsys.readouterr().out
+
+
+def test_a_separate_backend_for_copies_has_its_own_id(project, media, capsys):
+    path = project.root / "vkbackup.toml"
+
+    def configure(folder: str, extra: str = "") -> None:
+        project.configure(template="{year}/{date}_{msg_id}.{ext}")
+        separate = f'[enriched]\nbackend = "local"\n{extra}\noptions = {{ path = "{folder}" }}'
+        path.write_text(path.read_text().replace("[enriched]", separate))
+
+    configure("copies")
+    project.run("index")
+    assert project.run("fetch") == 0
+    (name,) = project.sql("SELECT DISTINCT backend FROM enriched")[0]
+    copies = project.root / "copies"
+    before = {p: p.stat().st_mtime_ns for p in copies.rglob("*.jpg")}
+    assert len(before) == 3
+    copies.rename(project.root / "moved")
+    configure("moved", f'id = "{name}"')
+    capsys.readouterr()
+    assert project.run("metadata") == 0
+    assert project.metrics["derived"] == {} and "enriched.id" not in capsys.readouterr().err
+    configure("moved")
+    project.run("metadata")
+    assert "enriched.id" in capsys.readouterr().err
 
 
 def test_requeue_does_not_forget_a_backup_it_cannot_see(project, media):

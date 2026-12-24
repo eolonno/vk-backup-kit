@@ -13,7 +13,7 @@ from vkbackup.enrichers import load_enrichers
 from vkbackup.errors import VkBackupError
 from vkbackup.export import VkExport, infer_timezone, open_export
 from vkbackup.session import add_cookies, check_login, is_configured, load_cookies
-from vkbackup.storage import create_backends
+from vkbackup.storage import StorageBackend, create_backends
 from vkbackup.throttle import Policy, PoliteClient
 
 
@@ -38,15 +38,22 @@ def _export(cfg: Config) -> Check:
     return Check("ok", "export", f"readable; timezone {cfg.export.timezone}")
 
 
+def _describe(backend: StorageBackend, name: str) -> str:
+    return f"{backend.identity} (id {name!r})" if name else backend.identity
+
+
 def _storage(cfg: Config) -> Iterator[Check]:
     primary, enriched = create_backends(cfg)
     primary.check()
-    name = f" (id {primary.key!r})" if primary.configured_id else ""
-    yield Check("ok", "storage", f"{primary.identity}{name}")
+    yield Check("ok", "storage", _describe(primary, cfg.storage.id))
     if cfg.enriched.enabled:
         if enriched is not primary:
             enriched.check()
-        yield Check("ok", "enriched", f"{enriched.identity}, template {cfg.enriched.template}")
+        yield Check(
+            "ok",
+            "enriched",
+            f"{_describe(enriched, cfg.enriched.id)}, template {cfg.enriched.template}",
+        )
 
 
 def _tools(cfg: Config) -> Iterator[Check]:
