@@ -45,7 +45,8 @@ _STATUS_INTERVAL_S = 1.0
 _KILL_AFTER_S = 60.0
 _RETRY_S = 30.0
 _RETRY_MAX_S = 3600.0
-_FUTURE_NS = 24 * 3600 * 10**9  # clocks differ, but not by more than a day
+_FUTURE_NS = 300 * 10**9  # clocks differ a little
+_CHECK_S = 300.0  # a command by hand can begin and die between two looks
 _STAT_TIMEOUT_S = 30.0  # `docker stop` must not wait for a server that hangs
 
 Outcome = tuple[str, str]  # state and error for the status file
@@ -97,6 +98,7 @@ class Worker:
         self._memory = self._read_memory()
         self._seen: tuple[Fingerprint, float] | None = None  # the newest archive, and since when
         self._checked = False  # whether the catalog and its copy were looked at
+        self._checked_at = 0.0
         self._pauses: dict[object, tuple[float, int]] = {}  # until when, and failures in a row
         self._counts: dict[str, int] = {}
         self._imported: Fingerprint | None = None  # as the catalog says
@@ -130,6 +132,8 @@ class Worker:
     def _work(self) -> Outcome:
         if self._unreadable or (self._exists and not self.catalog.exists()):
             self._checked = False
+        if self._exists and self.clock() - self._checked_at >= _CHECK_S:
+            self._checked = False
         if not self._checked:
             if not self._restore():  # importing now would begin a second, empty backup
                 return "failed", "restore"
@@ -138,7 +142,7 @@ class Worker:
                 self._remember(bad=None)  # it may be right for a new catalog
             if self._is_outdated():
                 self._remember(publish=True)
-            self._checked = True
+            self._checked, self._checked_at = True, self.clock()
         published = self._publish()
         if self._unreadable:
             return "failed", "publish"  # nothing may be added to a damaged catalog
@@ -248,6 +252,7 @@ class Worker:
             return resting
         self._look()
         if code == BadExportError.exit_code:
+            self._checked = False  # some chats may be new, and not stored yet
             self._remember(bad=archive)
             return "failed", "archive"
         # It may be fine although something after it failed, such as the upload.

@@ -573,6 +573,83 @@ def test_a_catalog_that_was_locked_for_a_moment_is_looked_at_again(box, monkeypa
     assert box.commands == [["index"]]
 
 
+def test_a_stored_copy_that_was_missed_is_made_while_running(box):
+    """A command by hand can begin and die between two looks."""
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        db.execute("DELETE FROM meta WHERE key = 'uploaded'")
+        db.commit()
+    box.commands.clear()
+    box.tick(1)
+    assert not box.commands  # not at every look
+    box.tick(301)
+    assert box.commands == [["publish"]] and box.status["state"] == "idle"
+    box.tick(301)
+    assert len(box.commands) == 1
+
+
+def test_what_a_bad_archive_added_is_stored_later(box):
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    bad = box.inbox / "bad.zip"
+    other = [Msg(n, "7:00:00 am on 4 Apr 2022") for n in range(300, 340)]
+    many = [Msg(n, "7:00:00 am on 4 Apr 2022") for n in range(500, 700)]
+    data = fx.build(
+        bad, {2_000_000_001: ("Good", other), 2_000_000_002: ("Bad", many)}
+    ).read_bytes()
+    middle = data.rindex(b"7:00:00")
+    bad.write_bytes(data[:middle] + b"9" + data[middle + 1 :])
+    os.utime(bad, (time.time() + 1, time.time() + 1))
+    box.project.store.rename(box.root / "offline")
+    box.project.store.write_bytes(b"not a folder")
+    box.tick()
+    box.tick(31)
+    assert box.status["error"] == "archive"
+    bad.unlink()
+    box.project.store.unlink()
+    (box.root / "offline").rename(box.project.store)
+    box.tick(31)
+    box.tick(31)
+    assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 46
+    with closing(sqlite3.connect(box.project.store / "catalog" / "catalog.sqlite")) as db:
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone() == (46,)
+
+
+@pytest.mark.parametrize("hours", [1, 14, 23.99])
+@pytest.mark.parametrize("removed", [True, False])
+def test_an_archive_dated_some_hours_ahead_hides_nothing(box, hours, removed):
+    """For example because of a wrong time zone."""
+    ahead = box.drop("ahead.zip")
+    os.utime(ahead, (time.time() + hours * 3600,) * 2)
+    box.tick()
+    box.tick(31)
+    if removed:
+        ahead.unlink()
+    fx.build(box.inbox / "b.zip", {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    for _ in range(4):
+        box.tick(31)
+    assert box.commands == [["index"], ["index"]] and box.status["counts"]["messages"] == 7
+
+
+def test_a_bad_archive_is_not_tried_again_after_a_restart(box):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    bad = box.drop("bad.zip", b"PK this is not a zip")
+    os.utime(bad, (time.time() + 1, time.time() + 1))
+    box.tick()
+    box.tick(31)
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(301)
+    assert box.commands == [["index"], ["index"]] and box.status["error"] == "archive"
+
+
 def mark_unfinished(box):
     with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
         db.execute("INSERT INTO meta VALUES('import_running', '1')")
