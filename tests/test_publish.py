@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import sqlite3
 from contextlib import nullcontext
@@ -242,6 +243,72 @@ def test_the_path_cannot_be_the_copy_in_the_storage(project, media, path, capsys
     assert (project.store / REMOTE).read_bytes() == before
 
 
+def test_the_path_cannot_be_the_stored_copy_under_another_name(project, media, capsys):
+    """One file with two names, as with a bind mount."""
+    configure(project, "upload = true")
+    project.run("index")
+    before = (project.store / REMOTE).read_bytes()
+    (project.root / "out").mkdir()
+    (project.root / "out" / "catalog.sqlite").hardlink_to(project.store / REMOTE)
+    configure(project, 'path = "out/catalog.sqlite"')
+    assert project.run("publish") == 3
+    assert "publish.path" in capsys.readouterr().err
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_the_path_cannot_be_the_place_of_the_first_stored_copy(project, capsys):
+    (project.store / "catalog").mkdir(parents=True)
+    (project.root / "link").symlink_to(project.store / "catalog")
+    configure(project, 'path = "link/catalog.sqlite"')
+    assert project.run("index") == 1
+    assert "publish.path" in capsys.readouterr().err
+    assert not (project.store / REMOTE).exists()
+
+
+@pytest.mark.parametrize("storage", [{"options": ""}, {"backend": "missing-plugin"}])
+def test_a_copy_for_the_web_app_needs_no_storage(project, published, storage):
+    text = (project.root / "vkbackup.toml").read_text()
+    section = text[text.index("[publish]") :]
+    project.configure(**storage)
+    path = project.root / "vkbackup.toml"
+    path.write_text(f"{path.read_text()}\n{section}")
+    assert project.run("index") == 0
+    assert project.run("publish") == 0
+    assert count(published) == 6
+
+
+def test_an_upload_without_a_storage_is_an_error(project, capsys):
+    configure(project, 'path = "out/catalog.sqlite"')
+    assert project.run("index") == 0
+    project.configure(options="")
+    path = project.root / "vkbackup.toml"
+    path.write_text(f'{path.read_text()}\n[publish]\npath = "out/catalog.sqlite"\nupload = true\n')
+    capsys.readouterr()
+    assert project.run("publish") == 3
+    assert "storage" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("folder", ["backup/catalog", "out"])
+def test_a_folder_that_cannot_be_read_is_no_crash(project, web, published, monkeypatch, folder):
+    """The tests may run as root, so the refusal is simulated."""
+    web.add(A, status=500)
+    web.add(B, status=500)
+    web.add(C, status=500)
+    web.add(VOICE, status=500)
+    assert project.run("index") == 0
+    denied, original = project.root / folder, os.stat
+
+    def stat(path, *args, **more):
+        if isinstance(path, str | Path) and Path(path).parent == denied:
+            raise PermissionError(13, "Permission denied")
+        return original(path, *args, **more)
+
+    monkeypatch.setattr(os, "stat", stat)
+    assert project.run("fetch") == 2  # paused, and not hidden by the publishing
+    if folder != "out":
+        assert project.run("publish") == 0
+
+
 def interrupt_an_upload(project, monkeypatch):
     def fail(self, local, rel, sha256=None):
         raise StorageError("offline")
@@ -260,6 +327,32 @@ def test_an_interrupted_upload_allows_nothing_at_another_place(project, media, m
     configure(project, 'upload = true\nremote_path = "notes.txt"')
     assert project.run("publish") == 1
     assert notes.read_bytes() == b"my notes " * 50
+
+
+def test_an_interrupted_upload_allows_nothing_in_another_storage(
+    project, media, monkeypatch, capsys
+):
+    configure(project, "upload = true")
+    project.run("index")
+    interrupt_an_upload(project, monkeypatch)
+    other = project.root / "other" / REMOTE
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"my notes " * 50)
+    path = project.root / "vkbackup.toml"
+    path.write_text(path.read_text().replace('path = "backup"', 'path = "other"'))
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    assert "is not a catalog" in capsys.readouterr().err
+    assert other.read_bytes() == b"my notes " * 50
+
+
+def test_an_interrupted_upload_does_not_record_the_storage(project, media, monkeypatch):
+    """Its name can hold a password, and deleted rows can stay readable in the copies."""
+    configure(project, "upload = true")
+    project.run("index")
+    interrupt_an_upload(project, monkeypatch)
+    [(place,)] = project.sql("SELECT value FROM meta WHERE key = 'upload_pending'")
+    assert str(project.store) not in place and REMOTE not in place
 
 
 def test_a_restored_catalog_has_no_interrupted_upload(project, media, monkeypatch):

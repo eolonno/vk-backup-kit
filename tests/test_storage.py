@@ -331,6 +331,7 @@ def test_rclone_asks_the_remote_for_the_range_only(fake_rclone, source):
 @pytest.mark.parametrize("password", ['"HUNTER2"', "'a\\\\HUNTER2'", '"a""HUNTER2"'])
 def test_an_error_of_rclone_hides_options_that_it_escapes(password):
     remote = f"nc,pass={password}:vk"
-    stderr = f"CRITICAL: Failed to create file system for {json.dumps(remote + '/x')}: refused"
-    message = str(RcloneBackend(remote)._error("lsjson", 1, stderr.encode()))
-    assert "HUNTER2" not in message and "refused" in message
+    for shown in (json.dumps(remote + "/x"), remote + "/x"):
+        stderr = f"CRITICAL: Failed to create file system for {shown}: refused"
+        message = str(RcloneBackend(remote)._error("lsjson", 1, stderr.encode()))
+        assert "HUNTER2" not in message and "refused" in message
