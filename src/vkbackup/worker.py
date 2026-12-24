@@ -7,7 +7,8 @@ separate process: they have a lock, can be stopped and continue where they were.
 Only an archive that is damaged or does not belong here is given up. Every other problem, such as a
 storage that is offline, is tried again with growing pauses.
 
-The worker never makes a request to VK.
+With `worker.socket`, the web app can start and stop jobs, see `control.py`. Only the jobs `fetch`
+and `retry` make requests to VK, and never with a VK session. By itself the worker makes none.
 """
 
 from __future__ import annotations
@@ -16,19 +17,21 @@ import json
 import logging
 import os
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from pathlib import Path
 from typing import Any
 
+from vkbackup import __version__
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config, load_config
-from vkbackup.errors import BadExportError, ConfigError, VkBackupError
+from vkbackup.errors import BadExportError, ConfigError, RefusedError, VkBackupError
 from vkbackup.export import Fingerprint, fingerprint
 from vkbackup.indexer import LAST_EXPORT, imported_exports
 from vkbackup.locking import is_locked
@@ -49,7 +52,30 @@ _FUTURE_NS = 300 * 10**9  # clocks differ a little
 _CHECK_S = 300.0  # a command by hand can begin and die between two looks
 _STAT_TIMEOUT_S = 30.0  # `docker stop` must not wait for a server that hangs
 
+_JOB_WAIT_S = 0.5  # how soon a job begins
+
 Outcome = tuple[str, str]  # state and error for the status file
+
+#: Action -> state for the status file, and the command.
+_COMMANDS = {
+    "fetch": ("fetching", ("fetch",)),
+    "retry": ("fetching", ("fetch", "--retry-failed")),
+    "verify": ("verifying", ("verify",)),
+    "metadata": ("updating", ("metadata",)),
+}
+_RESULTS = {0: "done", 1: "errors", 2: "paused"}  # exit codes; every other one is "failed"
+_RUN_COMMANDS = ("index", "fetch", "verify", "metadata", "organize")
+_RUNS = 50
+
+
+def _run_result(status: str) -> str:
+    """Without the reason, which can hold names and paths."""
+    if status.startswith("done with errors") or status.startswith("done, but"):
+        return "errors"
+    for word in ("done", "paused", "running"):
+        if status.startswith(word):
+            return word
+    return "stopped" if status.startswith("interrupted") else "failed"
 
 
 def _last_run(path: Path) -> tuple[object, ...] | None:
@@ -100,6 +126,17 @@ class Worker:
         self._ignored: set[Fingerprint] = set()  # too old, and reported
         self._exists = self._unreadable = self._unfinished = False
         self._status_failed = False
+        self._status: dict[str, Any] = {"state": "starting", "error": None}
+        self._lock = threading.RLock()  # for the jobs, which come from another thread
+        self._job: dict[str, Any] | None = None
+        self._last_job: dict[str, Any] | None = None
+        self._job_number = 0
+        self._job_begun = False
+        self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
+        self._imports = 0
+        self._hold = False  # the user stopped an import: leave alone what is there now
+        self._held: set[Fingerprint] = set()
+        self._holds = False  # one of them is still there
 
     def _use(self, cfg: Config) -> None:
         if cfg.worker.import_dir is None:
@@ -115,6 +152,8 @@ class Worker:
             return
         if cfg.state.dir != self.cfg.state.dir:
             raise ConfigError("state.dir: changed; restart the worker to use it")
+        if cfg.worker.socket != self.cfg.worker.socket:
+            raise ConfigError("worker.socket: changed; restart the worker to use it")
         self._use(cfg)
         self._checked = False
         self._pauses.clear()
@@ -123,16 +162,35 @@ class Worker:
     # -- main loop ----------------------------------------------------------------------
 
     def run(self) -> None:
-        log_event(log, "worker_started", "worker started; waiting for archives")
-        while not self.stop.is_set():
-            try:
-                self.tick()
-            except Exception as exc:  # a service must outlive any single problem
-                log.error("%s: %s", type(exc).__name__, exc)
-                self._write_status("failed", "worker")
-                self.stop.wait(_RETRY_S)
-            self.stop.wait(self.cfg.worker.poll_s)
+        with self._control():
+            log_event(log, "worker_started", "worker started; waiting for archives")
+            while not self.stop.is_set():
+                try:
+                    self.tick()
+                except Exception as exc:  # a service must outlive any single problem
+                    log.error("%s: %s", type(exc).__name__, exc)
+                    self._end_job("failed")
+                    self._write_status("failed", "worker")
+                    self._rest(_RETRY_S)
+                self._rest(self.cfg.worker.poll_s)
         log_event(log, "worker_stopped", "worker stopped")
+
+    def _control(self) -> AbstractContextManager[None]:
+        path = self.cfg.worker.socket
+        if path is None:
+            return nullcontext()
+        if not hasattr(socket, "AF_UNIX"):
+            raise ConfigError("worker.socket: not possible on this system")
+        from vkbackup.control import serve
+
+        return serve(path, self)
+
+    def _rest(self, seconds: float) -> None:
+        """Wait, but not if there is a job."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            if self.stop.wait(min(left, _JOB_WAIT_S)) or self._job:
+                return
 
     def tick(self) -> None:
         """One look at everything. Returns when there is nothing left to do."""
@@ -141,6 +199,8 @@ class Worker:
             self._checked = False  # it may change or publish the catalog
             self._write_status("busy")
             return
+        if job := self._begin_job():
+            self._do_job(job)
         state, error = self._work()
         if not self.stop.is_set():
             self._write_status(state, error)
@@ -166,6 +226,105 @@ class Worker:
         if state in ("idle", "waiting") and not (published and self._publish()):
             return "failed", "publish"
         return state, error
+
+    # -- jobs from the web app ----------------------------------------------------------
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                **self._status,
+                "version": __version__,
+                "job": self._job and {key: self._job[key] for key in ("id", "action")},
+                "last_job": self._last_job,
+            }
+
+    def runs(self) -> list[dict[str, Any]]:
+        try:
+            with closing(Catalog.open_readonly(self.catalog)) as catalog:
+                return [
+                    {
+                        "command": run["command"] if run["command"] in _RUN_COMMANDS else "other",
+                        "started_at": run["started_at"],
+                        "finished_at": run["finished_at"],
+                        "result": _run_result(run["status"]),
+                    }
+                    for run in catalog.recent_runs(_RUNS)
+                ]
+        except (VkBackupError, sqlite3.Error):
+            return []
+
+    def submit(self, action: str, kinds: list[str]) -> None:
+        with self._lock:
+            if self._job or is_locked(self.cfg.state.dir):
+                raise RefusedError("busy")
+            if action != "import" and not self.catalog.exists():
+                raise RefusedError("no_catalog")
+            if action != "import" and self._unfinished:  # its results could not be published
+                raise RefusedError("import_unfinished")
+            self._job_number += 1
+            self._job = {"id": self._job_number, "action": action, "kinds": kinds}
+
+    def stop_job(self) -> None:
+        with self._lock:
+            if not self._job:
+                raise RefusedError("no_job")
+            if self._job_begun:
+                self._stop_job.set()
+            else:
+                self._end_job("stopped")
+
+    def _begin_job(self) -> dict[str, Any] | None:
+        with self._lock:
+            self._job_begun = self._job is not None
+            return self._job
+
+    def _stopping(self) -> bool:
+        return self.stop.is_set() or self._stop_job.is_set()
+
+    def _do_job(self, job: dict[str, Any]) -> None:
+        action = job["action"]
+        log_event(log, "job_started", f"job started: {action}", action=action)
+        if action == "import":
+            result = self._import_now()
+        else:
+            state, command = _COMMANDS[action]
+            kinds = [f"--kinds={','.join(job['kinds'])}"] if job["kinds"] else []
+            code = self._run(*command, *kinds, state=state)
+            result = _RESULTS.get(code, "failed")
+            self._checked = False  # the catalog has changed
+        self._end_job(result)
+
+    def _import_now(self) -> str:
+        """Look at the archives at once, also at those that were given up."""
+        self._pauses.clear()
+        self._remember(bad=None)
+        self._held, self._hold, self._checked, before = set(), False, False, self._imports
+        state, error = self._work()
+        if self._imports > before:
+            return "done"
+        if error:
+            return "failed"
+        if state == "copying":  # it is imported as soon as it is complete
+            return "waiting"
+        return "nothing"
+
+    def _end_job(self, result: str) -> None:
+        with self._lock:
+            if not self._job:
+                return
+            if result != "done" and self._stopping():
+                result = "stopped"
+            job, self._job, self._job_begun = self._job, None, False
+            if job["action"] == "import" and (result == "stopped" or self._stop_job.is_set()):
+                self._hold = True  # or it would begin again at once
+            self._stop_job.clear()
+            self._last_job = {
+                "id": job["id"],
+                "action": job["action"],
+                "result": result,
+                "finished_at": now_iso(),
+            }
+        log_event(log, "job_ended", f"job ended: {job['action']}: {result}", result=result)
 
     # -- trying again -------------------------------------------------------------------
 
@@ -197,7 +356,7 @@ class Worker:
         except VkBackupError as exc:
             log.error("%s", exc)
             done = False
-        if not done and not self.stop.is_set():
+        if not done and not self._stopping():
             self._pause("restore")
         return done
 
@@ -221,12 +380,12 @@ class Worker:
         """Publish if it is necessary. False if that must be tried again."""
         if not self._memory.get("publish"):
             return True
-        if self._paused("publish") or self.stop.is_set():
+        if self._paused("publish") or self._stopping():
             return False
         code = self._run("publish", state="publishing")
         self._look()  # publishing also upgrades an older catalog
         if code != 0:
-            if not self.stop.is_set():
+            if not self._stopping():
                 self._pause("publish")
             return False
         if self._is_outdated():  # such as a command by hand that began and died in between
@@ -245,9 +404,9 @@ class Worker:
         if self._unfinished and self._counts:
             resting = "failed", "import"  # it was cut off, and its archive is gone
         found = self._newest()
-        if found is None or self.stop.is_set():
+        if found is None or self._stopping():
             self._seen = None
-            return resting
+            return ("failed", "stopped") if self._holds else resting
         path, archive = found
         if archive in self._bad():
             return "failed", "archive"
@@ -263,6 +422,8 @@ class Worker:
         if self.stop.is_set():  # begin again after the next start
             return resting
         self._look()
+        if self._stop_job.is_set() and self._imported != archive:
+            return resting
         if code == BadExportError.exit_code:
             self._checked = False  # some chats may be new, and not stored yet
             self._remember(bad=[*self._bad(), archive])
@@ -271,6 +432,7 @@ class Worker:
         if code != 0 and self._imported != archive:
             self._pause(archive)
             return "failed", "import"
+        self._imports += 1
         self._pauses.clear()
         self._remember(publish=code != 0)
         return "idle", ""
@@ -290,20 +452,30 @@ class Worker:
     def _newest(self) -> tuple[Path, Fingerprint] | None:
         """The newest archive that was not imported yet, or a bad one if there is no other.
 
+        After the user stopped an import, those that were there wait for the next import job.
+
         Those with a wrong date come last and all of them are imported, so the oldest is first.
         """
         bad = self._bad()
         archives = []
+        self._holds = False
         try:
             for path in self.import_dir.iterdir():
                 if path.suffix.lower() == ".zip" and path.name[0] != "." and path.is_file():
                     archive = fingerprint(path)
-                    if self._is_new(archive):
+                    if not self._is_new(archive):
+                        continue
+                    if self._hold:
+                        self._held.add(archive)
+                    if archive in self._held:
+                        self._holds = True
+                    else:
                         ahead = _in_future(archive)
                         order = -archive[2] if ahead else archive[2]
                         archives.append((archive not in bad, not ahead, order, path, archive))
         except FileNotFoundError:
-            return None
+            archives = []
+        self._hold = False
         if not archives:
             return None
         *_order, path, archive = max(archives)
@@ -335,7 +507,7 @@ class Worker:
 
     def _run(self, *args: str, state: str, env: dict[str, str] | None = None) -> int:
         """Run a command to its end and show its progress. Returns the exit code."""
-        if self.stop.is_set():
+        if self._stopping():
             return 2
         started = now_iso()
         progress = progress_path(self.cfg.state.dir)
@@ -352,7 +524,7 @@ class Worker:
                     break
                 except subprocess.TimeoutExpired:
                     pass
-                if not self.stop.is_set():
+                if not self._stopping():
                     self._write_status(state, started_at=started)
                 elif stopping is None:
                     stopping = time.monotonic()
@@ -364,7 +536,7 @@ class Worker:
                 process.kill()
                 process.wait()
             progress.unlink(missing_ok=True)
-        if code and not self.stop.is_set():
+        if code and not self._stopping():
             log.error("`vkbackup %s` ended with exit code %d", args[0], code)
         return code
 
@@ -402,12 +574,9 @@ class Worker:
     def _write_status(self, state: str, error: str = "", *, started_at: str | None = None) -> None:
         """No names, paths or texts: this file is for other programs.
 
-        ``error`` is ``archive`` (needs another file), or ``import``, ``publish``, ``restore`` or
-        ``worker``, which are tried again.
+        ``error`` is ``archive`` (needs another file), ``stopped`` (waits for an import job), or
+        ``import``, ``publish``, ``restore`` or ``worker``, which are tried again.
         """
-        path = self.cfg.worker.status_file
-        if path is None:
-            return
         working = state not in ("idle", "waiting", "copying", "failed")
         status = {
             "version": STATUS_VERSION,
@@ -418,6 +587,11 @@ class Worker:
             "progress": self._progress() if working else None,
             "counts": self._counts or None,
         }
+        with self._lock:
+            self._status = status
+        path = self.cfg.worker.status_file
+        if path is None:
+            return
         try:
             write_json_atomic(path, status, mode=0o600)
             self._status_failed = False

@@ -47,3 +47,7 @@ class SafetyStop(VkBackupError):
     """VK signalled throttling, a challenge or a login wall: stop and resume later."""
 
     exit_code = 2
+
+
+class RefusedError(Exception):
+    """A job is not possible now. The text is a code for the web app."""

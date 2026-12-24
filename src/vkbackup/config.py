@@ -136,6 +136,7 @@ class PublishConfig:
 class WorkerConfig:
     import_dir: Path | None = None
     status_file: Path | None = None
+    socket: Path | None = None
     poll_s: float = 5.0
     settle_s: float = 30.0
 
@@ -404,6 +405,7 @@ ENV_KEYS = {
     "VKBACKUP_PUBLISH_REMOTE_PATH": ("publish", "remote_path"),
     "VKBACKUP_IMPORT_DIR": ("worker", "import_dir"),
     "VKBACKUP_STATUS_FILE": ("worker", "status_file"),
+    "VKBACKUP_WORKER_SOCKET": ("worker", "socket"),
     "VKBACKUP_VIEWER_HOST": ("viewer", "host"),
     "VKBACKUP_VIEWER_PORT": ("viewer", "port"),
     "VKBACKUP_VIEWER_CACHE_DIR": ("viewer", "cache_dir"),
