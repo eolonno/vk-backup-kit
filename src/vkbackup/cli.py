@@ -29,7 +29,13 @@ from vkbackup.models import CATEGORIES, AttachmentRef
 from vkbackup.report import chat_summary, plan_text, report_text, status_text
 from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.session import add_cookies, check_login, load_cookies
-from vkbackup.storage import StorageBackend, create_backends, enriched_name, storage_name
+from vkbackup.storage import (
+    StorageBackend,
+    create_backends,
+    enriched_name,
+    public_name,
+    storage_name,
+)
 from vkbackup.throttle import Policy, PoliteClient
 from vkbackup.util import new_run_id, now_iso, write_json_atomic
 from vkbackup.verify import verify_storage
@@ -142,9 +148,10 @@ def _require_known_storage(cfg: Config, catalog: Catalog, storage: StorageBacken
     empty and could store everything a second time.
     """
     name, known = storage_name(cfg, storage), catalog.storages()
-    if known and name not in known:
+    if any(known.values()) and name not in known:
         raise ConfigError(
-            f"storage: the catalog has files in another storage, but knows nothing about {name!r}."
+            f"storage: the catalog has files in another storage, but knows nothing about"
+            f" {public_name(name)!r}."
             " `vkbackup status` lists the names. If this is the same backup, set storage.id to the"
             " name in the list. If you copied the files, run `vkbackup verify` first. For a new,"
             " empty backup, use another state.dir"
@@ -158,7 +165,7 @@ def _warn_unknown_enriched(cfg: Config, catalog: Catalog, enriched: StorageBacke
         log.warning(
             "the catalog has no enriched copies in %r, so they are made again; if they are"
             " already there, set enriched.id to the name that `vkbackup status` lists",
-            name,
+            public_name(name),
         )
 
 
@@ -201,7 +208,9 @@ def cmd_plan(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 
 def cmd_status(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     with _catalog(cfg) as catalog:
-        print(status_text(catalog, cfg.scope, storage_name(cfg, create_backends(cfg)[0])))
+        primary, enriched = create_backends(cfg)
+        names = storage_name(cfg, primary), enriched_name(cfg, enriched)
+        print(status_text(catalog, cfg.scope, *names))
     return 0
 
 

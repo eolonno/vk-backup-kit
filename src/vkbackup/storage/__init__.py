@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,19 @@ def storage_name(cfg: Config, primary: StorageBackend) -> str:
     return cfg.storage.id or primary.identity
 
 
+_INLINE_OPTIONS = re.compile(
+    r"""^(rclone:[^:,/]+),(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|[^:"'])*(?=:|$)"""
+)
+
+
+def public_name(name: str) -> str:
+    """A recorded name for the screen: a remote such as ``nc,pass=...:path`` can hold a password."""
+    if not re.match(r"rclone:[^:,/]+,", name):
+        return name
+    shown, count = _INLINE_OPTIONS.subn(r"\1,[options hidden]", name)
+    return shown if count else name.split(",")[0] + ",[options hidden]"
+
+
 def enriched_name(cfg: Config, enriched: StorageBackend) -> str:
     """The same for enriched copies, which may have a storage of their own."""
     if not cfg.enriched.backend:
@@ -64,5 +78,6 @@ __all__ = [
     "create_backend",
     "create_backends",
     "enriched_name",
+    "public_name",
     "storage_name",
 ]

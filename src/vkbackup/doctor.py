@@ -13,7 +13,7 @@ from vkbackup.enrichers import load_enrichers
 from vkbackup.errors import VkBackupError
 from vkbackup.export import VkExport, infer_timezone, open_export
 from vkbackup.session import add_cookies, check_login, is_configured, load_cookies
-from vkbackup.storage import StorageBackend, create_backends
+from vkbackup.storage import StorageBackend, create_backends, public_name
 from vkbackup.throttle import Policy, PoliteClient
 
 
@@ -39,7 +39,8 @@ def _export(cfg: Config) -> Check:
 
 
 def _describe(backend: StorageBackend, name: str) -> str:
-    return f"{backend.identity} (id {name!r})" if name else backend.identity
+    shown = public_name(backend.identity)
+    return f"{shown} (id {name!r})" if name else shown
 
 
 def _storage(cfg: Config) -> Iterator[Check]:

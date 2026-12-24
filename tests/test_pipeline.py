@@ -15,6 +15,7 @@ from PIL import Image
 from tests import fake_export as fx
 from tests.conftest import CDN, jpeg
 from vkbackup import cli
+from vkbackup.catalog import Catalog
 from vkbackup.session import CHECK_URL
 
 A = f"{CDN}/a.jpg?size=1&sign=SIGNA"
@@ -340,6 +341,31 @@ def test_an_adopted_storage_that_lost_everything_is_filled_again(project, media)
     assert project.run("verify") == 0 and project.metrics["verify"] == {"ok": 3}
 
 
+def test_a_catalog_without_stored_files_accepts_a_new_storage(project, media):
+    project.run("index")
+    project.run("fetch")
+    shutil.rmtree(project.store)
+    assert project.run("verify", "--requeue") == 1  # nothing is stored anywhere now
+    project.store = project.root / "new-disk"
+    project.configure(options='path = "new-disk"')
+    assert project.run("fetch") == 0
+    assert project.run("verify") == 0 and project.metrics["verify"] == {"ok": 3}
+
+
+def test_status_shows_no_password_of_a_remote(project, media, capsys):
+    project.run("index")
+    project.run("fetch")
+    catalog = Catalog(project.root / "state" / "catalog.sqlite")
+    for table in ("stored", "enriched"):
+        catalog.db.execute(f"UPDATE {table} SET backend = 'rclone:nc,pass=HUNTER2:vk/'")
+    catalog.commit()
+    catalog.close()
+    capsys.readouterr()
+    assert project.run("status") == 0
+    out = capsys.readouterr().out
+    assert "rclone:nc,[options hidden]:vk/" in out and "HUNTER2" not in out
+
+
 def test_everything_new_is_recorded_under_the_id(project, media, capsys):
     path = project.root / "vkbackup.toml"
     path.write_text(path.read_text().replace("[storage]", '[storage]\nid = "mine"'))
@@ -355,7 +381,7 @@ def test_everything_new_is_recorded_under_the_id(project, media, capsys):
     capsys.readouterr()
     project.run("status")
     out = capsys.readouterr().out
-    assert "different backend" not in out and re.search(r"mine +3 +\(configured\)", out)
+    assert "different backend" not in out and re.search(r"mine +3 +3 +\(configured\)", out)
     project.run("doctor")
     assert "(id 'mine')" in capsys.readouterr().out
 

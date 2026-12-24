@@ -503,6 +503,25 @@ def test_files_of_the_configured_storage_are_preferred(cfg):
         assert client.get(f"/media/{digest}").body == PHOTOS["red"]
 
 
+def test_copies_of_the_configured_storage_are_preferred(cfg):
+    digest = sha(PHOTOS["red"])
+    options = {"path": str(cfg.state.dir.parent / "copies")}
+    copies = dataclasses.replace(cfg.enriched, backend="local", id="mine", options=options)
+    named = dataclasses.replace(cfg, enriched=copies)
+    wanted = jpeg("green")
+    create_backends(named)[1].put_stream(io.BytesIO(wanted), "z.jpg", len(wanted))
+    catalog = Catalog(cfg.state.dir / "catalog.sqlite")
+    catalog.db.execute("DELETE FROM enriched")
+    for backend, path in (("aaa", "a.jpg"), ("mine", "z.jpg"), ("zzz", "b.jpg")):
+        catalog.db.execute(
+            "INSERT INTO enriched(backend, path, sha256) VALUES(?, ?, ?)", (backend, path, digest)
+        )
+    catalog.commit()
+    catalog.close()
+    with serving(named) as client:
+        assert client.get(f"/media/{digest}").body == wanted
+
+
 def test_a_rewritten_copy_is_served_whole(cfg):
     digest = sha(PHOTOS["red"])
     backend = create_backends(cfg)[1]
