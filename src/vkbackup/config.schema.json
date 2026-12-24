@@ -709,6 +709,33 @@
         }
       }
     },
+    "worker": {
+      "description": "For `vkbackup worker`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "import_dir": {
+          "description": "Folder that is watched for archives (ZIP files).",
+          "type": "string"
+        },
+        "status_file": {
+          "description": "What the worker is doing, for the web app. Has no names or paths.",
+          "type": "string"
+        },
+        "poll_s": {
+          "description": "Seconds between two looks at the folder.",
+          "type": "number",
+          "default": 5.0,
+          "minimum": 1
+        },
+        "settle_s": {
+          "description": "An archive must be unchanged for this many seconds before it is imported.",
+          "type": "number",
+          "default": 30.0,
+          "minimum": 0
+        }
+      }
+    },
     "logging": {
       "description": "Console output, log file and metrics.",
       "type": "object",

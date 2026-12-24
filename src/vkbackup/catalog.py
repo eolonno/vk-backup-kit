@@ -290,6 +290,8 @@ class Catalog:
         self.db.execute("DELETE FROM meta WHERE key = ?", (key,))
 
     def start_run(self, run_id: str, command: str, params: dict[str, Any]) -> None:
+        """Only one run writes at a time, so an older one that never ended was killed."""
+        self.db.execute("UPDATE runs SET status = 'interrupted' WHERE status = 'running'")
         self.db.execute(
             "INSERT INTO runs VALUES(?, ?, ?, NULL, 'running', ?)",
             (run_id, command, now_iso(), json.dumps(params, default=str)),

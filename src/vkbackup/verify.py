@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 
+from vkbackup import progress
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.errors import StorageError
@@ -47,6 +48,7 @@ def verify_storage(
             if requeue:
                 catalog.requeue(sha, name)
         catalog.commit()
+        progress.report(number, len(files))
         if number % cfg.logging.progress_every == 0:
             log.info("verified %d/%d", number, len(files))
     log_event(log, "verify_done", f"verify: {dict(counts)}", **counts)

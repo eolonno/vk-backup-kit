@@ -14,6 +14,7 @@ from tests import fake_export as fx
 from tests.conftest import VOICE, A, B, C, jpeg
 from vkbackup import cli
 from vkbackup.catalog import Catalog
+from vkbackup.locking import state_lock
 from vkbackup.session import CHECK_URL
 
 
@@ -390,6 +391,6 @@ def test_init_and_usage_errors(tmp_path, capsys, monkeypatch):
 def test_only_one_command_at_a_time(project, capsys):
     pytest.importorskip("fcntl")
     assert project.run("index") == 0
-    with cli._lock(project.root / "state"):
+    with state_lock(project.root / "state"):
         assert project.run("index") == 1
     assert "another vkbackup command" in capsys.readouterr().err

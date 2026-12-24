@@ -228,6 +228,21 @@ computers with the same `remote_path` at the same time.
 
 The copy has the same private data as the catalog: messages, names and links.
 
+## `[worker]`
+
+`vkbackup worker` is a service for containers. It watches a folder and imports every new archive that
+appears there, publishes the catalog, and restores it from the storage if the state folder is empty
+and `publish.upload` is on. It needs `publish.path`, and never makes a request to VK.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `import_dir` | none | Folder to watch. Of several ZIP files, the newest is used |
+| `status_file` | none | What the worker is doing, as JSON for the web app. It has no names or paths |
+| `poll_s` | `5.0` | Seconds between two looks at the folder |
+| `settle_s` | `30.0` | An archive must be unchanged for this long before it is imported |
+
+You can run other commands next to it. The worker waits until they are finished.
+
 ## `[logging]`
 
 | Key | Default | Meaning |
@@ -260,6 +275,8 @@ They take precedence over the file.
 | `VKBACKUP_PUBLISH_PATH` | `publish.path` |
 | `VKBACKUP_PUBLISH_UPLOAD` | `publish.upload` |
 | `VKBACKUP_PUBLISH_REMOTE_PATH` | `publish.remote_path` |
+| `VKBACKUP_IMPORT_DIR` | `worker.import_dir` |
+| `VKBACKUP_STATUS_FILE` | `worker.status_file` |
 | `VKBACKUP_VIEWER_HOST`, `VKBACKUP_VIEWER_PORT` | `viewer.host`, `viewer.port` |
 | `VKBACKUP_VIEWER_CACHE_DIR` | `viewer.cache_dir` |
 | `VKBACKUP_VIEWER_THUMB_CACHE_MB` | `viewer.thumb_cache_mb` |

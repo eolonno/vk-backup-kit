@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from itertools import groupby
 
+from vkbackup import progress
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.errors import ExportError
@@ -37,7 +38,7 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
             catalog.clear_text()
 
         titles = export.titles()
-        undated = 0
+        undated = done = 0
         for number, (peer, pages) in enumerate(groupby(export.pages, key=lambda p: p[0]), 1):
             kind = conversation_kind(peer, owner.user_id)
             fallback = "Saved Messages" if kind == "self" else f"chat {peer}"
@@ -46,6 +47,8 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
                 messages = export.messages(name)
                 undated += sum(m.ts_iso is None for m in messages)
                 catalog.add_messages(messages, with_text=cfg.export.index_text)
+                done += 1
+                progress.report(done, len(export.pages))
             catalog.commit()
             if number % cfg.logging.progress_every == 0:
                 log.info("indexed %d chats", number)

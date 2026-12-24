@@ -133,6 +133,14 @@ class PublishConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkerConfig:
+    import_dir: Path | None = None
+    status_file: Path | None = None
+    poll_s: float = 5.0
+    settle_s: float = 30.0
+
+
+@dataclass(frozen=True, slots=True)
 class LoggingConfig:
     level: str = "INFO"
     console: str = "human"
@@ -152,6 +160,7 @@ class Config:
     enriched: EnrichedConfig = field(default_factory=EnrichedConfig)
     viewer: ViewerConfig = field(default_factory=ViewerConfig)
     publish: PublishConfig = field(default_factory=PublishConfig)
+    worker: WorkerConfig = field(default_factory=WorkerConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     base_dir: Path = field(default_factory=Path.cwd)
 
@@ -342,6 +351,9 @@ def _validate(cfg: Config) -> None:
         "must be a relative path such as 'catalog/catalog.sqlite'",
     )
 
+    _check(cfg.worker.poll_s >= 1, "worker.poll_s", "must be at least 1")
+    _check(cfg.worker.settle_s >= 0, "worker.settle_s", "must not be negative")
+
     viewer = cfg.viewer
     _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")
     _check(viewer.thumb_cache_mb >= 1, "viewer.thumb_cache_mb", "must be at least 1")
@@ -384,6 +396,8 @@ ENV_KEYS = {
     "VKBACKUP_PUBLISH_PATH": ("publish", "path"),
     "VKBACKUP_PUBLISH_UPLOAD": ("publish", "upload"),
     "VKBACKUP_PUBLISH_REMOTE_PATH": ("publish", "remote_path"),
+    "VKBACKUP_IMPORT_DIR": ("worker", "import_dir"),
+    "VKBACKUP_STATUS_FILE": ("worker", "status_file"),
     "VKBACKUP_VIEWER_HOST": ("viewer", "host"),
     "VKBACKUP_VIEWER_PORT": ("viewer", "port"),
     "VKBACKUP_VIEWER_CACHE_DIR": ("viewer", "cache_dir"),
