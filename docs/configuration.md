@@ -252,9 +252,9 @@ You can run other commands next to it. The worker waits until they are finished.
 config file without a restart, except for `state.dir` and `[logging]`.
 
 A damaged archive is reported and left alone until you replace it. Chats that could be read before the
-damaged page are kept, and an older archive only adds to them. An archive with a date in the future is imported after all others. Other
-problems, such as a storage that is offline, are tried again after 30 seconds, and then with pauses of
-up to an hour.
+damaged page are kept, and an older archive only adds to them. An archive with a date in the future is
+imported after all others. Other problems, such as a storage that is offline, are tried again after 30
+seconds, and then with pauses of up to an hour.
 
 ## `[logging]`
 

@@ -28,7 +28,15 @@ from vkbackup.indexer import index_export
 from vkbackup.locking import state_lock
 from vkbackup.logs import close_logging, log_event, redact, setup_logging
 from vkbackup.models import CATEGORIES, AttachmentRef
-from vkbackup.publish import damage_message, explain, is_enabled, publish, published_copy, restore
+from vkbackup.publish import (
+    SMALLEST_CATALOG,
+    damage_message,
+    explain,
+    is_enabled,
+    publish,
+    published_copy,
+    restore,
+)
 from vkbackup.report import chat_summary, plan_text, report_text, status_text
 from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.session import add_cookies, check_login, load_cookies
@@ -58,15 +66,12 @@ exit codes:
 # -- run bookkeeping --------------------------------------------------------------------
 
 
-_SMALLEST_CATALOG = 512  # one page; SQLite takes some shorter files for a new, empty catalog
-
-
 @contextmanager
 def _catalog(cfg: Config, *, must_exist: bool = True) -> Iterator[Catalog]:
     path = cfg.state.dir / "catalog.sqlite"
     if must_exist and not path.exists():
         raise VkBackupError("no catalog yet; run `vkbackup index` first")
-    cut_off = path.exists() and path.stat().st_size < _SMALLEST_CATALOG
+    cut_off = path.exists() and path.stat().st_size < SMALLEST_CATALOG
     if cut_off and published_copy(cfg):
         raise VkBackupError(damage_message(cfg))  # a new catalog would replace the good copy
     catalog = Catalog(path)

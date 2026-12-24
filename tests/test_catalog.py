@@ -121,7 +121,21 @@ def test_an_older_export_only_adds_after_a_newer_one_was_stopped(catalog, make_c
     assert content(catalog, SECOND)[0] == "Old"
     import_dated(catalog, cfg, 100, both)
     assert content(catalog, SECOND)[0] == "New"
-    assert catalog.get_meta("partial") == "[]"  # complete, so nothing is left to protect
+    # Complete, so nothing is left to protect.
+    assert not catalog.db.execute("SELECT * FROM meta WHERE key LIKE 'partial%'").fetchall()
+
+
+def test_a_note_is_written_only_for_its_own_chat(catalog, make_config):
+    """Writing all notes again with each chat would make large imports slow."""
+    cfg, written = make_config(), []
+    catalog.db.set_trace_callback(
+        lambda sql: written.append(sql) if "partial" in sql and "INSERT" in sql else None
+    )
+    import_dated(catalog, cfg, 100, {peer: ("Chat", [one("x")]) for peer in (FIRST, SECOND)})
+    assert [(str(FIRST) in sql, str(SECOND) in sql) for sql in written] == [
+        (True, False),
+        (False, True),
+    ]
 
 
 def test_a_chat_that_a_later_export_does_not_have_stays_protected(catalog, make_config):
@@ -156,9 +170,11 @@ def test_an_older_damaged_export_does_not_claim_newer_chats(catalog, make_config
     assert content(catalog, SECOND)[0] == "Middle"
 
 
-@pytest.mark.parametrize("note", ["7", "x", "[1]", '[["a", 1]]', "[[1, Infinity]]"])
-def test_a_strange_note_about_damaged_exports_is_ignored(indexed, make_config, note):
-    indexed.set_meta("partial", note)
+@pytest.mark.parametrize(
+    ("key", "note"), [("partial:1", "x"), ("partial:x", "7"), ("partial:", ""), ("partial", "[]")]
+)
+def test_a_strange_note_about_damaged_exports_is_ignored(indexed, make_config, key, note):
+    indexed.set_meta(key, note)
     assert index_export(make_config(), indexed)["messages"] == 6
 
 
