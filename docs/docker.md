@@ -83,7 +83,7 @@ Back up `backup/`. If the volumes are lost, the worker brings the catalog back f
 start. `docker compose down` keeps the volumes, `docker compose down -v` deletes them.
 
 The copy of the catalog has all your messages. If you do not want them in the storage, set
-`VKBACKUP_PUBLISH_UPLOAD=false`.
+`VKBACKUP_PUBLISH_UPLOAD=false`, and delete `backup/catalog/` if it is already there.
 
 ## Use a backup you already have
 
@@ -91,7 +91,8 @@ Do this before the first start:
 
 1. **Files:** set `BACKUP_DIR` to the folder, or configure the rclone remote.
 2. **State:** set `STATE_DIR` to the state folder. Otherwise the worker would begin a new, empty catalog.
-   Both must start with `/` or `./`.
+   Both must start with `/` or `./`. Everything in the state folder will belong to `PUID` and `PGID`, so
+   set them first, and check the path.
 3. **Name of the storage:** the catalog remembers it, and the container sees another path. Run
    `docker compose run --rm worker status` and set `VKBACKUP_STORAGE_ID` to the name listed under
    "storage". See [the reference](configuration.md#storage).
