@@ -399,7 +399,7 @@ class Handler(BaseHTTPRequestHandler):
     def _lookup(self, sha256: str) -> MediaFile:
         media = self.viewer.media
         with self.viewer.queries() as q:
-            return q.file(sha256, media.primary.identity, media.enriched.identity)
+            return q.file(sha256, media.primary.key, media.enriched.key)
 
     def _media(self, sha256: str) -> None:
         file = self._lookup(sha256)

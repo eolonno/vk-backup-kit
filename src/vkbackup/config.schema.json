@@ -399,6 +399,11 @@
             "rclone"
           ]
         },
+        "id": {
+          "description": "Name of this storage in the catalog. Set it to the recorded name if the same backup is now reached under another path or remote name. Default: made from the backend and its target.",
+          "type": "string",
+          "pattern": "^(?:\\S(?:.*\\S)?)?$"
+        },
         "layout": {
           "description": "Path of originals. Variables: {sha256} {sha2} {sha8} {ext}. Must contain {sha256} and end with .{ext}. Choose it before the first run.",
           "type": "string",

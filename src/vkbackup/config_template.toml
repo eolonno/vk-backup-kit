@@ -58,6 +58,8 @@ dir = "state"
 [storage]
 # "local", "rclone", or the name of a plugin.
 backend = "local"
+# Name of this storage in the catalog. Set it if the same backup moves to another path or remote.
+# id = ""
 # Variables: {sha256} {sha2} {sha8} {ext}
 # layout = "objects/sha256/{sha2}/{sha256}.{ext}"
 # Upload whenever this much is waiting on the local disk.

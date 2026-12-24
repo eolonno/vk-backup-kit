@@ -41,7 +41,8 @@ def _export(cfg: Config) -> Check:
 def _storage(cfg: Config) -> Iterator[Check]:
     primary, enriched = create_backends(cfg)
     primary.check()
-    yield Check("ok", "storage", primary.identity)
+    name = f" (id {primary.key!r})" if primary.configured_id else ""
+    yield Check("ok", "storage", f"{primary.identity}{name}")
     if cfg.enriched.enabled:
         if enriched is not primary:
             enriched.check()

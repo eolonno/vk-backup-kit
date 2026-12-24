@@ -566,6 +566,11 @@ class Catalog:
         )
         return [tuple(r) for r in rows]
 
+    def storage_keys(self) -> list[str]:
+        """The storages that hold files, by the names recorded for them."""
+        rows = self.db.execute("SELECT DISTINCT backend FROM stored ORDER BY backend")
+        return [r[0] for r in rows]
+
     def count_only_elsewhere(self, backend: str) -> int:
         """Files stored in some other backend but not in this one."""
         row = self.db.execute(

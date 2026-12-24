@@ -216,7 +216,7 @@ class Fetcher:
 
     def _state_of(self, sha: str) -> Status | None:
         """Where a known file is: stored, waiting in the spool, or neither."""
-        if self.catalog.is_stored(sha, self.storage.identity):
+        if self.catalog.is_stored(sha, self.storage.key):
             return Status.VERIFIED
         ext = self.catalog.file_ext(sha)
         if ext and (self.spool / self._spool_rel(sha, ext)).is_file():
@@ -278,7 +278,7 @@ class Fetcher:
         errors = self.storage.put_tree(self.spool, files) if files else {}
         stored = {rel: sha for rel, sha in files.items() if rel not in errors}
         for rel, sha in stored.items():
-            self.catalog.mark_stored(sha, self.storage.identity, rel)
+            self.catalog.mark_stored(sha, self.storage.key, rel)
         self.catalog.commit()
         moved = self.stats.by_status
         moved[Status.VERIFIED] += moved.pop(Status.SPOOLED, 0)

@@ -24,7 +24,7 @@ def verify_storage(
     it possible to copy a backup elsewhere and then switch the configuration.
     """
     layout = Template(cfg.storage.layout, ORIGINAL_VARS, "storage.layout")
-    recorded = {f.sha256: f.path for f in catalog.stored_files(backend.identity)}
+    recorded = {f.sha256: f.path for f in catalog.stored_files(backend.key)}
     files = catalog.known_files()
     counts: Counter[str] = Counter()
     for number, (sha, ext) in enumerate(files, 1):
@@ -40,11 +40,11 @@ def verify_storage(
         counts[result] += 1
         if result == "ok":
             if sha not in recorded:
-                catalog.mark_stored(sha, backend.identity, path)
+                catalog.mark_stored(sha, backend.key, path)
         elif result != "unreadable":
             log.error("%s: %s", result, path)
             if requeue:
-                catalog.requeue(sha, backend.identity)
+                catalog.requeue(sha, backend.key)
         catalog.commit()
         if number % cfg.logging.progress_every == 0:
             log.info("verified %d/%d", number, len(files))
