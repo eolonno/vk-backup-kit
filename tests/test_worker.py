@@ -965,6 +965,20 @@ def test_stops_on_sigterm_and_imports_again_after_a_restart(box):
     path = box.root / "vkbackup.toml"
     path.write_text(path.read_text().replace("settle_s = 30", "settle_s = 0"))
     command = [sys.executable, "-m", "vkbackup", "-c", str(path), "worker"]
+    # A fast computer would finish the import before the worker notices the stop.
+    slow = box.root / "slow"
+    slow.mkdir()
+    (slow / "sitecustomize.py").write_text(
+        "import time\n"
+        "from vkbackup import progress\n"
+        "original = progress.report\n"
+        "def report(*args):\n"
+        "    time.sleep(0.02)\n"
+        "    original(*args)\n"
+        "progress.report = report\n"
+    )
+    paths = [str(slow), *filter(None, [os.environ.get("PYTHONPATH")])]
+    slowly = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
 
     def wait_for(process, *states):
         deadline = time.monotonic() + 60
@@ -978,7 +992,7 @@ def test_stops_on_sigterm_and_imports_again_after_a_restart(box):
             time.sleep(0.02)
         raise AssertionError(f"never {states}")
 
-    process = subprocess.Popen(command, cwd=box.root)
+    process = subprocess.Popen(command, cwd=box.root, env=slowly)
     try:
         wait_for(process, "importing")
         process.send_signal(signal.SIGTERM)
