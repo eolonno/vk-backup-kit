@@ -174,6 +174,12 @@ def _order_key(message: Message) -> tuple[int, int]:
     return ts, int(message.msg_id) if message.msg_id.isdecimal() else 0
 
 
+def is_damage(exc: sqlite3.Error) -> bool:
+    """Whether the file itself is broken, and not only locked or on a disk that fails."""
+    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF  # without the details
+    return code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
 class Catalog:
     """Thin, typed wrapper around the database. Used by one process at a time."""
 

@@ -15,6 +15,7 @@ from tests.conftest import VOICE, A, B, C, Project, damage, jpeg
 from vkbackup import cli
 from vkbackup.catalog import Catalog
 from vkbackup.errors import StorageError
+from vkbackup.publish import _problem
 from vkbackup.storage import FileStat, LocalBackend
 
 REMOTE = "catalog/catalog.sqlite"
@@ -426,6 +427,87 @@ def test_a_damaged_catalog_replaces_nothing(project, media, table, command, caps
     lose_the_state(project)
     assert project.run("restore-catalog") == 0
     assert project.sql("SELECT COUNT(*) FROM message_text") == [(count(copies[0], "message_text"),)]
+
+
+@pytest.mark.parametrize("table", ["message_text", "conversations"])
+def test_the_advice_without_a_stored_copy_works(project, media, published, table, capsys):
+    project.run("index")
+    project.run("fetch")
+    good = published.read_bytes()
+    own = project.root / "state" / "catalog.sqlite"
+    damage(own, table)
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    message = capsys.readouterr().err
+    assert "damaged" in message and str(published) in message
+    assert "restore-catalog" not in message  # there is nothing to restore
+    lose_the_state(project)
+    own.parent.mkdir(exist_ok=True)
+    own.write_bytes(good)
+    assert project.run("verify") == 0
+    assert project.statuses()["verified"] == 4
+
+
+def failing(code: int, text: str) -> sqlite3.OperationalError:
+    error = sqlite3.OperationalError(text)
+    error.sqlite_errorcode = code
+    return error
+
+
+def test_a_locked_catalog_is_not_called_damaged(project, monkeypatch, capsys):
+    project.run("index")
+
+    def locked(*_args):
+        raise failing(sqlite3.SQLITE_BUSY, "database is locked")
+
+    monkeypatch.setattr(Catalog, "start_run", locked)
+    capsys.readouterr()
+    assert project.run("verify") == 1
+    message = capsys.readouterr().err
+    assert "database is locked" in message and "damaged" not in message
+
+
+@pytest.mark.parametrize("command", ["publish", "restore-catalog"])
+def test_a_check_that_cannot_run_is_not_called_damage(project, monkeypatch, command, capsys):
+    configure(project, "upload = true")
+    project.run("index")
+    before = (project.store / REMOTE).read_bytes()
+    if command == "restore-catalog":
+        lose_the_state(project)
+
+    def unreadable(_path):
+        raise failing(sqlite3.SQLITE_IOERR_READ, "disk I/O error")
+
+    monkeypatch.setattr("vkbackup.publish._problem", unreadable)
+    capsys.readouterr()
+    assert project.run(command) == 1
+    message = capsys.readouterr().err
+    assert "disk I/O error" in message and "damaged" not in message
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_the_check_tells_damage_from_other_errors(tmp_path):
+    with pytest.raises(sqlite3.OperationalError):
+        _problem(tmp_path / "missing.sqlite")
+    (tmp_path / "text").write_bytes(b"not a database" * 100)
+    assert "damaged" in _problem(tmp_path / "text")
+
+
+def test_damage_during_a_paused_run_does_not_hide_the_pause(project, web, published, monkeypatch):
+    for url in (A, B, C, VOICE):
+        web.add(url, status=500)
+    project.run("index")
+    original = Catalog.finish_run
+
+    def finish(self, *args):
+        original(self, *args)
+        monkeypatch.setattr(Catalog, "totals", broken)
+
+    def broken(_self):
+        raise failing(sqlite3.SQLITE_CORRUPT, "database disk image is malformed")
+
+    monkeypatch.setattr(Catalog, "finish_run", finish)
+    assert project.run("fetch") == 2
 
 
 def test_an_empty_catalog_is_not_published(project, capsys):
