@@ -1,0 +1,119 @@
+<!-- A button that opens a searchable list. -->
+<script lang="ts" generics="T extends { id: number; name: string }">
+    import Check from '@lucide/svelte/icons/check';
+    import ChevronDown from '@lucide/svelte/icons/chevron-down';
+    import { Command, Popover } from 'bits-ui';
+    import Avatar from './Avatar.svelte';
+
+    interface Option {
+        value: string;
+        label: string;
+    }
+    interface Props {
+        label: string;
+        placeholder: string;
+        none: string;
+        /** Text on the button. */
+        current: string;
+        value: string;
+        /** Always on top of the list, such as "anyone". */
+        fixed: Option[];
+        find: (text: string, signal: AbortSignal) => T[] | Promise<T[]>;
+        onchoose: (value: string) => void;
+    }
+    let { label, placeholder, none, current, value, fixed, find, onchoose }: Props = $props();
+
+    let open = $state(false);
+    let text = $state('');
+    let found = $state.raw<T[]>([]);
+
+    $effect(() => {
+        if (!open) return;
+        const abort = new AbortController();
+        const wanted = text;
+        const timer = setTimeout(async () => {
+            try {
+                const result = await find(wanted, abort.signal);
+                if (!abort.signal.aborted) found = result;
+            } catch {
+                if (!abort.signal.aborted) found = [];
+            }
+        }, 80);
+        return () => {
+            clearTimeout(timer);
+            abort.abort();
+        };
+    });
+
+    function choose(next: string) {
+        open = false;
+        text = '';
+        onchoose(next);
+    }
+
+    const ITEM =
+        'flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-2 text-sm data-selected:bg-accent';
+</script>
+
+<Popover.Root bind:open>
+    <Popover.Trigger
+        aria-label="{label}: {current}"
+        class={[
+            'flex h-11 max-w-60 items-center gap-1.5 rounded-lg border border-input bg-background px-3 text-sm md:h-9',
+            value && 'border-primary text-primary',
+        ]}
+    >
+        <span class="text-muted-foreground">{label}</span>
+        <span class="truncate">{current}</span>
+        <ChevronDown class="size-4 shrink-0 text-muted-foreground" />
+    </Popover.Trigger>
+    <Popover.Portal>
+        <Popover.Content
+            align="start"
+            sideOffset={4}
+            collisionPadding={8}
+            class="z-40 w-76 overflow-hidden rounded-lg border bg-popover shadow-lg"
+        >
+            <Command.Root shouldFilter={false} {label}>
+                <Command.Input
+                    bind:value={text}
+                    {placeholder}
+                    class="h-11 w-full border-b bg-transparent px-3 text-sm outline-none placeholder:text-muted-foreground"
+                />
+                <Command.List class="max-h-72 scrollbar-slim overflow-y-auto p-1">
+                    {#if !text}
+                        {#each fixed as option (option.value)}
+                            <Command.Item
+                                value="fixed-{option.value}"
+                                onSelect={() => choose(option.value)}
+                                class={ITEM}
+                            >
+                                {option.label}
+                                {#if option.value === value}<Check class="ml-auto size-4" />{/if}
+                            </Command.Item>
+                        {/each}
+                    {/if}
+                    {#each found as option (option.id)}
+                        <Command.Item
+                            value={String(option.id)}
+                            onSelect={() => choose(String(option.id))}
+                            class={ITEM}
+                        >
+                            <Avatar
+                                id={option.id}
+                                name={option.name}
+                                class="size-6 text-[0.5625rem]"
+                            />
+                            <span class="truncate">{option.name}</span>
+                            {#if String(option.id) === value}
+                                <Check class="ml-auto size-4 shrink-0" />
+                            {/if}
+                        </Command.Item>
+                    {:else}
+                        {#if text}<p class="px-2 py-3 text-sm text-muted-foreground">{none}</p>{/if}
+                    {/each}
+                </Command.List>
+            </Command.Root>
+        </Popover.Content>
+    </Popover.Portal>
+</Popover.Root>
