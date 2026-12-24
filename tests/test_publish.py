@@ -6,7 +6,7 @@ import io
 import os
 import shutil
 import sqlite3
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 import pytest
@@ -579,6 +579,123 @@ def test_every_command_gives_the_advice(project, media, published, place, comman
     assert project.run(command) == 1
     message = capsys.readouterr().err
     assert "damaged" in message and str(published) in message
+
+
+def test_a_failed_end_of_a_run_leaves_nothing_open(project, published, monkeypatch, capsys):
+    """An open transaction would let the publishing wait for itself, forever."""
+    project.run("index")
+    original, seen = cli.publish, []
+
+    def finish(self, *_args):
+        self.db.execute("DELETE FROM runs")
+        raise failing(sqlite3.SQLITE_CORRUPT, "database disk image is malformed")
+
+    def publish(cfg, catalog):
+        seen.append(catalog.db.in_transaction)
+        if not seen[-1]:
+            original(cfg, catalog)
+
+    monkeypatch.setattr(Catalog, "finish_run", finish)
+    monkeypatch.setattr(cli, "publish", publish)
+    assert project.run("verify") == 1
+    assert seen == [False]
+    assert "the catalog is damaged" in capsys.readouterr().err
+    assert project.metrics["exit_code"] == 1 and "not recorded" in project.metrics["status"]
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_a_full_disk_at_the_end_is_no_crash(project, web, published, monkeypatch, paused, capsys):
+    for url in (A, B, C, VOICE):
+        web.add(url, status=500) if paused else web.add(url, jpeg("red"))
+    project.run("index")
+
+    def full(*_args, **_more):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cli, "write_json_atomic", full)
+    assert project.run("fetch") == (2 if paused else 1)
+    assert "No space left" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["status", "publish", "index"])
+def test_advice_with_a_folder_that_cannot_be_read(project, published, monkeypatch, command, capsys):
+    project.run("index")
+    own = project.root / "state" / "catalog.sqlite"
+    if command == "index":
+        own.write_bytes(b"")
+    else:
+        damage(own, "conversations")
+    original = os.stat
+
+    def stat(path, *args, **more):
+        if isinstance(path, str | Path) and Path(path).parent == published.parent:
+            raise PermissionError(13, "Permission denied")
+        return original(path, *args, **more)
+
+    monkeypatch.setattr(os, "stat", stat)
+    capsys.readouterr()
+    assert project.run(command) == 1
+    assert "damaged" in capsys.readouterr().err
+
+
+def test_the_advice_skips_a_damaged_copy(project, media, capsys):
+    configure(project, 'path = "out/catalog.sqlite"\nupload = true')
+    published = project.root / "out" / "catalog.sqlite"
+    project.run("index")
+    project.run("fetch")
+    damage(project.root / "state" / "catalog.sqlite", "conversations")
+    damage(published, "messages")
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    message = capsys.readouterr().err
+    assert "restore-catalog" in message and str(published) not in message
+    lose_the_state(project)
+    assert project.run("restore-catalog") == 0
+    assert project.run("publish") == 0
+    assert project.statuses()["verified"] == 4
+
+
+def test_with_two_copies_the_advice_names_both(project, capsys):
+    """Which one is newer depends on what was switched on before."""
+    configure(project, 'path = "out/catalog.sqlite"\nupload = true')
+    project.run("index")
+    damage(project.root / "state" / "catalog.sqlite", "conversations")
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    message = capsys.readouterr().err
+    assert str(project.root / "out" / "catalog.sqlite") in message and "restore-catalog" in message
+
+
+def test_the_catalog_is_not_called_its_own_copy(project, capsys):
+    configure(project, 'path = "state/catalog.sqlite"')
+    project.run("index")
+    damage(project.root / "state" / "catalog.sqlite", "conversations")
+    capsys.readouterr()
+    assert project.run("status") == 1
+    assert "save it first" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("size", [1, 99])
+def test_a_cut_off_file_does_not_replace_a_good_copy(project, published, size):
+    project.run("index")
+    good = published.read_bytes()
+    lose_the_state(project)
+    (project.root / "state").mkdir(exist_ok=True)
+    (project.root / "state" / "catalog.sqlite").write_bytes(good[:size])
+    assert project.run("index") == 1
+    assert published.read_bytes() == good
+
+
+@pytest.mark.parametrize("publish", ["upload = true", 'path = "state/catalog.sqlite"'])
+def test_an_empty_file_without_a_published_copy_is_a_new_start(project, publish, capsys):
+    """Neither the stored copy, which is guarded by its id, nor the file itself counts."""
+    configure(project, publish)
+    (project.root / "state").mkdir(exist_ok=True)
+    (project.root / "state" / "catalog.sqlite").write_bytes(b"")
+    project.run("index")
+    assert "damaged" not in capsys.readouterr().err
+    with closing(sqlite3.connect(project.root / "state" / "catalog.sqlite")) as db:
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] > 0
 
 
 def test_without_any_copy_the_advice_promises_none(project, capsys):

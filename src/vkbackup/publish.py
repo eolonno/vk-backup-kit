@@ -75,18 +75,42 @@ def publish(cfg: Config, catalog: Catalog) -> None:
         raise PublishError(f"the catalog could not be stored: {exc}") from exc
 
 
+def published_copy(cfg: Config) -> str:
+    """``good``, ``unknown`` if it cannot be read now, or nothing if it is of no use."""
+    path = cfg.publish.path
+    if path is None or _same_file(path, cfg.state.dir / "catalog.sqlite"):
+        return ""
+    try:
+        path.stat()
+        return "" if _problem(path) else "good"
+    except FileNotFoundError:
+        return ""
+    except (OSError, sqlite3.Error):
+        return "unknown"
+
+
 def damage_message(cfg: Config) -> str:
-    """The copy for the web app comes first: it is made before the upload, so it is never older."""
+    """How to go on without losing the best copy that is left."""
+    path, state = cfg.publish.path, published_copy(cfg)
     away = f"move catalog.sqlite* out of {cfg.state.dir} and"
-    if cfg.publish.path and cfg.publish.path.is_file():
+    use_published = f"{away} put a copy of that file there as catalog.sqlite"
+    use_stored = f"{away} run `vkbackup restore-catalog`"
+    if state == "unknown":
+        advice = f"{path} cannot be read now, but may be a good copy. Make it readable first"
+    elif state and cfg.publish.upload:
         advice = (
-            f"{cfg.publish.path} may be the last good one, so save it first. To go back to it,"
-            f" {away} put a copy of that file there as catalog.sqlite"
+            f"There may be two good copies: {path}, so save it first, and the one in the storage."
+            f" Usually the first is newer. To go back to it, {use_published}. For the one in the"
+            f" storage, {use_stored}"
+        )
+    elif state:
+        advice = (
+            f"{path} may be the last good one, so save it first. To go back to it, {use_published}"
         )
     elif cfg.publish.upload:
-        advice = f"To go back to the stored copy, {away} run `vkbackup restore-catalog`"
+        advice = f"To go back to the stored copy, {use_stored}"
     else:
-        advice = f"There is no other copy that vkbackup knows; use a backup of {cfg.state.dir}"
+        advice = f"There is no other good copy that vkbackup knows; use a backup of {cfg.state.dir}"
     return f"the catalog is damaged, so no copy of it is replaced. {advice}"
 
 
