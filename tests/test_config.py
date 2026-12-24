@@ -72,11 +72,19 @@ INVALID = [
     ({"publish": {"remote_path": "../up.sqlite"}}, "publish.remote_path: must be a relative path"),
     ({"publish": {"remote_path": ""}}, "publish.remote_path: must be a relative path"),
     ({"worker": {"poll_s": 0}}, "worker.poll_s: must be at least 1"),
+    ({"worker": {"poll_s": 1e12}}, "worker.poll_s: must be at most"),
     ({"worker": {"settle_s": -1}}, "worker.settle_s: must not be negative"),
     ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
     ({"logging": {"console": "pretty"}}, "logging.console: must be"),
     ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),
 ]  # fmt: skip
+
+
+@pytest.mark.parametrize("value", [12345, ["12345"]])
+def test_errors_do_not_show_a_password(tmp_path, value):
+    with pytest.raises(ConfigError, match="basic_auth_password: expected a string") as error:
+        build(tmp_path, viewer={"basic_auth_password": value})
+    assert "12345" not in str(error.value)
 
 
 @pytest.mark.parametrize(("tables", "message"), INVALID)

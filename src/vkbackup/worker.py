@@ -65,7 +65,7 @@ def _read_fingerprint(note: str | None) -> Fingerprint | None:
     try:
         name, size, changed = json.loads(note or "")
         return str(name), int(size), int(changed)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
 
 
@@ -312,7 +312,9 @@ class Worker:
     def _bad(self) -> list[Fingerprint]:
         """Archives that cannot be read, so trying again is useless."""
         items = self._memory.get("bad")
-        return [tuple(item) for item in items if isinstance(item, list | tuple)] if items else []
+        if not isinstance(items, list):
+            return []
+        return [tuple(item) for item in items if isinstance(item, list | tuple)]
 
     def _read_memory(self) -> dict[str, Any]:
         try:

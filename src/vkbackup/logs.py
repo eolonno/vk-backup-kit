@@ -12,6 +12,7 @@ import logging
 import re
 import sys
 from collections.abc import Iterable
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -118,6 +119,21 @@ def log_event(
     logger.log(level, message, extra={"event": event, "fields": fields})
 
 
+class _LogFile(logging.FileHandler):
+    """A full disk is reported in one line, and does not change how the command ends."""
+
+    _failed = False
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        if not self._failed:
+            self._failed = True
+            print("vkbackup: cannot write the log file", file=sys.stderr)
+
+    def close(self) -> None:
+        with suppress(OSError):
+            super().close()
+
+
 def _console_handler(style: str, run_id: str) -> logging.Handler:
     if style == "human" and sys.stderr.isatty():
         try:
@@ -156,7 +172,7 @@ def setup_logging(
     handlers = [console]
     if json_path := cfg.json_file or default_json:
         json_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(json_path, encoding="utf-8")
+        file_handler = _LogFile(json_path, encoding="utf-8")
         file_handler.setFormatter(JsonFormatter(run_id))
         file_handler.setLevel(logging.DEBUG)  # the file always has every item
         handlers.append(file_handler)

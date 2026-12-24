@@ -130,7 +130,8 @@ def _tracked(
                         write_json_atomic(target, metrics)
                 except OSError as exc:  # such as a full disk
                     log.error("cannot write the metrics: %s", exc)
-                    recorded = False
+                    recorded, code = False, code or 1
+                    metrics.update(status=f"{status}, but not all metrics", exit_code=code)
             try:
                 published = _publish_after(cfg, catalog)
             finally:
