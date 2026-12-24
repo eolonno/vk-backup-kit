@@ -1,0 +1,12 @@
+# Only what the image needs. Private data can never get into the build.
+*
+!package.json
+!bun.lock
+!bunfig.toml
+!components.json
+!tsconfig.json
+!vite.config.ts
+!src
+!static
+!docker/entrypoint.sh
+**/*.test.ts

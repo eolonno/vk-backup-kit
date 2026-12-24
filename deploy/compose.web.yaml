@@ -1,0 +1,50 @@
+# The web app in a container. Usage and settings: docs/web.md
+#
+#   VKBACKUP_STATE=/path/to/state VKBACKUP_BACKUP=/path/to/backup \
+#       docker compose -f deploy/compose.web.yaml up -d --build
+#
+# Anyone who can open the port can read your messages. Keep it on 127.0.0.1 or your own network,
+# behind a VPN or a proxy with a login. Never publish it on the internet.
+
+services:
+  web:
+    build:
+      context: ../web
+    image: vk-backup-kit-web
+    restart: unless-stopped
+    # The user that owns the state folder; only that user can read it.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${VIEWER_BIND:-127.0.0.1}:${VIEWER_PORT:-8080}:8080"
+    environment:
+      VKBACKUP_TIMEZONE: "${VIEWER_TIMEZONE:-UTC+03:00}"
+      VKBACKUP_VIEWER_USER: "${VIEWER_USER:-}"
+      VKBACKUP_VIEWER_PASSWORD: "${VIEWER_PASSWORD:-}"
+      # Backup on an rclone remote instead of a local folder. The remote "store" is defined by
+      # the RCLONE_CONFIG_STORE_* variables, so no rclone.conf is needed.
+      # VKBACKUP_STORAGE_BACKEND: rclone
+      # VKBACKUP_RCLONE_REMOTE: "store:Backups/VK"
+      # RCLONE_CONFIG_STORE_TYPE: webdav
+      # RCLONE_CONFIG_STORE_URL: "${STORE_URL}"
+      # RCLONE_CONFIG_STORE_VENDOR: other
+      # RCLONE_CONFIG_STORE_USER: "${STORE_USER}"
+      # RCLONE_CONFIG_STORE_PASS: "${STORE_PASS}" # output of `rclone obscure`
+      # Also take the catalog from there; replace the /data volume below as well.
+      # VKBACKUP_CATALOG_REMOTE: "store:Backups/VK/catalog.sqlite"
+    volumes:
+      - "${VKBACKUP_STATE:-../state}:/data:ro"
+      # - data:/data # instead of the line above, with VKBACKUP_CATALOG_REMOTE
+      - "${VKBACKUP_BACKUP:-../backup}:/backup:ro" # not needed with rclone
+      - cache:/cache
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+
+volumes:
+  cache:
+  # data:
