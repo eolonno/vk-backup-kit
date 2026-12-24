@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from itertools import groupby
 
@@ -9,15 +10,46 @@ from vkbackup import progress
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.errors import BadExportError
-from vkbackup.export import VkExport, conversation_kind, infer_timezone, open_export
+from vkbackup.export import (
+    VkExport,
+    conversation_kind,
+    fingerprint,
+    infer_timezone,
+    open_export,
+)
 from vkbackup.logs import log_event
 from vkbackup.publish import IMPORT_RUNNING
 
 log = logging.getLogger("vkbackup.index")
 
+#: In the catalog: which archive was imported last.
+LAST_EXPORT = "last_export"
+
 
 def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
     """Idempotent: running it again (also with a newer export) refreshes the catalog."""
+    archive = fingerprint(cfg.export_path) if cfg.export_path.is_file() else None
+    complete = not catalog.get_meta(IMPORT_RUNNING) and catalog.totals()["conversations"] > 0
+    try:
+        totals = _index(cfg, catalog)
+    except BadExportError:
+        catalog.db.rollback()
+        if complete:  # an import only adds, so everything from before is still there
+            catalog.delete_meta(IMPORT_RUNNING)
+            catalog.commit()
+        elif not catalog.totals()["conversations"]:  # nothing of it is left
+            catalog.delete_meta(IMPORT_RUNNING)
+            catalog.delete_meta("owner_id")
+            catalog.commit()
+        raise
+    if archive:
+        catalog.set_meta(LAST_EXPORT, json.dumps(archive))
+    catalog.delete_meta(IMPORT_RUNNING)
+    catalog.commit()
+    return totals
+
+
+def _index(cfg: Config, catalog: Catalog) -> dict[str, int]:
     with open_export(cfg.export_path) as source:
         export = VkExport(source, cfg.tz, cfg.export.owner_name)
         owner = export.owner
@@ -52,8 +84,6 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
             catalog.commit()
             if number % cfg.logging.progress_every == 0:
                 log.info("indexed %d chats", number)
-    catalog.delete_meta(IMPORT_RUNNING)
-    catalog.commit()
     totals = catalog.totals()
     if undated:
         log.warning("%d messages have a date that could not be read", undated)

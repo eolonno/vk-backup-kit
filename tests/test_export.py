@@ -168,3 +168,15 @@ def test_a_damaged_page_means_a_bad_export(tmp_path):
     path.write_bytes(path.read_bytes().replace(b"x" * 1000, b"y" * 1000))
     with open_export(path) as source, pytest.raises(BadExportError, match="damaged"):
         source.read("messages/1/messages0.html")
+
+
+def test_an_archive_with_a_password_is_a_bad_export(tmp_path):
+    path = tmp_path / "Archive.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("messages/1/messages0.html", "x")
+    data = bytearray(path.read_bytes())
+    data[6] |= 1  # the "encrypted" flag, in the file header and in the directory
+    data[data.index(b"PK\x01\x02") + 8] |= 1
+    path.write_bytes(data)
+    with open_export(path) as source, pytest.raises(BadExportError):
+        source.read("messages/1/messages0.html")
