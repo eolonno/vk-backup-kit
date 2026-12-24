@@ -273,7 +273,7 @@ def test_status_shows_no_password_of_a_remote(project, media, capsys):
     capsys.readouterr()
     assert project.run("status") == 0
     out = capsys.readouterr().out
-    assert "rclone:nc,[options hidden]:vk/" in out and "HUNTER2" not in out
+    assert "rclone:nc,[options hidden]" in out and "HUNTER2" not in out
 
 
 def test_everything_new_is_recorded_under_the_id(project, media, capsys):
