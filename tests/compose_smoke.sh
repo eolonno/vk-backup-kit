@@ -83,4 +83,19 @@ compose down -v
 docker compose up -d web worker
 wait_for "curl -fsS $site/healthz" '"ok"'
 test "$(curl -fsS "$site/api/v1/chats" | grep -o '"title"' | wc -l)" = 3
+
+echo "== jobs need a login, and run in the worker"
+job() { # expected status, options for curl
+    want="$1"
+    shift
+    got="$(curl -s -o /dev/null -w '%{http_code}' "$@" -H "Origin: $site" --json '{"action":"verify"}' "$site/api/v1/backup/jobs")"
+    [ "$got" = "$want" ] || { echo "expected $want, got $got" >&2; return 1; }
+}
+job 403
+printf 'VKBACKUP_VIEWER_USER=me\nVKBACKUP_VIEWER_PASSWORD=right\n' >.env
+docker compose up -d web worker
+wait_for "curl -fsS -u me:right $site/api/v1/backup" '"state":"idle"'
+job 401
+job 202 -u me:right
+wait_for "curl -fsS -u me:right $site/api/v1/backup" '"action":"verify","result":"done"'
 echo "all good"

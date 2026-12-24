@@ -37,6 +37,7 @@ x-paths: &paths
   VKBACKUP_CATALOG: /published/catalog.sqlite
   VKBACKUP_CATALOG_REMOTE: ""
   VKBACKUP_STATUS_FILE: /published/status.json
+  VKBACKUP_WORKER_SOCKET: /control/worker.sock
   VKBACKUP_STORAGE_PATH: /backup
   VKBACKUP_LOCAL_ROOT: /backup
   VKBACKUP_CACHE_DIR: /cache/web
@@ -55,6 +56,7 @@ services:
       <<: *paths
     volumes:
       - published:/published:ro
+      - control:/control:ro
       - "${BACKUP_DIR:-./backup}:/backup:ro"
       - cache:/cache
     depends_on:
@@ -77,6 +79,7 @@ services:
       - "${IMPORT_DIR:-./import}:/import:ro"
       - "${STATE_DIR:-worker-state}:/data"
       - published:/published
+      - control:/control
       - "${BACKUP_DIR:-./backup}:/backup"
     depends_on:
       folders:
@@ -101,12 +104,13 @@ services:
     command:
       - |
         chown "${PUID:-1000}:${PGID:-1000}" /import /backup
-        chown -R "${PUID:-1000}:${PGID:-1000}" /data /published /cache /viewer-cache
+        chown -R "${PUID:-1000}:${PGID:-1000}" /data /published /control /cache /viewer-cache
         true
     volumes:
       - "${IMPORT_DIR:-./import}:/import"
       - "${STATE_DIR:-worker-state}:/data"
       - published:/published
+      - control:/control
       - "${BACKUP_DIR:-./backup}:/backup"
       - cache:/cache
       - viewer-cache:/viewer-cache
@@ -139,5 +143,7 @@ volumes:
   # Not "state", so that STATE_DIR=state is an error and not this volume.
   worker-state:
   published:
+  # The site sends jobs to the worker through a socket here.
+  control:
   cache:
   viewer-cache:

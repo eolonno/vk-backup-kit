@@ -51,16 +51,22 @@ describe('before the first import', () => {
     test('the app starts, and says that the catalog is missing', () => {
         expect(app.setup.info(NOW)).toEqual({
             catalog: 'missing',
-            worker: { state: 'silent', progress: null, badArchive: false },
+            worker: { state: 'silent', progress: null, badArchive: false, stopped: false },
         });
     });
 
     test('shows what the worker does', () => {
-        expect(status('waiting')).toEqual({ state: 'waiting', progress: null, badArchive: false });
+        expect(status('waiting')).toEqual({
+            state: 'waiting',
+            progress: null,
+            badArchive: false,
+            stopped: false,
+        });
         expect(status('importing', { progress: { done: 1, total: 4 } })).toEqual({
             state: 'importing',
             progress: 0.25,
             badArchive: false,
+            stopped: false,
         });
         expect(status('importing', { progress: { done: 0, total: 0 } })?.progress).toBeNull();
         expect(status('something new')?.state).toBe('busy');
@@ -69,6 +75,8 @@ describe('before the first import', () => {
     test('tells a bad archive from a problem that passes', () => {
         expect(status('failed', { error: 'archive' })?.badArchive).toBe(true);
         expect(status('failed', { error: 'restore' })?.badArchive).toBe(false);
+        expect(status('failed', { error: 'restore' })?.stopped).toBe(false);
+        expect(status('failed', { error: 'stopped' })?.stopped).toBe(true);
     });
 
     test('notices a worker that stopped, and a file it cannot read', () => {

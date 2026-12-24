@@ -15,6 +15,7 @@ const server = (port: number, data: string, catalog: string, env = {}) => ({
         PORT: String(port),
         VKBACKUP_CATALOG: `${data}/${catalog}`,
         VKBACKUP_STATUS_FILE: `${data}/status.json`,
+        VKBACKUP_WORKER_SOCKET: `${data}/none.sock`,
         VKBACKUP_STORAGE_BACKEND: 'local',
         VKBACKUP_LOCAL_ROOT: `${data}/backup`,
         VKBACKUP_CACHE_DIR: `${data}/cache`,

@@ -63,7 +63,12 @@ export class SetupService {
 
     #worker(now: number): WorkerStatus | null {
         if (!this.statusFile) return null;
-        const silent: WorkerStatus = { state: 'silent', progress: null, badArchive: false };
+        const silent: WorkerStatus = {
+            state: 'silent',
+            progress: null,
+            badArchive: false,
+            stopped: false,
+        };
         let status;
         try {
             status = schema.parse(JSON.parse(readFileSync(this.statusFile, 'utf8')));
@@ -76,6 +81,7 @@ export class SetupService {
             state: (KNOWN.has(status.state) ? status.state : 'busy') as WorkerStatus['state'],
             progress: total > 0 ? Math.min(1, done / total) : null,
             badArchive: status.error === 'archive',
+            stopped: status.error === 'stopped',
         };
     }
 }

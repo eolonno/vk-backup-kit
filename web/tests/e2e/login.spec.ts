@@ -23,6 +23,13 @@ test('asks for a login, and stops guessing', async ({ request }, { retry, repeat
     expect(blocked.status()).toBe(429);
     expect(Number(blocked.headers()['retry-after'])).toBeGreaterThan(0);
     expect((await get('/healthz')).status()).toBe(200);
+    const other = await request.get(`${LOGIN_URL}/api/v1/chats`, {
+        headers: {
+            'X-Real-IP': `10.1.${retry}.${repeatEachIndex + 1}`,
+            Authorization: basic('right'),
+        },
+    });
+    expect(other.status()).toBe(200);
 });
 
 test('works if the address of a visitor is not known', async ({ request }) => {

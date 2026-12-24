@@ -5,6 +5,7 @@ import { AppError } from '#lib/server/errors.ts';
 import { problem } from '#lib/server/http/api.ts';
 import { LoginGuard } from '#lib/server/http/auth.ts';
 import { hostAllowed } from '#lib/server/http/host.ts';
+import { sameOrigin } from '#lib/server/http/origin.ts';
 import { log } from '#lib/server/log/index.ts';
 
 export const init: ServerInit = async () => {
@@ -32,11 +33,16 @@ const HEADERS = {
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 const COMPRESSIBLE = /^(?:text\/html|application\/json|text\/plain)/;
 
+/** The only addresses that change something. They need a login. */
+const CHANGING = new Set(['/api/v1/backup/jobs', '/api/v1/backup/stop']);
+
 export const handle: Handle = async ({ event, resolve }) => {
     const started = performance.now();
     event.locals.requestId = crypto.randomUUID().slice(0, 8);
     let response: Response;
-    if (event.request.method !== 'GET' && event.request.method !== 'HEAD')
+    const reads = event.request.method === 'GET' || event.request.method === 'HEAD';
+    const changes = event.request.method === 'POST' && CHANGING.has(event.route.id ?? '');
+    if (!reads && !changes)
         response = problem(405, 'this site is read-only', event, { Allow: 'GET, HEAD' });
     else if (!(await knownHost(event)))
         response = problem(
@@ -47,6 +53,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     else
         response =
             (await loginProblem(event)) ??
+            (changes ? await changeProblem(event) : null) ??
             (await notReady(event)) ??
             (await compress(event.request, await resolve(event)));
 
@@ -75,13 +82,26 @@ async function knownHost(event: Parameters<Handle>[0]['event']): Promise<boolean
 
 const guard = new LoginGuard();
 
+let warned = false;
+
 /** Visitors without a known address share one limit. An error here would lock everybody out. */
 function clientAddress(event: Parameters<Handle>[0]['event']): string {
     try {
         return event.getClientAddress() ?? '';
     } catch {
-        return ''; // the header in ADDRESS_HEADER is missing
+        if (!warned) log.warn('no address of the visitor; check ADDRESS_HEADER and the proxy');
+        warned = true;
+        return '';
     }
+}
+
+/** Runs after the check of the login. */
+async function changeProblem(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
+    if (!(await getApp()).config.login)
+        return problem(403, 'set VKBACKUP_VIEWER_USER and VKBACKUP_VIEWER_PASSWORD first', event);
+    if (!sameOrigin(event.request.headers))
+        return problem(403, 'the request comes from another website', event);
+    return null;
 }
 
 async function loginProblem(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
@@ -104,6 +124,7 @@ async function loginProblem(event: Parameters<Handle>[0]['event']): Promise<Resp
 async function notReady(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
     const { id } = event.route;
     if (!id || id === '/setup' || id === '/healthz' || id === '/api/v1/setup') return null;
+    if (id.startsWith('/api/v1/backup')) return null;
     if ((await getApp()).setup.catalog() === 'ready') return null;
     if (id.startsWith('/api/')) return problem(503, 'the catalog cannot be read', event);
     if (event.isDataRequest) redirect(307, '/setup'); // SvelteKit turns this into its own format
