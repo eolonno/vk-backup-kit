@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import stat
@@ -19,6 +20,7 @@ import pytest
 
 from tests.conftest import VOICE, A, B, C, jpeg
 from tests.test_worker import Box
+from vkbackup import worker as worker_module
 from vkbackup.config import load_config
 from vkbackup.errors import ConfigError
 from vkbackup.locking import state_lock
@@ -374,6 +376,7 @@ def test_a_job_that_waits_for_a_command_by_hand_can_be_stopped(control):
     with control:
         control.imported()
         control.box.commands.clear()
+        control.job(action="metadata")  # an earlier job must make no difference
         with state_lock(control.box.root / "state"):
             with control.worker._lock:  # accepted just before the command began
                 control.worker._job = {"id": 7, "action": "fetch", "kinds": []}
@@ -435,7 +438,9 @@ def test_import_without_a_new_archive_after_a_restart(control):
     with control:
         control.imported()
     worker = Worker(control.worker.cfg, control.worker.config_path)
-    assert worker._import_now() == "nothing"
+    worker.submit("import", [])
+    worker.tick()
+    assert worker.status()["last_job"]["result"] == "nothing"
 
 
 def test_the_number_of_clients_is_limited(control):
@@ -512,3 +517,185 @@ def test_a_body_that_is_cut_off_is_refused(control):
             client.shutdown(socket.SHUT_WR)
             assert b" 400 " in client.recv(1000)
         assert control.status()["last_job"] is None
+
+
+def ahead(control, name: str, hours: int) -> Path:
+    """An archive that is newer than everything before."""
+    data = control.box.archive.read_bytes()
+    part = control.box.root / name  # not in the folder before its date is right
+    part.write_bytes(data)
+    os.utime(part, (time.time() + hours * 3600,) * 2)
+    return part.rename(control.box.inbox / name)
+
+
+def stop_import_early(control, monkeypatch, then) -> None:
+    """Stop an import job before its command begins, and do something right after that."""
+    original = Worker._restore
+
+    def restore(worker):
+        if worker._job:
+            worker.stop_job()
+            then()
+        return original(worker)
+
+    control.box.commands.clear()
+    monkeypatch.setattr(Worker, "_restore", restore)
+    assert control.job(action="import")["result"] == "stopped"
+    monkeypatch.setattr(Worker, "_restore", original)
+
+
+def test_an_archive_that_arrives_after_the_stop_is_imported(control, monkeypatch):
+    with control:
+        control.imported()
+        stop_import_early(control, monkeypatch, lambda: ahead(control, "new.zip", 1))
+        control.until(lambda: ["index"] in control.box.commands)
+
+
+def test_a_stop_is_remembered_while_the_folder_is_missing(control, monkeypatch):
+    inbox, away = control.box.inbox, control.box.root / "away"
+    with control:
+        control.imported()
+        control.box.drop("bad.zip", b"PK")
+        control.until(lambda: control.status()["error"] == "archive")
+        stop_import_early(control, monkeypatch, lambda: inbox.rename(away))
+        time.sleep(2.5)
+        away.rename(inbox)
+        control.until(lambda: control.status()["error"] == "stopped")
+        assert ["index"] not in control.box.commands
+
+
+def settle(control, seconds: int) -> None:
+    config = control.box.root / "vkbackup.toml"
+    config.write_text(re.sub(r"settle_s = \d+", f"settle_s = {seconds}", config.read_text()))
+    control.until(lambda: control.worker.cfg.worker.settle_s == seconds)
+
+
+def test_an_import_can_be_stopped_while_its_archive_settles(control):
+    with control:
+        control.imported()
+        settle(control, 600)
+        control.box.commands.clear()
+        ahead(control, "new.zip", 1)
+        assert control.call("POST", "/jobs", {"action": "import"})[0] == 202
+        control.until(lambda: control.status()["state"] == "copying")
+        time.sleep(2.5)
+        assert control.status()["job"]["action"] == "import"
+        assert control.call("POST", "/stop")[0] == 202
+        control.until(lambda: control.status()["error"] == "stopped", seconds=10)
+        assert control.status()["last_job"]["result"] == "stopped"
+    assert not control.box.commands
+
+
+def test_an_import_waits_for_its_archive(control):
+    with control:
+        control.imported()
+        settle(control, 2)
+        ahead(control, "new.zip", 1)
+        assert control.job(action="import")["result"] == "done"
+
+
+def test_a_stop_just_as_an_import_ends(control, monkeypatch):
+    original = Worker._run
+
+    def run(worker, *args, **more):
+        code = original(worker, *args, **more)
+        if args[0] == "index" and worker._job:
+            worker.stop_job()
+        return code
+
+    with control:
+        control.imported()
+        settle(control, 600)  # so that only the job imports them
+        ahead(control, "one.zip", 1)
+        ahead(control, "two.zip", 2)
+        control.box.commands.clear()
+        assert control.call("POST", "/jobs", {"action": "import"})[0] == 202
+        control.until(lambda: control.worker._job_begun)
+        monkeypatch.setattr(Worker, "_run", run)
+        settle(control, 0)
+        control.until(lambda: control.status()["job"] is None)
+        assert control.status()["last_job"]["result"] == "done"  # as it was
+        control.until(lambda: control.status()["error"] == "stopped")  # the second one
+        time.sleep(2)
+        assert control.box.commands.count(["index"]) == 1
+
+
+def test_a_stop_of_another_job_holds_no_archive(control, monkeypatch):
+    slow(monkeypatch)
+    with control:
+        control.imported()
+        assert control.call("POST", "/jobs", {"action": "verify"})[0] == 202
+        control.until(lambda: control.status()["state"] == "verifying")
+        control.box.commands.clear()
+        ahead(control, "new.zip", 1)
+        assert control.call("POST", "/stop")[0] == 202
+        control.until(lambda: ["index"] in control.box.commands)
+
+
+def test_unknown_methods_get_json(control):
+    with control:
+        assert control.call("PUT", "/jobs", {}) == (501, {"error": "bad_request"})
+
+
+def test_a_stopped_archive_that_is_still_copied_stays_stopped(control):
+    with control:
+        control.imported()
+        settle(control, 3)
+        control.box.commands.clear()
+        path = ahead(control, "new.zip", 1)
+        assert control.call("POST", "/jobs", {"action": "import"})[0] == 202
+        control.until(lambda: control.status()["state"] == "copying")
+        assert control.call("POST", "/stop")[0] == 202
+        for _ in range(3):  # it grows
+            time.sleep(1)
+            with path.open("ab") as file:
+                file.write(b"x")
+        time.sleep(4.5)
+        assert control.status()["error"] == "stopped" and not control.box.commands
+        path.unlink()  # another one with the same name, some time later
+        ahead(control, "new.zip", 2)
+        control.until(lambda: ["index"] in control.box.commands)
+
+
+def test_an_import_that_waits_can_be_stopped_during_a_command_by_hand(control):
+    with control:
+        control.imported()
+        settle(control, 600)
+        ahead(control, "new.zip", 1)
+        assert control.call("POST", "/jobs", {"action": "import"})[0] == 202
+        control.until(lambda: control.status()["state"] == "copying")
+        with state_lock(control.box.root / "state", wait_s=10):
+            control.until(lambda: control.status()["state"] == "busy")
+            assert control.call("POST", "/stop")[0] == 202
+            control.until(lambda: control.status()["job"] is None, seconds=10)
+
+
+def test_a_stop_works_if_the_folder_cannot_be_read(control, monkeypatch):
+    slow(monkeypatch)
+    with control:
+        control.imported()
+        assert control.call("POST", "/jobs", {"action": "verify"})[0] == 202
+        control.until(lambda: control.status()["state"] == "verifying")
+
+        def broken(_path):
+            raise PermissionError("no")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "iterdir", broken)
+            assert control.call("POST", "/stop") == (202, {"ok": True})
+        control.until(lambda: control.status()["job"] is None)
+        assert control.status()["last_job"]["result"] == "stopped"
+
+
+def test_a_file_that_disappears_hides_no_other(control, monkeypatch):
+    control.box.drop("gone.zip")
+    control.box.drop("here.zip")
+    original = worker_module.fingerprint
+
+    def fingerprint(path):
+        if path.name == "gone.zip":
+            raise FileNotFoundError(path)
+        return original(path)
+
+    monkeypatch.setattr(worker_module, "fingerprint", fingerprint)
+    assert [path.name for path, _archive in control.worker._archives()] == ["here.zip"]

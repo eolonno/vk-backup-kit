@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from contextlib import AbstractContextManager, closing, nullcontext
+from contextlib import AbstractContextManager, closing, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -134,8 +134,8 @@ class Worker:
         self._job_begun = False
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
         self._imports = 0
-        self._hold = False  # the user stopped an import: leave alone what is there now
-        self._held: set[Fingerprint] = set()
+        #: Archives that were there when the user stopped an import, by name, and since when.
+        self._held: dict[str, tuple[Fingerprint, float]] = {}
         self._holds = False  # one of them is still there
 
     def _use(self, cfg: Config) -> None:
@@ -186,10 +186,11 @@ class Worker:
         return serve(path, self)
 
     def _rest(self, seconds: float) -> None:
-        """Wait, but not if there is a job."""
+        """Wait, but not if there is a new job or a stop."""
         end = time.monotonic() + seconds
         while (left := end - time.monotonic()) > 0:
-            if self.stop.wait(min(left, _JOB_WAIT_S)) or self._job:
+            new = self._job and not self._job_begun
+            if new or self._stop_job.is_set() or self.stop.wait(min(left, _JOB_WAIT_S)):
                 return
 
     def tick(self) -> None:
@@ -198,9 +199,12 @@ class Worker:
         if is_locked(self.cfg.state.dir):  # somebody runs a command by hand
             self._checked = False  # it may change or publish the catalog
             self._write_status("busy")
+            if self._stop_job.is_set():  # an import that waited for its archive
+                self._end_job("stopped")
             return
-        if job := self._begin_job():
-            self._do_job(job)
+        if (job := self._begin_job()) and not self._do_job(job):
+            self._write_status("copying")
+            return
         state, error = self._work()
         if not self.stop.is_set():
             self._write_status(state, error)
@@ -265,9 +269,14 @@ class Worker:
             self._job = {"id": self._job_number, "action": action, "kinds": kinds}
 
     def stop_job(self) -> None:
+        there = {}
+        with suppress(OSError):  # a stop must work without the folder too
+            there = {archive[0]: (archive, self.clock()) for _path, archive in self._archives()}
         with self._lock:
             if not self._job:
                 raise RefusedError("no_job")
+            if self._job["action"] == "import":
+                self._held.update(there)  # or it would begin again at once
             if self._job_begun:
                 self._stop_job.set()
             else:
@@ -275,17 +284,31 @@ class Worker:
 
     def _begin_job(self) -> dict[str, Any] | None:
         with self._lock:
-            self._job_begun = self._job is not None
+            if self._job and not self._job_begun:
+                self._job_begun = True
+                self._job["imports"] = self._imports
+                log_event(log, "job_started", f"job started: {self._job['action']}")
+                if self._job["action"] == "import":  # also what was stopped or given up
+                    self._held = {}
+                    self._pauses.clear()
+                    self._remember(bad=None)
+                    self._checked = False
             return self._job
 
     def _stopping(self) -> bool:
         return self.stop.is_set() or self._stop_job.is_set()
 
-    def _do_job(self, job: dict[str, Any]) -> None:
+    def _do_job(self, job: dict[str, Any]) -> bool:
+        """False if it must go on at the next look."""
         action = job["action"]
-        log_event(log, "job_started", f"job started: {action}", action=action)
         if action == "import":
-            result = self._import_now()
+            state, error = self._work()
+            if self._imports > job["imports"]:
+                result = "done"
+            elif state == "copying" and not self._stopping():
+                return False
+            else:
+                result = "failed" if error else "nothing"
         else:
             state, command = _COMMANDS[action]
             kinds = [f"--kinds={','.join(job['kinds'])}"] if job["kinds"] else []
@@ -293,20 +316,7 @@ class Worker:
             result = _RESULTS.get(code, "failed")
             self._checked = False  # the catalog has changed
         self._end_job(result)
-
-    def _import_now(self) -> str:
-        """Look at the archives at once, also at those that were given up."""
-        self._pauses.clear()
-        self._remember(bad=None)
-        self._held, self._hold, self._checked, before = set(), False, False, self._imports
-        state, error = self._work()
-        if self._imports > before:
-            return "done"
-        if error:
-            return "failed"
-        if state == "copying":  # it is imported as soon as it is complete
-            return "waiting"
-        return "nothing"
+        return True
 
     def _end_job(self, result: str) -> None:
         with self._lock:
@@ -315,8 +325,6 @@ class Worker:
             if result != "done" and self._stopping():
                 result = "stopped"
             job, self._job, self._job_begun = self._job, None, False
-            if job["action"] == "import" and (result == "stopped" or self._stop_job.is_set()):
-                self._hold = True  # or it would begin again at once
             self._stop_job.clear()
             self._last_job = {
                 "id": job["id"],
@@ -449,33 +457,46 @@ class Worker:
             log.warning("an archive is older than the one already imported, so it is not used")
         return False
 
+    def _archives(self) -> list[tuple[Path, Fingerprint]]:
+        archives = []
+        try:
+            paths = list(self.import_dir.iterdir())
+        except FileNotFoundError:
+            return []
+        for path in paths:
+            with suppress(FileNotFoundError):  # it was just removed or renamed
+                if path.suffix.lower() == ".zip" and path.name[0] != "." and path.is_file():
+                    archives.append((path, fingerprint(path)))
+        return archives
+
+    def _is_held(self, archive: Fingerprint) -> bool:
+        """Whether the user stopped its import. Another file with the same name is a new one."""
+        held = self._held.get(archive[0])
+        if held is None:
+            return False
+        if held[0] != archive:
+            if self.clock() - held[1] > self.cfg.worker.settle_s + self.cfg.worker.poll_s:
+                return False
+            self._held[archive[0]] = (archive, self.clock())  # it was still being copied
+        return True
+
     def _newest(self) -> tuple[Path, Fingerprint] | None:
         """The newest archive that was not imported yet, or a bad one if there is no other.
-
-        After the user stopped an import, those that were there wait for the next import job.
 
         Those with a wrong date come last and all of them are imported, so the oldest is first.
         """
         bad = self._bad()
         archives = []
         self._holds = False
-        try:
-            for path in self.import_dir.iterdir():
-                if path.suffix.lower() == ".zip" and path.name[0] != "." and path.is_file():
-                    archive = fingerprint(path)
-                    if not self._is_new(archive):
-                        continue
-                    if self._hold:
-                        self._held.add(archive)
-                    if archive in self._held:
-                        self._holds = True
-                    else:
-                        ahead = _in_future(archive)
-                        order = -archive[2] if ahead else archive[2]
-                        archives.append((archive not in bad, not ahead, order, path, archive))
-        except FileNotFoundError:
-            archives = []
-        self._hold = False
+        for path, archive in self._archives():
+            if not self._is_new(archive):
+                continue
+            if self._is_held(archive):
+                self._holds = True
+                continue
+            ahead = _in_future(archive)
+            order = -archive[2] if ahead else archive[2]
+            archives.append((archive not in bad, not ahead, order, path, archive))
         if not archives:
             return None
         *_order, path, archive = max(archives)
