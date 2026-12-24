@@ -33,6 +33,7 @@ flowchart LR
 | `metadata`, `enrichers` | XMP, EXIF, container tags |
 | `layout` | Templates, sanitizing, planning; pure functions |
 | `derive` | Keeps sidecars, enriched copies and their layout up to date |
+| `publish` | Finished copies of the catalog, and restoring one |
 | `viewer/` | Read-only web viewer: `queries` for the catalog, `media` for files, `server` for HTTP |
 | `logs` | Handlers and redaction |
 

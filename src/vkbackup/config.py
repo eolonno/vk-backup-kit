@@ -126,6 +126,13 @@ class ViewerConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class PublishConfig:
+    path: Path | None = None
+    upload: bool = False
+    remote_path: str = "catalog/catalog.sqlite"
+
+
+@dataclass(frozen=True, slots=True)
 class LoggingConfig:
     level: str = "INFO"
     console: str = "human"
@@ -144,6 +151,7 @@ class Config:
     metadata: MetadataConfig = field(default_factory=MetadataConfig)
     enriched: EnrichedConfig = field(default_factory=EnrichedConfig)
     viewer: ViewerConfig = field(default_factory=ViewerConfig)
+    publish: PublishConfig = field(default_factory=PublishConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     base_dir: Path = field(default_factory=Path.cwd)
 
@@ -327,6 +335,13 @@ def _validate(cfg: Config) -> None:
         )
         _check(not cfg.enriched.id, "enriched.id", "needs enriched.backend to be set as well")
 
+    remote_path = cfg.publish.remote_path
+    _check(
+        re.fullmatch(r"(?!.*(?:^|/)\.{0,2}(?:/|$))[^\\]+", remote_path) is not None,
+        "publish.remote_path",
+        "must be a relative path such as 'catalog/catalog.sqlite'",
+    )
+
     viewer = cfg.viewer
     _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")
     _check(viewer.thumb_cache_mb >= 1, "viewer.thumb_cache_mb", "must be at least 1")
@@ -366,6 +381,9 @@ ENV_KEYS = {
     "VKBACKUP_LOG_LEVEL": ("logging", "level"),
     "VKBACKUP_STORAGE_BACKEND": ("storage", "backend"),
     "VKBACKUP_STORAGE_ID": ("storage", "id"),
+    "VKBACKUP_PUBLISH_PATH": ("publish", "path"),
+    "VKBACKUP_PUBLISH_UPLOAD": ("publish", "upload"),
+    "VKBACKUP_PUBLISH_REMOTE_PATH": ("publish", "remote_path"),
     "VKBACKUP_VIEWER_HOST": ("viewer", "host"),
     "VKBACKUP_VIEWER_PORT": ("viewer", "port"),
     "VKBACKUP_VIEWER_CACHE_DIR": ("viewer", "cache_dir"),

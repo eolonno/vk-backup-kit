@@ -1,0 +1,198 @@
+"""A finished copy of the catalog: for the web app, and in the storage as a backup.
+
+The catalog in the state folder is written during a run. Readers get a copy instead, which is
+always complete and is replaced in one step.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+import shutil
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from vkbackup.catalog import SCHEMA_VERSION, Catalog
+from vkbackup.config import Config
+from vkbackup.errors import ConfigError, StorageError, VkBackupError
+from vkbackup.logs import log_event
+from vkbackup.storage import LocalBackend, StorageBackend, create_backends
+from vkbackup.util import now_iso
+
+log = logging.getLogger("vkbackup.publish")
+
+#: In the catalog while an import runs, so that half of one is never published.
+IMPORT_RUNNING = "import_running"
+_SPARE_BYTES = 64 << 20
+
+
+class PublishError(VkBackupError):
+    """The copy could not be made or stored. The catalog itself is not affected."""
+
+
+def is_enabled(cfg: Config) -> bool:
+    return bool(cfg.publish.path or cfg.publish.upload)
+
+
+def publish(cfg: Config, catalog: Catalog) -> None:
+    """Replace the published copy and, if configured, the one in the storage."""
+    if catalog.get_meta(IMPORT_RUNNING):
+        raise PublishError("the last import did not finish; run `vkbackup index` again")
+    if not catalog.totals()["conversations"]:
+        raise PublishError("the catalog is empty; run `vkbackup index` first")
+    target = cfg.publish.path or cfg.state.dir / "upload.sqlite"
+    own = cfg.state.dir / "catalog.sqlite"
+    if target.resolve() == own.resolve():
+        raise ConfigError("publish.path: must not be the catalog itself")
+    try:
+        upload_id = _new_upload_id(catalog) if cfg.publish.upload else 0
+        with _copy(catalog, target, upload_id) as copy:
+            size = copy.stat().st_size
+            if cfg.publish.path:
+                copy.replace(target)
+                copy = target
+                log_event(log, "published", "catalog published", bytes=size)
+            if cfg.publish.upload:
+                _upload(cfg, catalog, copy, size)
+    except (OSError, sqlite3.Error) as exc:
+        raise PublishError(f"the catalog could not be published: {exc}") from exc
+    except StorageError as exc:
+        raise PublishError(f"the catalog could not be stored: {exc}") from exc
+
+
+@contextmanager
+def _part(target: Path) -> Iterator[Path]:
+    """A temporary file next to ``target``; also removes those of a killed process."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    for old in target.parent.glob(f".{target.name}.*.part*"):
+        old.unlink(missing_ok=True)
+    part = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.part")
+    try:
+        yield part
+    finally:
+        for path in (part, part.with_name(f"{part.name}-journal")):
+            path.unlink(missing_ok=True)
+
+
+@contextmanager
+def _copy(catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
+    """A complete copy next to ``target`` in a single file, without a WAL."""
+    with _part(target) as part:
+        pages, page_size = (
+            catalog.db.execute(f"PRAGMA {name}").fetchone()[0]
+            for name in ("page_count", "page_size")
+        )
+        needed = pages * page_size + _SPARE_BYTES
+        if shutil.disk_usage(target.parent).free < needed:
+            raise PublishError(
+                f"not enough free space in {target.parent} for a copy of the catalog"
+            )
+        part.touch(mode=0o600)  # it has all messages; SQLite would let everyone read it
+        with closing(sqlite3.connect(part)) as db:
+            catalog.db.backup(db)
+            db.execute("PRAGMA journal_mode = DELETE")
+            db.execute(f"PRAGMA application_id = {upload_id}")
+        with part.open("rb") as handle:
+            os.fsync(handle.fileno())
+        yield part
+
+
+# -- the copy in the storage ------------------------------------------------------------
+#
+# Every upload gets a random id. It is in the header of the stored file, where it can be read
+# without a download, and the catalog remembers all ids it was uploaded with. A stored catalog
+# whose id is remembered is an older state of this one, so nothing is lost by replacing it. Any
+# other one, for example from a second computer or from before the state was lost, is kept.
+
+_UPLOAD_ID = "upload_id:"
+_UPLOAD_PENDING = "upload_pending"
+_MAGIC = b"SQLite format 3\0"
+_ID_OFFSET = 68  # "application id" in the header of an SQLite file
+_HEADER_BYTES = 100
+
+
+def _new_upload_id(catalog: Catalog) -> int:
+    upload_id = secrets.randbelow(2**31 - 1) + 1
+    catalog.set_meta(f"{_UPLOAD_ID}{upload_id}", now_iso())
+    catalog.commit()
+    return upload_id
+
+
+def _stored_id(storage: StorageBackend, rel: str) -> int | None:
+    """The id of the stored catalog, 0 if it has none, or None if it is not a catalog."""
+    header = b""
+    with storage.open_range(rel, 0, _HEADER_BYTES) as stream:
+        while len(header) < _HEADER_BYTES and (chunk := stream.read(_HEADER_BYTES - len(header))):
+            header += chunk
+    if len(header) < _HEADER_BYTES or not header.startswith(_MAGIC):
+        return None
+    return int.from_bytes(header[_ID_OFFSET : _ID_OFFSET + 4], "big")
+
+
+def _may_replace(catalog: Catalog, storage: StorageBackend, rel: str) -> bool:
+    found = storage.stat(rel)
+    if found is None:
+        return True
+    upload_id = _stored_id(storage, rel) if found.size >= _HEADER_BYTES else None
+    if upload_id is None:  # not a catalog: only what is left of our own interrupted upload
+        return catalog.get_meta(_UPLOAD_PENDING) is not None
+    return catalog.get_meta(f"{_UPLOAD_ID}{upload_id}") is not None
+
+
+def _upload(cfg: Config, catalog: Catalog, copy: Path, size: int) -> None:
+    """Upload and read back."""
+    storage, rel = create_backends(cfg)[0], cfg.publish.remote_path
+    if not _may_replace(catalog, storage, rel):
+        raise PublishError(
+            f"{rel} in the storage is a catalog that this one does not continue, so it is not"
+            " replaced. To continue that backup, use an empty state.dir and run"
+            " `vkbackup restore-catalog`; to keep both, change publish.remote_path"
+        )
+    if isinstance(storage, LocalBackend):
+        storage.private.add(rel)
+    catalog.set_meta(_UPLOAD_PENDING, "1")
+    catalog.commit()
+    storage.put(copy, rel)
+    catalog.delete_meta(_UPLOAD_PENDING)
+    catalog.commit()
+    log_event(log, "catalog_uploaded", "catalog stored and verified", bytes=size)
+
+
+def restore(cfg: Config) -> None:
+    """Bring the catalog back from the storage into a state folder without one."""
+    target = cfg.state.dir / "catalog.sqlite"
+    if target.exists():
+        raise VkBackupError(f"there is already a catalog in {cfg.state.dir}; it is not replaced")
+    storage, rel = create_backends(cfg)[0], cfg.publish.remote_path
+    if storage.stat(rel) is None:
+        raise VkBackupError(f"there is no catalog at {rel} in the storage")
+    try:
+        with _part(target) as part:
+            part.touch(mode=0o600)
+            storage.download(rel, part)
+            part.chmod(0o600)
+            _check(part)
+            size = part.stat().st_size
+            for suffix in ("-wal", "-shm"):  # leftovers would be applied to the new file
+                target.with_name(target.name + suffix).unlink(missing_ok=True)
+            part.replace(target)
+    except OSError as exc:
+        raise VkBackupError(f"the catalog could not be restored: {exc}") from exc
+    log_event(log, "catalog_restored", "catalog restored from the storage", bytes=size)
+
+
+def _check(path: Path) -> None:
+    try:
+        with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            healthy = db.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+    except sqlite3.Error:
+        version, healthy = 0, False
+    if not healthy or not version:
+        raise VkBackupError("the catalog in the storage is damaged or not a catalog")
+    if version > SCHEMA_VERSION:
+        raise VkBackupError("the catalog in the storage was made by a newer version of vkbackup")

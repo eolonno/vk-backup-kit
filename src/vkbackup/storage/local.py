@@ -22,6 +22,8 @@ class LocalBackend(StorageBackend):
 
     def __init__(self, root: Path) -> None:
         self.root = root.absolute()
+        #: Paths that only the owner may read.
+        self.private: set[str] = set()
 
     @classmethod
     def from_options(cls, options: Options) -> Self:
@@ -47,6 +49,8 @@ class LocalBackend(StorageBackend):
         tmp = target.with_name(f"{_TMP_PREFIX}{uuid.uuid4().hex}.part")
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
+            if rel in self.private:
+                tmp.touch(mode=0o600)
             with tmp.open("wb") as out:
                 shutil.copyfileobj(stream, out, CHUNK)
                 out.flush()

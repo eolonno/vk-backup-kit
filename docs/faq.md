@@ -68,7 +68,8 @@ copies.
 ## Do I need the state folder after the backup?
 
 Keep it. It allows later runs to continue, and it knows which file belongs to which message. The
-sidecars hold the most important facts even without it.
+sidecars hold the most important facts even without it. With `publish.upload = true` a copy of the
+catalog is kept in the storage, and `vkbackup restore-catalog` brings it back.
 
 ## rclone is slow or uses a lot of traffic
 

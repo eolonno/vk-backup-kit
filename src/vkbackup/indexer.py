@@ -10,6 +10,7 @@ from vkbackup.config import Config
 from vkbackup.errors import ExportError
 from vkbackup.export import VkExport, conversation_kind, infer_timezone, open_export
 from vkbackup.logs import log_event
+from vkbackup.publish import IMPORT_RUNNING
 
 log = logging.getLogger("vkbackup.index")
 
@@ -25,6 +26,8 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
                 "this state directory belongs to a different VK account; use another state.dir"
             )
         catalog.set_meta("owner_id", str(owner.user_id))
+        catalog.set_meta(IMPORT_RUNNING, "1")
+        catalog.commit()
 
         guess = infer_timezone(export)
         if guess and guess != cfg.export.timezone:
@@ -46,6 +49,8 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
             catalog.commit()
             if number % cfg.logging.progress_every == 0:
                 log.info("indexed %d chats", number)
+    catalog.delete_meta(IMPORT_RUNNING)
+    catalog.commit()
     totals = catalog.totals()
     if undated:
         log.warning("%d messages have a date that could not be read", undated)

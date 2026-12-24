@@ -286,6 +286,9 @@ class Catalog:
         row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
 
+    def delete_meta(self, key: str) -> None:
+        self.db.execute("DELETE FROM meta WHERE key = ?", (key,))
+
     def start_run(self, run_id: str, command: str, params: dict[str, Any]) -> None:
         self.db.execute(
             "INSERT INTO runs VALUES(?, ?, ?, NULL, 'running', ?)",

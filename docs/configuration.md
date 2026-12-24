@@ -207,6 +207,27 @@ Used by `vkbackup serve`. See [the viewer](viewer.md).
 | `basic_auth_user` | none | Ask for this user name; needs a password as well |
 | `basic_auth_password` | none | Better set through `VKBACKUP_VIEWER_PASSWORD` |
 
+## `[publish]`
+
+The catalog in the state folder is written while a command runs. Other programs, such as the
+[web app](web.md), are better off with a finished copy.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `path` | none | File for the copy. It is replaced in one step after every command that changes the catalog |
+| `upload` | `false` | Also keep a copy in the storage |
+| `remote_path` | `"catalog/catalog.sqlite"` | Path of that copy in the storage |
+
+The first import is published when it is complete. `vkbackup publish` makes the copies at any other
+time.
+
+If you lose the state folder, `vkbackup restore-catalog` brings the catalog back from the storage into
+an empty one. A catalog in the storage is only replaced by a later state of itself. Any other one, for
+example from a second computer, is left alone, and the command reports an error. Do not run two
+computers with the same `remote_path` at the same time.
+
+The copy has the same private data as the catalog: messages, names and links.
+
 ## `[logging]`
 
 | Key | Default | Meaning |
@@ -236,6 +257,9 @@ They take precedence over the file.
 | `VKBACKUP_STORAGE_ID` | `storage.id` |
 | `VKBACKUP_STORAGE_PATH` | the `path` option, if the storage backend is `local` |
 | `VKBACKUP_RCLONE_REMOTE` | the `remote` option, if the storage backend is `rclone` |
+| `VKBACKUP_PUBLISH_PATH` | `publish.path` |
+| `VKBACKUP_PUBLISH_UPLOAD` | `publish.upload` |
+| `VKBACKUP_PUBLISH_REMOTE_PATH` | `publish.remote_path` |
 | `VKBACKUP_VIEWER_HOST`, `VKBACKUP_VIEWER_PORT` | `viewer.host`, `viewer.port` |
 | `VKBACKUP_VIEWER_CACHE_DIR` | `viewer.cache_dir` |
 | `VKBACKUP_VIEWER_THUMB_CACHE_MB` | `viewer.thumb_cache_mb` |

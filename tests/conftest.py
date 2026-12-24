@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 import stat
 import sys
 from collections.abc import Callable, Iterator
@@ -15,7 +16,7 @@ from PIL import Image
 
 from tests import fake_export as fx
 from tests.fake_export import Msg
-from vkbackup import logs
+from vkbackup import cli, logs
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config, build_config
 
@@ -164,3 +165,94 @@ def fake_rclone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRclone:
     monkeypatch.setenv("FAKE_RCLONE_ROOT", str(fake.root))
     monkeypatch.setenv("FAKE_RCLONE_LOG", str(fake.log))
     return fake
+
+
+# -- whole runs of the command line ------------------------------------------------------
+
+A = f"{CDN}/a.jpg?size=1&sign=SIGNA"
+B = f"{CDN}/b.jpg?size=1&sign=SIGNB"
+C = f"{CDN}/a-again.jpg?size=1&sign=SIGNC"
+VOICE = "https://psv4.userapi.com/c1/voice.ogg?extra=SIGNV"
+
+CONFIG = """
+[export]
+path = "Archive.zip"
+[scope]
+{scope}
+[fetch]
+interval_s = 0
+jitter_s = 0
+per_host_interval_s = 0
+base_backoff_s = 0
+breaker_errors = 4
+[fetch.session]
+interval_s = 0
+jitter_s = 0
+cookies_file = "cookies.txt"
+[storage]
+backend = "{backend}"
+[storage.options]
+{options}
+[enriched]
+enabled = true
+template = "{template}"
+[logging]
+console = "plain"
+metrics_file = "metrics.json"
+"""
+
+
+class Project:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.store = root / "backup"
+        self.configure()
+
+    def configure(
+        self,
+        template="{chat_group}/{sha256}.{ext}",
+        backend="local",
+        options='path = "backup"',
+        scope="",
+    ) -> None:
+        text = CONFIG
+        for key, value in {
+            "template": template, "backend": backend, "options": options, "scope": scope,
+        }.items():  # fmt: skip
+            text = text.replace(f"{{{key}}}", value, 1)
+        (self.root / "vkbackup.toml").write_text(text)
+
+    def run(self, *args: str) -> int:
+        return cli.main(["-c", str(self.root / "vkbackup.toml"), *args])
+
+    def files(self, folder: str = "") -> list[str]:
+        base = self.store / folder
+        return sorted(p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file())
+
+    def sql(self, query: str) -> list[tuple]:
+        db = sqlite3.connect(self.root / "state" / "catalog.sqlite")
+        try:
+            return db.execute(query).fetchall()
+        finally:
+            db.close()
+
+    def statuses(self) -> dict[str, int]:
+        return dict(self.sql("SELECT status, COUNT(*) FROM results GROUP BY status"))
+
+    @property
+    def metrics(self) -> dict:
+        return json.loads((self.root / "metrics.json").read_text())
+
+
+@pytest.fixture
+def project(archive, tmp_path) -> Project:
+    return Project(tmp_path)
+
+
+@pytest.fixture
+def media(web):
+    web.add(A, jpeg("red"))
+    web.add(B, jpeg("blue"))
+    web.add(C, jpeg("red"))  # the same picture under another link
+    web.add(VOICE, b"OggS" + b"\0" * 60)
+    return web
