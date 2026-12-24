@@ -100,6 +100,9 @@ The viewer shows your chats with photos, voice messages and videos in place, and
 messages. It never changes anything. It is meant for your own computer or home network, not for the
 open internet. A Docker setup and all options are in [the viewer guide](docs/viewer.md).
 
+There is also a larger [web app](docs/web.md) with statistics, a gallery and a dark theme. It runs on
+Bun.
+
 ## Commands
 
 | Command | What it does |
@@ -153,7 +156,7 @@ enriched copies by chat and year. All settings are in the
 ## More
 
 - [Configuration reference](docs/configuration.md)
-- [The viewer](docs/viewer.md)
+- [The viewer](docs/viewer.md) and [the web app](docs/web.md)
 - [Architecture](docs/architecture.md)
 - [Writing plugins](docs/extending.md)
 - [FAQ and troubleshooting](docs/faq.md)

@@ -15,6 +15,8 @@ All notable changes are listed here. The format follows
 - `open_range` for storage backends, with a default for existing plugins.
 - Dockerfile and a compose example for the viewer.
 - Environment variables for the storage backend and the viewer.
+- `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
+  [docs/web.md](docs/web.md).
 
 ## [0.1.0] - 2026-12-23
 

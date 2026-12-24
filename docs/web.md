@@ -1,0 +1,82 @@
+# The web app
+
+A site for browsing your backup: chats with their photos, voice messages and videos, a gallery per
+chat, search in all messages, and statistics. It lives in [`web/`](../web) and runs on
+[Bun](https://bun.sh). It only reads; nothing can be changed or sent from it.
+
+[`vkbackup serve`](viewer.md) is the smaller alternative that needs nothing but Python.
+
+> **Anyone who can open the site can read your messages.** Keep it on your own computer, your home
+> network or a VPN. Do not publish it on the internet, not even with the built-in login.
+
+## Before the first start
+
+The app needs the catalog that `vkbackup index` writes, with message texts for the search. If the
+site says that the catalog is too old, run `vkbackup index` once.
+
+## Run it
+
+With Docker, from the root of the repository:
+
+```bash
+VKBACKUP_STATE=/path/to/state VKBACKUP_BACKUP=/path/to/backup \
+    docker compose -f deploy/compose.web.yaml up -d --build
+```
+
+Without Docker:
+
+```bash
+cd web
+bun install && bun run build
+HOST=127.0.0.1 PORT=8080 \
+VKBACKUP_CATALOG=/path/to/state/catalog.sqlite VKBACKUP_LOCAL_ROOT=/path/to/backup \
+    bun run start
+```
+
+Then open <http://127.0.0.1:8080/>. Set `HOST` as shown: without it the server listens on all
+network interfaces.
+
+## Settings
+
+All settings are environment variables. Empty ones count as not set.
+
+| Variable                                           | Default                                 | Meaning                                               |
+| -------------------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
+| `VKBACKUP_CATALOG`                                 | `../state/catalog.sqlite`               | The catalog                                           |
+| `VKBACKUP_STORAGE_BACKEND`                         | `local`                                 | `local` or `rclone`                                   |
+| `VKBACKUP_LOCAL_ROOT`                              |                                         | Backup folder, for `local`                            |
+| `VKBACKUP_RCLONE_REMOTE`                           |                                         | For `rclone`, such as `store:Backups/VK`              |
+| `VKBACKUP_RCLONE_BIN`                              | `rclone`                                | The rclone program                                    |
+| `VKBACKUP_CACHE_DIR`                               | a temporary folder                      | Thumbnails                                            |
+| `VKBACKUP_THUMB_CACHE_MB`                          | `500`                                   | Size limit of the thumbnails                          |
+| `VKBACKUP_TIMEZONE`                                | `UTC+03:00`                             | For all times, such as `Europe/Berlin`                |
+| `VKBACKUP_PREFER_ENRICHED`                         | `true`                                  | Show the copies with added metadata, if there are any |
+| `VKBACKUP_VIEWER_USER`, `VKBACKUP_VIEWER_PASSWORD` |                                         | Asks for a login. Set both or neither                 |
+| `LOG_LEVEL`                                        | `info`                                  | `debug`, `info`, `warn`, `error` or `silent`          |
+| `HOST`, `PORT`                                     | `0.0.0.0`, `3000` (`8080` in the image) | Address of the server                                 |
+
+rclone reads its own variables, such as `RCLONE_CONFIG` or `RCLONE_CONFIG_STORE_TYPE`.
+
+In the image, `VKBACKUP_CATALOG_REMOTE` (such as `store:Backups/VK/catalog.sqlite`) downloads the
+catalog at every start if the remote one is newer. It needs a writable `/data`. If the download
+fails, the last catalog is used.
+
+## Good to know
+
+- After a start or a new catalog, the counts are read once. With a million messages this takes
+  about six seconds.
+- Thumbnails are made when they are first seen. From a slow remote, the first look at a gallery takes
+  a while.
+- The built-in login is HTTP Basic. Without HTTPS the password can be read on the network.
+- `GET /healthz` answers without a login, for health checks.
+- The JSON API under `/api/v1/` has the same data as the pages, and the same login.
+
+## Keyboard
+
+| Key                  |                           |
+| -------------------- | ------------------------- |
+| `Ctrl K` or `Cmd K`  | Jump to a chat or page    |
+| `/`                  | Search                    |
+| Arrow keys, `j`, `k` | Next and previous picture |
+| `+`, `-`, `0`        | Zoom                      |
+| `Esc`                | Close                     |
