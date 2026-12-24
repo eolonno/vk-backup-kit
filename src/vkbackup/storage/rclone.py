@@ -157,7 +157,9 @@ class RcloneBackend(StorageBackend):
         text = stderr.decode(errors="replace")
         # rclone may repeat the remote, and options inside its name can hold a password.
         if inline := re.match(r":?[^:,/]+,(.+):", self.remote):
-            text = text.replace(inline[1], "[options hidden]")
+            # rclone may print the name in quotes, with a backslash before each " and \.
+            for form in (json.dumps(inline[1], ensure_ascii=False)[1:-1], inline[1]):
+                text = text.replace(form, "[options hidden]")
         lines = text.strip().splitlines()
         reason = redact(lines[-1])[-300:] if lines else "no error output"
         return StorageError(f"rclone {action} failed (exit {code}): {reason}")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import shutil
 import time
@@ -325,3 +326,12 @@ def test_rclone_asks_the_remote_for_the_range_only(fake_rclone, source):
     with backend.open_range("x", 1, 3) as stream:
         assert stream.read() == b"ell"
     assert fake_rclone.calls()[-1] == ["cat", "--offset", "1", "--count", "3", "fake:store/x"]
+
+
+@pytest.mark.parametrize("password", ['"HUNTER2"', "'a\\\\HUNTER2'", '"a""HUNTER2"'])
+def test_an_error_of_rclone_hides_options_that_it_escapes(password):
+    remote = f"nc,pass={password}:vk"
+    for shown in (json.dumps(remote + "/x"), remote + "/x"):
+        stderr = f"CRITICAL: Failed to create file system for {shown}: refused"
+        message = str(RcloneBackend(remote)._error("lsjson", 1, stderr.encode()))
+        assert "HUNTER2" not in message and "refused" in message

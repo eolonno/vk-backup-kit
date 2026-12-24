@@ -122,7 +122,9 @@ If a storage lost its files, run `vkbackup verify`, `vkbackup verify --requeue` 
 this order. If they stop because the storage is not known, set `id` to its name in the list first.
 
 The options inside a remote name such as `nc,pass=...:VK`, and the path after them, are not shown,
-because they can hold a password. Put them into the rclone configuration instead.
+because they can hold a password. Put them into the rclone configuration instead. A hidden name cannot
+be copied from the list: `id` must then be `rclone:` and the whole old remote, with a `/` at the end if
+it has a path.
 
 ### Options for `local`
 
