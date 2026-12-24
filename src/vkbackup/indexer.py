@@ -59,7 +59,7 @@ def imported_exports(catalog: Catalog) -> list[Fingerprint]:
     try:
         items = json.loads(catalog.get_meta(EXPORTS) or "[]")
         return [(str(name), int(size), int(changed)) for name, size, changed in items]
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return []
 
 

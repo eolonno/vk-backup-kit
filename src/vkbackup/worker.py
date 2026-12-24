@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from vkbackup.catalog import Catalog
-from vkbackup.config import Config
+from vkbackup.config import Config, load_config
 from vkbackup.errors import BadExportError, ConfigError, VkBackupError
 from vkbackup.export import Fingerprint, fingerprint
 from vkbackup.indexer import LAST_EXPORT, imported_exports
@@ -82,16 +82,10 @@ class Worker:
         clock: Callable[[], float] = time.monotonic,
         stop: threading.Event | None = None,
     ) -> None:
-        if cfg.worker.import_dir is None:
-            raise ConfigError("worker.import_dir: not set (config file or VKBACKUP_IMPORT_DIR)")
-        if cfg.publish.path is None:
-            raise ConfigError("publish.path: not set, so the web app would not see any import")
+        self._use(cfg)
         cfg.state.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.cfg = cfg
         self.config_path = config_path
-        self.import_dir = cfg.worker.import_dir
         self.catalog = cfg.state.dir / "catalog.sqlite"
-        self.published = cfg.publish.path
         self.clock = clock
         self.stop = stop or threading.Event()
         self._memory_path = cfg.state.dir / "worker.json"
@@ -104,9 +98,27 @@ class Worker:
         self._imported: Fingerprint | None = None  # as the catalog says
         self._used: set[Fingerprint] = set()  # all that were imported
         self._ignored: set[Fingerprint] = set()  # too old, and reported
-        self._other_settings = False  # the commands publish to another place than this worker
         self._exists = self._unreadable = self._unfinished = False
         self._status_failed = False
+
+    def _use(self, cfg: Config) -> None:
+        if cfg.worker.import_dir is None:
+            raise ConfigError("worker.import_dir: not set (config file or VKBACKUP_IMPORT_DIR)")
+        if cfg.publish.path is None:
+            raise ConfigError("publish.path: not set, so the web app would not see any import")
+        self.cfg, self.import_dir, self.published = cfg, cfg.worker.import_dir, cfg.publish.path
+
+    def _reload(self) -> None:
+        """The commands read the settings each time, so the worker must not use older ones."""
+        cfg = load_config(self.config_path)
+        if cfg == self.cfg:
+            return
+        if cfg.state.dir != self.cfg.state.dir:
+            raise ConfigError("state.dir: changed; restart the worker to use it")
+        self._use(cfg)
+        self._checked = False
+        self._pauses.clear()
+        log.info("the settings have changed")
 
     # -- main loop ----------------------------------------------------------------------
 
@@ -124,6 +136,7 @@ class Worker:
 
     def tick(self) -> None:
         """One look at everything. Returns when there is nothing left to do."""
+        self._reload()
         if is_locked(self.cfg.state.dir):  # somebody runs a command by hand
             self._checked = False  # it may change or publish the catalog
             self._write_status("busy")
@@ -143,10 +156,8 @@ class Worker:
             self._look()
             if not self._exists:
                 self._remember(bad=None)  # it may be right for a new catalog
-            outdated = self._is_outdated()
-            if outdated and not self._other_settings:
+            if self._is_outdated():
                 self._remember(publish=True)
-            self._other_settings = self._other_settings and outdated
             self._checked, self._checked_at = True, self.clock()
         published = self._publish()
         if self._unreadable:
@@ -218,11 +229,12 @@ class Worker:
             if not self.stop.is_set():
                 self._pause("publish")
             return False
+        if self._is_outdated():  # such as a command by hand that began and died in between
+            log.warning("a copy of the catalog is not up to date after publishing")
+            self._pause("publish")
+            return False
         self._pauses.pop("publish", None)
         self._remember(publish=False)
-        self._other_settings = not self._unreadable and self._is_outdated()
-        if self._other_settings:
-            log.warning("the settings seem to have changed; restart the worker to use them")
         return True
 
     # -- importing ----------------------------------------------------------------------
@@ -237,7 +249,7 @@ class Worker:
             self._seen = None
             return resting
         path, archive = found
-        if self._memory.get("bad") == list(archive):
+        if archive in self._bad():
             return "failed", "archive"
         if self._seen is None or self._seen[0] != archive:
             self._seen = (archive, self.clock())
@@ -253,7 +265,7 @@ class Worker:
         self._look()
         if code == BadExportError.exit_code:
             self._checked = False  # some chats may be new, and not stored yet
-            self._remember(bad=archive)
+            self._remember(bad=[*self._bad(), archive])
             return "failed", "archive"
         # It may be fine although something after it failed, such as the upload.
         if code != 0 and self._imported != archive:
@@ -267,7 +279,8 @@ class Worker:
         if archive in self._used:
             return False
         # Without those from the future, because every other one would look old.
-        if archive[2] > max((used[2] for used in self._used if not _in_future(used)), default=0):
+        dates = [used[2] for used in self._used if not _in_future(used)]
+        if not dates or archive[2] > max(dates):
             return True
         if archive not in self._ignored:
             self._ignored.add(archive)
@@ -275,20 +288,31 @@ class Worker:
         return False
 
     def _newest(self) -> tuple[Path, Fingerprint] | None:
-        """The newest archive that was not imported yet. Those with a wrong date come last."""
+        """The newest archive that was not imported yet, or a bad one if there is no other.
+
+        Those with a wrong date come last and all of them are imported, so the oldest is first.
+        """
+        bad = self._bad()
         archives = []
         try:
             for path in self.import_dir.iterdir():
                 if path.suffix.lower() == ".zip" and path.name[0] != "." and path.is_file():
                     archive = fingerprint(path)
                     if self._is_new(archive):
-                        archives.append((not _in_future(archive), archive[2], path, archive))
+                        ahead = _in_future(archive)
+                        order = -archive[2] if ahead else archive[2]
+                        archives.append((archive not in bad, not ahead, order, path, archive))
         except FileNotFoundError:
             return None
         if not archives:
             return None
         *_order, path, archive = max(archives)
         return path, archive
+
+    def _bad(self) -> list[Fingerprint]:
+        """Archives that cannot be read, so trying again is useless."""
+        items = self._memory.get("bad")
+        return [tuple(item) for item in items if isinstance(item, list | tuple)] if items else []
 
     def _read_memory(self) -> dict[str, Any]:
         try:
@@ -299,7 +323,7 @@ class Worker:
 
     def _remember(self, **values: Any) -> None:
         for key, value in values.items():
-            self._memory[key] = list(value) if isinstance(value, tuple) else value
+            self._memory[key] = value
         write_json_atomic(self._memory_path, self._memory)
 
     # -- commands -----------------------------------------------------------------------

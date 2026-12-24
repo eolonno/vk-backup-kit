@@ -20,7 +20,7 @@ from tests.conftest import Project, damage
 from tests.fake_export import Msg
 from vkbackup.catalog import Catalog
 from vkbackup.config import load_config
-from vkbackup.errors import StorageError
+from vkbackup.errors import ConfigError, StorageError
 from vkbackup.export import fingerprint
 from vkbackup.fetcher import Fetcher
 from vkbackup.locking import state_lock
@@ -651,15 +651,14 @@ def test_a_bad_archive_is_not_tried_again_after_a_restart(box):
 
 
 @pytest.mark.parametrize(
-    ("old", "new"),
+    ("old", "new", "times"),
     [
-        ("upload = true", 'upload = true\nremote_path = "b.sqlite"'),
-        ("upload = true", "upload = false"),
-        ('path = "out/catalog.sqlite"', 'path = "out/other.sqlite"'),
+        ("upload = true", 'upload = true\nremote_path = "b.sqlite"', 1),
+        ("upload = true", "upload = false", 0),
+        ('path = "out/catalog.sqlite"', 'path = "out/other.sqlite"', 1),
     ],
 )
-def test_changed_settings_do_not_publish_again_and_again(box, old, new, capfd):
-    """The commands read the file again, the running worker does not."""
+def test_changed_settings_are_used_without_a_restart(box, old, new, times):
     use_upload(box)
     box.drop()
     box.tick()
@@ -668,15 +667,16 @@ def test_changed_settings_do_not_publish_again_and_again(box, old, new, capfd):
     text = path.read_text()
     assert old in text
     path.write_text(text.replace(old, new))
-    assert box.project.run("verify") == 0
     box.commands.clear()
     for _ in range(20):
         box.tick(301)
-    assert box.commands == [["publish"]]
-    assert capfd.readouterr().err.count("restart the worker") == 1
-    path.write_text(text)  # the old settings are back, so it can help again
-    assert box.project.run("publish") == 0
-    box.tick(301)
+    assert box.commands == [["publish"]] * times and box.status["state"] == "idle"
+    assert (box.project.store / "b.sqlite").exists() == ("b.sqlite" in new)
+    assert (box.root / "out" / "other.sqlite").exists() == ("other" in new)
+    path.write_text(text)
+    for _ in range(20):
+        box.tick(301)
+    assert len(box.commands) <= times + 1 and box.status["state"] == "idle"
     with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
         db.execute("DELETE FROM meta WHERE key = 'uploaded'")
         db.commit()
@@ -684,6 +684,112 @@ def test_changed_settings_do_not_publish_again_and_again(box, old, new, capfd):
     box.tick(301)
     box.tick(301)
     assert box.commands == [["publish"]]
+
+
+@pytest.mark.parametrize("text", ["not toml", '[state]\ndir = "elsewhere"\n'])
+def test_settings_that_cannot_be_used_change_nothing(box, text):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    path = box.root / "vkbackup.toml"
+    good = path.read_text()
+    path.write_text(good + text if "state" in text else text)
+    box.commands.clear()
+    with pytest.raises(ConfigError):
+        box.tick(301)
+    assert not box.commands
+    path.write_text(good)
+    box.tick(301)
+    assert box.status["state"] == "idle"
+
+
+def test_corrected_settings_are_tried_at_once(box):
+    """Not after the pause that the wrong ones have caused."""
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    path = box.root / "vkbackup.toml"
+    good = path.read_text()
+    (box.root / "file").write_bytes(b"not a folder")
+    path.write_text(good.replace("out/catalog.sqlite", "file/catalog.sqlite"))
+    for _ in range(8):
+        box.tick(301)
+    assert box.status["error"] == "publish"
+    path.write_text(good.replace("out/catalog.sqlite", "out/other.sqlite"))
+    box.commands.clear()
+    box.tick(1)
+    assert box.commands == [["publish"]] and box.status["state"] == "idle"
+
+
+def test_a_copy_that_is_wrong_after_publishing_is_made_again(box, monkeypatch):
+    """For example because a command by hand began and died right after it."""
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    box.worker._remember(publish=True)
+    box.commands.clear()
+    original = Worker._run
+
+    def run(worker, *args, **more):
+        code = original(worker, *args, **more)
+        if len(box.commands) < 3:
+            with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+                db.execute("DELETE FROM meta WHERE key = 'uploaded'")
+                db.commit()
+        return code
+
+    monkeypatch.setattr(Worker, "_run", run)
+    box.tick(1)
+    assert box.commands == [["publish"]] and box.status["error"] == "publish"
+    box.tick(1)
+    assert len(box.commands) == 1  # with growing pauses
+    for _ in range(10):
+        box.tick(61)
+    assert len(box.commands) == 3 and box.status["state"] == "idle"
+
+
+@pytest.mark.parametrize("changed", [0, -5])
+def test_an_archive_without_a_date_is_imported(box, changed):
+    """Some programs set the date to 1970."""
+    os.utime(box.drop(), (changed, changed))
+    box.tick()
+    box.tick(31)
+    assert box.commands == [["index"]] and box.status["state"] == "idle"
+
+
+@pytest.mark.parametrize("ahead", [True, False])
+def test_bad_archives_do_not_block_a_good_one(box, ahead):
+    """Each bad one is tried once, also after a restart."""
+    base = time.time() + (3600 if ahead else -3600)
+    names = ("bad1.zip", "good.zip", "bad2.zip")
+    for number, name in enumerate(names):
+        data = None if name == "good.zip" else b"PK not a zip" + b" " * number
+        os.utime(box.drop(name, data), (base + number * 60,) * 2)
+    for _ in range(8):
+        box.tick(31)
+    tried = len(box.commands)
+    assert box.status["counts"]["messages"] == 6 and tried <= 3
+    box.worker = box.new_worker()
+    for _ in range(4):
+        box.tick(301)
+    assert len(box.commands) == tried
+
+
+def test_archives_dated_ahead_are_imported_oldest_first(box):
+    for hours in (2, 1):
+        os.utime(
+            box.drop(f"{hours}.zip", box.archive.read_bytes() + b" " * hours),
+            (time.time() + hours * 3600,) * 2,
+        )
+    for _ in range(6):
+        box.tick(31)
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        used = json.loads(db.execute("SELECT value FROM meta WHERE key = 'exports'").fetchone()[0])
+    assert [item[0] for item in used] == [
+        fingerprint(box.inbox / name)[0] for name in ("1.zip", "2.zip")
+    ]
 
 
 def test_a_failing_publish_is_not_tried_at_every_look(box):
