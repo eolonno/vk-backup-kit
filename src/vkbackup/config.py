@@ -209,7 +209,10 @@ def _type_name(value: object) -> str:
 
 def _expect(ok: bool, where: str, wanted: str, value: object) -> None:
     if not ok:
-        raise ConfigError(f"{where}: expected {wanted}, got {_type_name(value)} ({value!r})")
+        # Tables, arrays and what stands in their place can hold a password.
+        secret = "password" in where or wanted == "a table" or isinstance(value, dict | list)
+        shown = "" if secret else f" ({value!r})"
+        raise ConfigError(f"{where}: expected {wanted}, got {_type_name(value)}{shown}")
 
 
 def _convert(tp: Any, value: Any, where: str, base: Path) -> Any:
@@ -352,6 +355,7 @@ def _validate(cfg: Config) -> None:
     )
 
     _check(cfg.worker.poll_s >= 1, "worker.poll_s", "must be at least 1")
+    _check(cfg.worker.poll_s <= 86400, "worker.poll_s", "must be at most 86400")
     _check(cfg.worker.settle_s >= 0, "worker.settle_s", "must not be negative")
 
     viewer = cfg.viewer

@@ -42,7 +42,9 @@ class Options:
         if value is None:
             raise ConfigError(f"{self._where}.{key}: required")
         if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-            raise ConfigError(f"{self._where}.{key}: expected {kind.__name__}, got {value!r}")
+            raise ConfigError(
+                f"{self._where}.{key}: expected {kind.__name__}, got {type(value).__name__}"
+            )
         return value
 
     def string(self, key: str, default: str | None = None) -> str:

@@ -13,12 +13,12 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
 from vkbackup import __version__, progress
-from vkbackup.catalog import Catalog, is_damage
+from vkbackup.catalog import Catalog, describe
 from vkbackup.config import DEFAULT_CONFIG_NAME, Config, config_template, load_config
 from vkbackup.derive import Deriver
 from vkbackup.doctor import guess_timezone, run_checks
@@ -28,7 +28,7 @@ from vkbackup.indexer import index_export
 from vkbackup.locking import state_lock
 from vkbackup.logs import close_logging, log_event, redact, setup_logging
 from vkbackup.models import CATEGORIES, AttachmentRef
-from vkbackup.publish import is_enabled, publish, restore
+from vkbackup.publish import damage_message, explain, is_enabled, publish, published_copy, restore
 from vkbackup.report import chat_summary, plan_text, report_text, status_text
 from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.session import add_cookies, check_login, load_cookies
@@ -58,11 +58,17 @@ exit codes:
 # -- run bookkeeping --------------------------------------------------------------------
 
 
+_SMALLEST_CATALOG = 512  # one page; SQLite takes some shorter files for a new, empty catalog
+
+
 @contextmanager
 def _catalog(cfg: Config, *, must_exist: bool = True) -> Iterator[Catalog]:
     path = cfg.state.dir / "catalog.sqlite"
     if must_exist and not path.exists():
         raise VkBackupError("no catalog yet; run `vkbackup index` first")
+    cut_off = path.exists() and path.stat().st_size < _SMALLEST_CATALOG
+    if cut_off and published_copy(cfg):
+        raise VkBackupError(damage_message(cfg))  # a new catalog would replace the good copy
     catalog = Catalog(path)
     try:
         yield catalog
@@ -101,22 +107,41 @@ def _tracked(
             status, code = "interrupted", 2
             raise
         finally:
-            catalog.db.rollback()
-            catalog.finish_run(run_id, status)
+            recorded = True
+            try:
+                catalog.db.rollback()
+                catalog.finish_run(run_id, status)
+            except sqlite3.Error as exc:  # must not hide how the run ended
+                log.error("%s", explain(cfg, exc))
+                recorded = False
+                with suppress(sqlite3.Error):
+                    catalog.db.rollback()  # publishing would wait for an open transaction
+            if not recorded:
+                status, code = f"{status}, but not recorded in the catalog", code or 1
             metrics.update(
                 finished_at=now_iso(),
                 duration_s=round(time.monotonic() - started, 1),
                 status=status,
                 exit_code=code,
             )
-            write_json_atomic(cfg.state.dir / "runs" / f"{run_id}.json", metrics)
-            if cfg.logging.metrics_file:
-                write_json_atomic(cfg.logging.metrics_file, metrics)
+            written: list[Path] = []
+            for target in (cfg.state.dir / "runs" / f"{run_id}.json", cfg.logging.metrics_file):
+                try:
+                    if target:
+                        write_json_atomic(target, metrics)
+                        written.append(target)
+                except OSError as exc:  # such as a full disk
+                    log.error("cannot write the metrics: %s", exc)
+                    recorded, code = False, code or 1
+                    metrics.update(status=f"{status}, but not all metrics", exit_code=code)
+                    for earlier in written:
+                        with suppress(OSError):
+                            write_json_atomic(earlier, metrics)
             try:
                 published = _publish_after(cfg, catalog)
             finally:
                 progress.finish()
-        return code if published else code or 1
+        return code if published and recorded else code or 1
 
 
 def _publish_after(cfg: Config, catalog: Catalog) -> bool:
@@ -126,8 +151,11 @@ def _publish_after(cfg: Config, catalog: Catalog) -> bool:
     try:
         if catalog.totals()["conversations"]:
             publish(cfg, catalog)
-    except (VkBackupError, sqlite3.Error) as exc:
+    except VkBackupError as exc:
         log.error("%s", exc)
+        return False
+    except sqlite3.Error as exc:
+        log.error("%s", explain(cfg, exc))
         return False
     return True
 
@@ -275,20 +303,26 @@ def cmd_fetch(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
             elapsed = time.monotonic() - started
             http = {name: c.metrics.as_dict() for name, c in clients.items()}
             requests = sum(h["requests"] for h in http.values())
+            remaining: int | None = None
+            try:
+                remaining = len(catalog.queue(cfg.scope, session=args.session, kinds=args.kinds))
+            except sqlite3.Error as exc:  # must not hide how the run ended
+                log.error("%s", explain(cfg, exc))
             metrics.update(
                 fetcher.stats.as_dict(),
                 http=http,
                 requests_per_minute=round(requests / elapsed * 60, 1) if elapsed else 0,
-                remaining=len(catalog.queue(cfg.scope, session=args.session, kinds=args.kinds)),
+                remaining=remaining,
             )
             counts = ", ".join(f"{n} {s}" for s, n in metrics["by_status"].items())
+            left = "?" if remaining is None else remaining
             log_event(
                 log,
                 "fetch_summary",
-                f"fetch: {counts or 'nothing to do'}; {metrics['remaining']} items remaining",
+                f"fetch: {counts or 'nothing to do'}; {left} items remaining",
                 **{k: metrics[k] for k in ("by_status", "remaining", "bytes_downloaded")},
             )
-        return 1 if fetcher.stats.derived["errors"] else 0
+        return 1 if fetcher.stats.derived["errors"] or remaining is None else 0
 
     params = {
         "limit": args.limit, "max_minutes": args.max_minutes, "session": args.session,
@@ -528,6 +562,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    cfg: Config | None = None
     try:
         if args.command == "init":
             return cmd_init(args)
@@ -556,8 +591,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("vkbackup: interrupted; progress is saved", file=sys.stderr)
         return 2
     except sqlite3.Error as exc:
-        problem = "is damaged" if is_damage(exc) else "cannot be used now"
-        print(f"vkbackup: the catalog {problem}: {exc}", file=sys.stderr)
+        problem = explain(cfg, exc) if cfg else describe(exc)
+        print(f"vkbackup: {problem}", file=sys.stderr)
         return 1
     except BrokenPipeError:  # for example `vkbackup report | head`
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

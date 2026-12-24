@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from collections.abc import Callable
 from itertools import groupby
 
 from vkbackup import progress
@@ -11,6 +13,7 @@ from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.errors import BadExportError
 from vkbackup.export import (
+    Fingerprint,
     VkExport,
     conversation_kind,
     fingerprint,
@@ -24,14 +27,35 @@ log = logging.getLogger("vkbackup.index")
 
 #: In the catalog: which archive was imported last.
 LAST_EXPORT = "last_export"
+#: And all of them, so that the worker imports each one only once.
+EXPORTS = "exports"
+_REMEMBERED = 1000
+#: Chats that came from a damaged or unfinished archive, and its date.
+#: An older archive only adds to them.
+PARTIAL = "partial"
+_CLOCK_NS = 300 * 10**9
 
 
 def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
     """Idempotent: running it again (also with a newer export) refreshes the catalog."""
     archive = fingerprint(cfg.export_path) if cfg.export_path.is_file() else None
     complete = not catalog.get_meta(IMPORT_RUNNING) and catalog.totals()["conversations"] > 0
+    partial = _partial(catalog)
+    newer = {peer for peer, date in partial.items() if archive and archive[2] < date}
+    # A date in the future says nothing about which archive is newer.
+    known = archive is not None and archive[2] <= time.time_ns() + _CLOCK_NS
+    date = archive[2] if archive and known else None
+    done: set[int] = set()  # chats that were read completely
+
+    def note(peer: int) -> None:
+        """Part of the same commit as the chat, so it is right whenever the import ends."""
+        done.add(peer)
+        if peer not in newer and date is not None:
+            partial[peer] = date
+            catalog.set_meta(PARTIAL, json.dumps(list(partial.items())))
+
     try:
-        totals = _index(cfg, catalog)
+        totals = _index(cfg, catalog, newer, note)
     except BadExportError:
         catalog.db.rollback()
         if complete:  # an import only adds, so everything from before is still there
@@ -42,14 +66,37 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
             catalog.delete_meta("owner_id")
             catalog.commit()
         raise
+    left = [(peer, date) for peer, date in partial.items() if peer in newer or peer not in done]
+    catalog.set_meta(PARTIAL, json.dumps(left))
     if archive:
         catalog.set_meta(LAST_EXPORT, json.dumps(archive))
+        before = [item for item in imported_exports(catalog) if item != archive]
+        catalog.set_meta(EXPORTS, json.dumps([*before, archive][-_REMEMBERED:]))
     catalog.delete_meta(IMPORT_RUNNING)
     catalog.commit()
     return totals
 
 
-def _index(cfg: Config, catalog: Catalog) -> dict[str, int]:
+def imported_exports(catalog: Catalog) -> list[Fingerprint]:
+    try:
+        items = json.loads(catalog.get_meta(EXPORTS) or "[]")
+        return [(str(name), int(size), int(changed)) for name, size, changed in items]
+    except (ValueError, TypeError, OverflowError):
+        return []
+
+
+def _partial(catalog: Catalog) -> dict[int, int]:
+    try:
+        items = json.loads(catalog.get_meta(PARTIAL) or "[]")
+        return {int(peer): int(date) for peer, date in items}
+    except (ValueError, TypeError, OverflowError):
+        return {}
+
+
+def _index(
+    cfg: Config, catalog: Catalog, newer: set[int], note: Callable[[int], None]
+) -> dict[str, int]:
+    """Chats in ``newer`` are only completed. ``note`` is called before a chat is committed."""
     with open_export(cfg.export_path) as source:
         export = VkExport(source, cfg.tz, cfg.export.owner_name)
         owner = export.owner
@@ -70,17 +117,19 @@ def _index(cfg: Config, catalog: Catalog) -> dict[str, int]:
             catalog.clear_text()
 
         titles = export.titles()
-        undated = done = 0
+        undated = pages_done = 0
         for number, (peer, pages) in enumerate(groupby(export.pages, key=lambda p: p[0]), 1):
             kind = conversation_kind(peer, owner.user_id)
             fallback = "Saved Messages" if kind == "self" else f"chat {peer}"
-            catalog.upsert_conversation(peer, kind, titles.get(peer) or fallback)
+            refresh = peer not in newer
+            catalog.upsert_conversation(peer, kind, titles.get(peer) or fallback, refresh=refresh)
             for _peer, _page, name in pages:
                 messages = export.messages(name)
                 undated += sum(m.ts_iso is None for m in messages)
-                catalog.add_messages(messages, with_text=cfg.export.index_text)
-                done += 1
-                progress.report(done, len(export.pages))
+                catalog.add_messages(messages, with_text=cfg.export.index_text, refresh=refresh)
+                pages_done += 1
+                progress.report(pages_done, len(export.pages))
+            note(peer)
             catalog.commit()
             if number % cfg.logging.progress_every == 0:
                 log.info("indexed %d chats", number)
