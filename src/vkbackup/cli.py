@@ -124,13 +124,19 @@ def _tracked(
                 status=status,
                 exit_code=code,
             )
+            written: list[Path] = []
             for target in (cfg.state.dir / "runs" / f"{run_id}.json", cfg.logging.metrics_file):
                 try:
                     if target:
                         write_json_atomic(target, metrics)
+                        written.append(target)
                 except OSError as exc:  # such as a full disk
                     log.error("cannot write the metrics: %s", exc)
-                    recorded = False
+                    recorded, code = False, code or 1
+                    metrics.update(status=f"{status}, but not all metrics", exit_code=code)
+                    for earlier in written:
+                        with suppress(OSError):
+                            write_json_atomic(earlier, metrics)
             try:
                 published = _publish_after(cfg, catalog)
             finally:

@@ -318,21 +318,37 @@ class Catalog:
 
     # -- indexing -----------------------------------------------------------------------
 
-    def upsert_conversation(self, peer_id: int, kind: str, title: str) -> None:
+    def upsert_conversation(
+        self, peer_id: int, kind: str, title: str, *, refresh: bool = True
+    ) -> None:
+        update = "UPDATE SET kind = excluded.kind, title = excluded.title"
         self.db.execute(
             "INSERT INTO conversations VALUES(?, ?, ?) ON CONFLICT(peer_id)"
-            " DO UPDATE SET kind = excluded.kind, title = excluded.title",
+            f" DO {update if refresh else 'NOTHING'}",
             (peer_id, kind, title),
         )
 
-    def add_messages(self, messages: Sequence[Message], *, with_text: bool = True) -> None:
-        """Insert or refresh. A newer export brings fresh links for the same attachments."""
+    def add_messages(
+        self, messages: Sequence[Message], *, with_text: bool = True, refresh: bool = True
+    ) -> None:
+        """Insert or refresh. A newer export brings fresh links for the same attachments.
+
+        Without ``refresh``, only what is missing is added.
+        """
+        message_update = (
+            "UPDATE SET sender_id = excluded.sender_id, sender_name = excluded.sender_name,"
+            " is_self = excluded.is_self, ts_text = excluded.ts_text, ts_iso = excluded.ts_iso,"
+            " ts = excluded.ts, seq = excluded.seq"
+        )
+        attachment_update = (
+            "UPDATE SET type = excluded.type, category = excluded.category,"
+            " url = excluded.url, url_kind = excluded.url_kind"
+        )
+        text_update = "UPDATE SET text = excluded.text WHERE text <> excluded.text"
         self.db.executemany(
             "INSERT INTO messages(peer_id, msg_id, sender_id, sender_name, is_self, ts_text,"
             " ts_iso, ts, seq) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, msg_id)"
-            " DO UPDATE SET sender_id = excluded.sender_id, sender_name = excluded.sender_name,"
-            " is_self = excluded.is_self, ts_text = excluded.ts_text, ts_iso = excluded.ts_iso,"
-            " ts = excluded.ts, seq = excluded.seq",
+            f" DO {message_update if refresh else 'NOTHING'}",
             [
                 (
                     m.peer_id,
@@ -350,8 +366,7 @@ class Catalog:
         self.db.executemany(
             "INSERT INTO attachments(peer_id, msg_id, ord, type, category, url, url_kind)"
             " VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(peer_id, msg_id, ord)"
-            " DO UPDATE SET type = excluded.type, category = excluded.category,"
-            " url = excluded.url, url_kind = excluded.url_kind",
+            f" DO {attachment_update if refresh else 'NOTHING'}",
             [
                 (m.peer_id, m.msg_id, a.ord, a.type, a.category, a.url, a.url_kind)
                 for m in messages
@@ -363,10 +378,11 @@ class Catalog:
             return
         self.db.executemany(
             "INSERT INTO message_text(peer_id, msg_id, text) VALUES(?, ?, ?)"
-            " ON CONFLICT(peer_id, msg_id) DO UPDATE SET text = excluded.text"
-            " WHERE text <> excluded.text",
+            f" ON CONFLICT(peer_id, msg_id) DO {text_update if refresh else 'NOTHING'}",
             [(m.peer_id, m.msg_id, m.text) for m in messages if m.text],
         )
+        if not refresh:
+            return
         self.db.executemany(
             "DELETE FROM message_text WHERE peer_id = ? AND msg_id = ?",
             [(m.peer_id, m.msg_id) for m in messages if not m.text],

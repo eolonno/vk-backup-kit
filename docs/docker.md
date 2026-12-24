@@ -94,6 +94,10 @@ config file over `/etc/vkbackup/vkbackup.toml` in the `worker` service. Start fr
 `deploy/container.toml`, because the paths in it must stay. This matters most for
 `index_text = false`: without it, the next import stores the texts of your messages.
 
+Environment variables win over the file. `compose.yaml` sets `VKBACKUP_PUBLISH_UPLOAD`, so change that
+one in `.env` and run `docker compose up -d`. After an edit of the config file, run
+`docker compose restart worker`: many editors replace the file, and the container would keep the old one.
+
 Do this before the first start:
 
 1. **Files:** set `BACKUP_DIR` to the folder, or configure the rclone remote.

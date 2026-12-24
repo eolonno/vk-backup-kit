@@ -726,7 +726,8 @@
           "description": "Seconds between two looks at the folder.",
           "type": "number",
           "default": 5.0,
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 86400
         },
         "settle_s": {
           "description": "An archive must be unchanged for this many seconds before it is imported.",

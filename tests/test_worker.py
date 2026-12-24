@@ -903,16 +903,105 @@ def test_an_archive_from_the_future_does_not_hide_others(box):
     ]
 
 
+def broken_after(path: Path, chats: dict, moment: str) -> None:
+    """An archive whose last page is damaged, so that the chats before it can be read."""
+    data = fx.build(path, chats).read_bytes()
+    middle = data.rindex(moment.encode())
+    path.write_bytes(data[:middle] + b"9" + data[middle + 1 :])
+
+
+def titles(box) -> dict[int, str]:
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        return dict(db.execute("SELECT peer_id, title FROM conversations"))
+
+
+@pytest.mark.parametrize("late", [True, False])
+@pytest.mark.parametrize("bad", [1, 3])
+def test_an_older_archive_does_not_replace_what_a_newer_bad_one_brought(box, late, bad):
+    """Also with several bad ones: the newest has the last word, without many repetitions."""
+    moment = "7:00:00 am on 4 Apr 2022"
+    first, last = 2_000_000_001, 2_000_000_002
+    many = [Msg(n, moment) for n in range(500, 700)]
+    base = time.time() - 3600
+    good = box.inbox / "good.zip"
+
+    def add_good() -> None:
+        fx.build(good, {first: ("Old", [Msg(1, moment)]), last: ("Only here", [Msg(2, moment)])})
+        os.utime(good, (base, base))
+
+    if not late:
+        add_good()
+    for number in range(1, bad + 1):
+        path = box.inbox / f"bad{number}.zip"
+        broken_after(
+            path, {first: (f"New {number}", [Msg(1, moment)]), last: ("Bad", many)}, moment
+        )
+        os.utime(path, (base + number, base + number))
+    for _ in range(20):
+        box.tick(31)
+    if late:
+        add_good()
+        for _ in range(20):
+            box.tick(31)
+    assert titles(box) == {first: f"New {bad}", last: "Only here"}
+    imports = box.commands.count(["index"])
+    assert imports <= (bad + 1) ** 2
+    box.worker = box.new_worker()
+    for _ in range(10):
+        box.tick(301)
+    assert box.commands.count(["index"]) == imports and box.status["error"] == "archive"
+
+
+@pytest.mark.parametrize("hours", [-1, 24])
+def test_a_newer_archive_replaces_what_a_bad_one_brought(box, hours):
+    """Also if the bad one had a date in the future, which says nothing about its age."""
+    moment = "7:00:00 am on 4 Apr 2022"
+    first, last = 2_000_000_001, 2_000_000_002
+    many = [Msg(n, moment) for n in range(500, 700)]
+    bad = box.inbox / "bad.zip"
+    broken_after(bad, {first: ("From bad", [Msg(1, moment)]), last: ("Bad", many)}, moment)
+    os.utime(bad, (time.time() + hours * 3600,) * 2)
+    for _ in range(3):
+        box.tick(31)
+    assert titles(box) == {first: "From bad"}
+    fx.build(box.inbox / "new.zip", {first: ("Newest", [Msg(1, moment)])})
+    for _ in range(4):
+        box.tick(31)
+    assert titles(box) == {first: "Newest"}
+
+
+def test_a_good_archive_dated_ahead_comes_before_a_bad_one(box):
+    os.utime(box.drop("bad.zip", b"PK not a zip"), (time.time() - 60,) * 2)
+    box.tick()
+    box.tick(31)
+    os.utime(box.drop("ahead.zip"), (time.time() + 7200,) * 2)
+    for _ in range(4):
+        box.tick(31)
+    assert box.status["counts"]["messages"] == 6
+
+
+@pytest.mark.parametrize("bad", [7, "x", [3], {"a": 1}])
+def test_a_strange_note_about_bad_archives_is_ignored(box, bad):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    box.worker._remember(bad=bad)
+    fx.build(box.inbox / "b.zip", {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    box.tick()
+    box.tick(31)
+    assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 7
+
+
 def test_a_new_catalog_gets_an_archive_that_was_refused(box):
     archive = box.drop()
-    box.worker._remember(bad=fingerprint(archive))
+    box.worker._remember(bad=[fingerprint(archive)])
     box.worker = box.new_worker()
     box.tick()
     box.tick(31)
     assert box.commands == [["index"]] and box.status["state"] == "idle"
 
 
-@pytest.mark.parametrize("value", ['["a", "b", "c"]', "[1]", "7", "x"])
+@pytest.mark.parametrize("value", ['["a", "b", "c"]', '["a", 1, Infinity]', "[1]", "7", "x"])
 def test_a_strange_note_about_the_last_archive_is_ignored(box, value):
     box.drop()
     box.tick()

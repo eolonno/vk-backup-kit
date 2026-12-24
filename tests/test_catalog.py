@@ -5,6 +5,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from vkbackup import catalog as catalog_module
 from vkbackup.catalog import Catalog
 from vkbackup.config import ScopeConfig
 from vkbackup.errors import BadExportError, VkBackupError
-from vkbackup.indexer import index_export
+from vkbackup.indexer import imported_exports, index_export
 from vkbackup.models import Status
 
 ALL = ScopeConfig()
@@ -46,6 +47,119 @@ def test_a_newer_export_refreshes_links_and_keeps_results(indexed, make_config, 
     assert row[0].endswith("new.jpg") and indexed.totals()["messages"] == 6
     counts = {status: n for *_, status, n in indexed.status_counts(ScopeConfig(chat_kinds=("dm",)))}
     assert counts[Status.VERIFIED] == 1
+
+
+MOMENT = "8:21:08 pm on 17 Aug 2018"
+FIRST, SECOND, LAST = 2_000_000_011, 2_000_000_012, 2_000_000_013
+
+
+def import_dated(catalog, cfg, age, chats, *, broken=False):
+    """Import an archive that is ``age`` seconds old. A broken one has a damaged last page."""
+    path = cfg.export_path
+    if broken:
+        chats = {**chats, LAST: ("Broken", [fx.Msg(n, MOMENT) for n in range(500, 700)])}
+    data = fx.build(path, chats).read_bytes()
+    if broken:
+        middle = data.rindex(MOMENT.encode())
+        path.write_bytes(data[:middle] + b"9" + data[middle + 1 :])
+    os.utime(path, (time.time() - age,) * 2)
+    if broken:
+        with pytest.raises(BadExportError):
+            index_export(cfg, catalog)
+    else:
+        index_export(cfg, catalog)
+
+
+def one(name, text="text"):
+    link = f"https://a.userapi.com/{name}.jpg"
+    return fx.Msg(1, MOMENT, name=name, attachments=[("Photo", link)], text=text)
+
+
+def content(catalog, peer=FIRST):
+    return catalog.db.execute(
+        "SELECT title, sender_name, url, text FROM conversations JOIN messages USING (peer_id)"
+        " JOIN attachments USING (peer_id, msg_id) LEFT JOIN message_text USING (peer_id, msg_id)"
+        " WHERE peer_id = ? AND msg_id = '1'",
+        (peer,),
+    ).fetchone()
+
+
+@pytest.mark.parametrize(("text", "old"), [("new text", "old text"), ("new text", ""), ("", "")])
+def test_an_older_export_only_adds_to_a_newer_damaged_one(catalog, make_config, text, old):
+    cfg = make_config()
+    import_dated(catalog, cfg, 100, {FIRST: ("New", [one("new", text)])}, broken=True)
+    newer = tuple(content(catalog))
+    assert newer[1] == "new" and newer[2].endswith("new.jpg")
+    older = {FIRST: ("Old", [one("old", old), fx.Msg(2, MOMENT)])}
+    import_dated(catalog, cfg, 200, older)
+    assert tuple(content(catalog)) == newer
+    assert catalog.totals()["messages"] == 2  # the missing one was added
+    import_dated(catalog, cfg, 150, older)  # it is still known where the chat came from
+    assert tuple(content(catalog)) == newer
+    import_dated(catalog, cfg, 50, {FIRST: ("Newest", [one("newest")])})
+    assert content(catalog)[0] == "Newest" and content(catalog)[2].endswith("newest.jpg")
+
+
+def test_an_older_export_only_adds_after_a_newer_one_was_stopped(catalog, make_config, monkeypatch):
+    """The note is written with each chat, because nothing runs after a `kill -9`."""
+    cfg = make_config()
+    original = Catalog.upsert_conversation
+
+    def stop(self, peer, *args, **more):
+        if peer == SECOND:
+            raise KeyboardInterrupt
+        original(self, peer, *args, **more)
+
+    both = {FIRST: ("New", [one("new")]), SECOND: ("New", [one("new")])}
+    with monkeypatch.context() as patch:
+        patch.setattr(Catalog, "upsert_conversation", stop)
+        with pytest.raises(KeyboardInterrupt):
+            import_dated(catalog, cfg, 100, both)
+    catalog.db.rollback()
+    import_dated(catalog, cfg, 200, {peer: ("Old", [one("old")]) for peer in both})
+    assert content(catalog)[0] == "New" and content(catalog)[2].endswith("new.jpg")
+    assert content(catalog, SECOND)[0] == "Old"
+    import_dated(catalog, cfg, 100, both)
+    assert content(catalog, SECOND)[0] == "New"
+    assert catalog.get_meta("partial") == "[]"  # complete, so nothing is left to protect
+
+
+def test_a_chat_that_a_later_export_does_not_have_stays_protected(catalog, make_config):
+    cfg = make_config()
+    import_dated(catalog, cfg, 100, {FIRST: ("New", [one("new")])}, broken=True)
+    import_dated(catalog, cfg, 50, {SECOND: ("Other", [one("other")])})
+    import_dated(catalog, cfg, 200, {FIRST: ("Old", [one("old")])})
+    assert content(catalog)[0] == "New"
+
+
+def test_a_damaged_export_dated_ahead_does_not_end_the_protection(catalog, make_config):
+    cfg = make_config()
+    import_dated(catalog, cfg, 100, {FIRST: ("New", [one("new")])}, broken=True)
+    import_dated(catalog, cfg, -7200, {FIRST: ("Ahead", [one("ahead")])}, broken=True)
+    import_dated(catalog, cfg, 200, {FIRST: ("Old", [one("old")])})
+    assert content(catalog)[0] == "Ahead"
+
+
+def test_many_exports_are_remembered(catalog, make_config):
+    for age in (500, 400, 300, 200):
+        import_dated(catalog, make_config(), age, {FIRST: ("Chat", [one("x")])})
+    assert len(imported_exports(catalog)) == 4
+
+
+def test_an_older_damaged_export_does_not_claim_newer_chats(catalog, make_config):
+    cfg = make_config()
+    import_dated(catalog, cfg, 100, {FIRST: ("New", [one("new")])}, broken=True)
+    both = {FIRST: ("Old", [one("old")]), SECOND: ("Second", [one("second")])}
+    import_dated(catalog, cfg, 300, both, broken=True)
+    import_dated(catalog, cfg, 200, {peer: ("Middle", [one("middle")]) for peer in both})
+    assert content(catalog)[0] == "New"
+    assert content(catalog, SECOND)[0] == "Middle"
+
+
+@pytest.mark.parametrize("note", ["7", "x", "[1]", '[["a", 1]]', "[[1, Infinity]]"])
+def test_a_strange_note_about_damaged_exports_is_ignored(indexed, make_config, note):
+    indexed.set_meta("partial", note)
+    assert index_export(make_config(), indexed)["messages"] == 6
 
 
 def test_another_account_is_refused(indexed, make_config):
