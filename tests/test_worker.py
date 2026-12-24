@@ -573,6 +573,193 @@ def test_a_catalog_that_was_locked_for_a_moment_is_looked_at_again(box, monkeypa
     assert box.commands == [["index"]]
 
 
+def test_a_stored_copy_that_was_missed_is_made_while_running(box):
+    """A command by hand can begin and die between two looks."""
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        db.execute("DELETE FROM meta WHERE key = 'uploaded'")
+        db.commit()
+    box.commands.clear()
+    box.tick(1)
+    assert not box.commands  # not at every look
+    box.tick(301)
+    assert box.commands == [["publish"]] and box.status["state"] == "idle"
+    box.tick(301)
+    assert len(box.commands) == 1
+
+
+def test_what_a_bad_archive_added_is_stored_later(box):
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    bad = box.inbox / "bad.zip"
+    other = [Msg(n, "7:00:00 am on 4 Apr 2022") for n in range(300, 340)]
+    many = [Msg(n, "7:00:00 am on 4 Apr 2022") for n in range(500, 700)]
+    data = fx.build(
+        bad, {2_000_000_001: ("Good", other), 2_000_000_002: ("Bad", many)}
+    ).read_bytes()
+    middle = data.rindex(b"7:00:00")
+    bad.write_bytes(data[:middle] + b"9" + data[middle + 1 :])
+    os.utime(bad, (time.time() + 1, time.time() + 1))
+    box.project.store.rename(box.root / "offline")
+    box.project.store.write_bytes(b"not a folder")
+    box.tick()
+    box.tick(31)
+    assert box.status["error"] == "archive"
+    bad.unlink()
+    box.project.store.unlink()
+    (box.root / "offline").rename(box.project.store)
+    box.tick(31)
+    box.tick(31)
+    assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 46
+    with closing(sqlite3.connect(box.project.store / "catalog" / "catalog.sqlite")) as db:
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone() == (46,)
+
+
+@pytest.mark.parametrize("hours", [1, 14, 23.99])
+@pytest.mark.parametrize("removed", [True, False])
+def test_an_archive_dated_some_hours_ahead_hides_nothing(box, hours, removed):
+    """For example because of a wrong time zone."""
+    ahead = box.drop("ahead.zip")
+    os.utime(ahead, (time.time() + hours * 3600,) * 2)
+    box.tick()
+    box.tick(31)
+    if removed:
+        ahead.unlink()
+    fx.build(box.inbox / "b.zip", {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    for _ in range(4):
+        box.tick(31)
+    assert box.commands == [["index"], ["index"]] and box.status["counts"]["messages"] == 7
+
+
+def test_a_bad_archive_is_not_tried_again_after_a_restart(box):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    bad = box.drop("bad.zip", b"PK this is not a zip")
+    os.utime(bad, (time.time() + 1, time.time() + 1))
+    box.tick()
+    box.tick(31)
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(301)
+    assert box.commands == [["index"], ["index"]] and box.status["error"] == "archive"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("upload = true", 'upload = true\nremote_path = "b.sqlite"'),
+        ("upload = true", "upload = false"),
+        ('path = "out/catalog.sqlite"', 'path = "out/other.sqlite"'),
+    ],
+)
+def test_changed_settings_do_not_publish_again_and_again(box, old, new, capfd):
+    """The commands read the file again, the running worker does not."""
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    path = box.root / "vkbackup.toml"
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+    assert box.project.run("verify") == 0
+    box.commands.clear()
+    for _ in range(20):
+        box.tick(301)
+    assert box.commands == [["publish"]]
+    assert capfd.readouterr().err.count("restart the worker") == 1
+    path.write_text(text)  # the old settings are back, so it can help again
+    assert box.project.run("publish") == 0
+    box.tick(301)
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        db.execute("DELETE FROM meta WHERE key = 'uploaded'")
+        db.commit()
+    box.commands.clear()
+    box.tick(301)
+    box.tick(301)
+    assert box.commands == [["publish"]]
+
+
+def test_a_failing_publish_is_not_tried_at_every_look(box):
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    box.project.store.rename(box.root / "offline")
+    box.project.store.write_bytes(b"not a folder")
+    box.worker._remember(publish=True)
+    box.commands.clear()
+    for _ in range(20):
+        box.tick(1)
+    assert box.commands == [["publish"]]
+
+
+@pytest.mark.parametrize("hours", [14, 24 * 300])
+def test_each_archive_is_imported_once_whatever_its_date(box, hours, monkeypatch):
+    """A new one that is dated ahead must not wait behind an old one, or take turns with it."""
+    box.drop("a.zip")
+    box.tick()
+    box.tick(31)
+    ahead = box.inbox / "ahead.zip"
+    fx.build(ahead, {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    os.utime(ahead, (time.time() + hours * 3600,) * 2)
+    for _ in range(6):
+        box.tick(31)
+    assert box.commands == [["index"]] * 2 and box.status["counts"]["messages"] == 7
+    box.worker = box.new_worker()
+    now = time.time_ns()
+    for passed in (0, hours - 1, hours + 1):  # the date passes from "ahead" to "past"
+        monkeypatch.setattr(time, "time_ns", lambda passed=passed: now + passed * 3600 * 10**9)
+        for _ in range(4):
+            box.tick(31)
+    assert len(box.commands) == 2 and box.status["state"] == "idle"
+
+
+def test_an_unused_old_archive_does_not_hide_one_dated_ahead(box):
+    box.drop("a.zip")
+    box.tick()
+    box.tick(31)
+    old = box.drop("old.zip", box.archive.read_bytes() + b" ")
+    os.utime(old, (1, 1))
+    ahead = box.inbox / "ahead.zip"
+    fx.build(ahead, {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    os.utime(ahead, (time.time() + 14 * 3600,) * 2)
+    for _ in range(6):
+        box.tick(31)
+    assert len(box.commands) == 2 and box.status["counts"]["messages"] == 7
+
+
+def test_an_archive_that_is_too_old_is_reported_once(box, caplog):
+    box.drop("a.zip")
+    box.tick()
+    box.tick(31)
+    os.utime(box.drop("old.zip", box.archive.read_bytes() + b" "), (1, 1))
+    for _ in range(5):
+        box.tick(31)
+    assert caplog.text.count("older than the one already imported") == 1
+    assert len(box.commands) == 1 and box.status["state"] == "idle"
+
+
+def test_a_catalog_that_knows_only_its_last_archive(box):
+    """From before all of them were remembered."""
+    box.drop()
+    box.tick()
+    box.tick(31)
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        db.execute("DELETE FROM meta WHERE key = 'exports'")
+        db.commit()
+    box.worker = box.new_worker()
+    for _ in range(3):
+        box.tick(31)
+    assert len(box.commands) == 1 and box.status["state"] == "idle"
+
+
 def mark_unfinished(box):
     with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
         db.execute("INSERT INTO meta VALUES('import_running', '1')")
@@ -601,7 +788,13 @@ def test_an_archive_from_the_future_does_not_hide_others(box):
     os.utime(future, (time.time() + 10**7, time.time() + 10**7))
     for _ in range(4):
         box.tick(31)
-    assert box.commands == [["index"]] and box.status["counts"]["messages"] == 1
+    # First the one with a normal date, then the other, and each only once.
+    assert box.commands == [["index"]] * 2 and box.status["counts"]["messages"] == 7
+    with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
+        used = json.loads(db.execute("SELECT value FROM meta WHERE key = 'exports'").fetchone()[0])
+    assert [item[0] for item in used] == [
+        fingerprint(box.inbox / name)[0] for name in ("b.zip", "future.zip")
+    ]
 
 
 def test_a_new_catalog_gets_an_archive_that_was_refused(box):
@@ -888,6 +1081,20 @@ def test_stops_on_sigterm_and_imports_again_after_a_restart(box):
     path = box.root / "vkbackup.toml"
     path.write_text(path.read_text().replace("settle_s = 30", "settle_s = 0"))
     command = [sys.executable, "-m", "vkbackup", "-c", str(path), "worker"]
+    # A fast computer would finish the import before the worker notices the stop.
+    slow = box.root / "slow"
+    slow.mkdir()
+    (slow / "sitecustomize.py").write_text(
+        "import time\n"
+        "from vkbackup import progress\n"
+        "original = progress.report\n"
+        "def report(*args):\n"
+        "    time.sleep(0.02)\n"
+        "    original(*args)\n"
+        "progress.report = report\n"
+    )
+    paths = [str(slow), *filter(None, [os.environ.get("PYTHONPATH")])]
+    slowly = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
 
     def wait_for(process, *states):
         deadline = time.monotonic() + 60
@@ -901,7 +1108,7 @@ def test_stops_on_sigterm_and_imports_again_after_a_restart(box):
             time.sleep(0.02)
         raise AssertionError(f"never {states}")
 
-    process = subprocess.Popen(command, cwd=box.root)
+    process = subprocess.Popen(command, cwd=box.root, env=slowly)
     try:
         wait_for(process, "importing")
         process.send_signal(signal.SIGTERM)

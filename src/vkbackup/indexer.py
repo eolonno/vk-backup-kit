@@ -11,6 +11,7 @@ from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.errors import BadExportError
 from vkbackup.export import (
+    Fingerprint,
     VkExport,
     conversation_kind,
     fingerprint,
@@ -24,6 +25,9 @@ log = logging.getLogger("vkbackup.index")
 
 #: In the catalog: which archive was imported last.
 LAST_EXPORT = "last_export"
+#: And all of them, so that the worker imports each one only once.
+EXPORTS = "exports"
+_REMEMBERED = 100
 
 
 def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
@@ -44,9 +48,19 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
         raise
     if archive:
         catalog.set_meta(LAST_EXPORT, json.dumps(archive))
+        before = [item for item in imported_exports(catalog) if item != archive]
+        catalog.set_meta(EXPORTS, json.dumps([*before, archive][-_REMEMBERED:]))
     catalog.delete_meta(IMPORT_RUNNING)
     catalog.commit()
     return totals
+
+
+def imported_exports(catalog: Catalog) -> list[Fingerprint]:
+    try:
+        items = json.loads(catalog.get_meta(EXPORTS) or "[]")
+        return [(str(name), int(size), int(changed)) for name, size, changed in items]
+    except (ValueError, TypeError):
+        return []
 
 
 def _index(cfg: Config, catalog: Catalog) -> dict[str, int]:
