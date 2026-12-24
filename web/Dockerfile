@@ -1,6 +1,6 @@
 # The web app: a Bun server plus rclone. See docs/web.md. Build context: this folder.
 
-FROM oven/bun:1.4.5 AS build
+FROM oven/bun:1.5.0 AS build
 
 # Set by BuildKit. A default here would override it.
 ARG TARGETARCH
@@ -33,7 +33,7 @@ RUN bun run build \
     && rm -rf node_modules \
     && bun install --frozen-lockfile --production
 
-FROM oven/bun:1.4.5-slim
+FROM oven/bun:1.5.0-slim
 
 LABEL org.opencontainers.image.source="https://github.com/eolonno/vk-backup-kit" \
     org.opencontainers.image.licenses="MIT"
