@@ -20,6 +20,7 @@ const flag = (fallback: boolean) =>
 const schema = z
     .object({
         VKBACKUP_CATALOG: text.default('../state/catalog.sqlite'),
+        VKBACKUP_STATUS_FILE: text,
         VKBACKUP_STORAGE_BACKEND: z.preprocess(unset, z.enum(['local', 'rclone']).default('local')),
         VKBACKUP_LOCAL_ROOT: text,
         VKBACKUP_RCLONE_REMOTE: text,
@@ -77,6 +78,8 @@ export type StorageConfig =
 
 export interface Config {
     catalog: string;
+    /** Written by `vkbackup worker`, if there is one. */
+    statusFile: string | null;
     storage: StorageConfig;
     cacheDir: string;
     thumbCacheBytes: number;
@@ -98,6 +101,7 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     const v = result.data;
     return {
         catalog: v.VKBACKUP_CATALOG,
+        statusFile: v.VKBACKUP_STATUS_FILE ?? null,
         storage:
             v.VKBACKUP_STORAGE_BACKEND === 'local'
                 ? { backend: 'local', root: v.VKBACKUP_LOCAL_ROOT! }

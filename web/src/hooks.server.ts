@@ -1,3 +1,4 @@
+import { redirect } from '@sveltejs/kit';
 import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks';
 import { getApp } from '#lib/server/app.ts';
 import { AppError } from '#lib/server/errors.ts';
@@ -8,8 +9,12 @@ import { log } from '#lib/server/log/index.ts';
 
 export const init: ServerInit = async () => {
     try {
-        const { config, storage } = await getApp();
-        log.info('ready', { storage: storage.label, timezone: config.timezone });
+        const { config, setup, storage } = await getApp();
+        log.info('ready', {
+            storage: storage.label,
+            timezone: config.timezone,
+            catalog: setup.catalog(),
+        });
     } catch (error) {
         log.error('cannot start', { reason: (error as Error).message });
         process.exit(1);
@@ -43,7 +48,8 @@ export const handle: Handle = async ({ event, resolve }) => {
         response = problem(401, 'login required', event, {
             'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"',
         });
-    else response = await compress(event.request, await resolve(event));
+    else
+        response = (await notReady(event)) ?? (await compress(event.request, await resolve(event)));
 
     const { headers } = response;
     for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
@@ -72,6 +78,16 @@ async function allowed(event: Parameters<Handle>[0]['event']): Promise<boolean> 
     if (event.route.id === '/healthz') return true;
     const { login } = (await getApp()).config;
     return !login || loginMatches(event.request.headers.get('Authorization'), login);
+}
+
+/** Without a catalog, pages lead to the setup page and the API says why it has nothing. */
+async function notReady(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
+    const { id } = event.route;
+    if (!id || id === '/setup' || id === '/healthz' || id === '/api/v1/setup') return null;
+    if ((await getApp()).setup.catalog() === 'ready') return null;
+    if (id.startsWith('/api/')) return problem(503, 'the catalog cannot be read', event);
+    if (event.isDataRequest) redirect(307, '/setup'); // SvelteKit turns this into its own format
+    return new Response(null, { status: 307, headers: { Location: '/setup' } });
 }
 
 async function compress(request: Request, response: Response): Promise<Response> {

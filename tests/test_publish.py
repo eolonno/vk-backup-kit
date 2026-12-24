@@ -230,6 +230,14 @@ def test_going_back_to_an_earlier_storage(project, media):
     assert project.run("publish") == 0
 
 
+def test_an_id_that_is_set_later_does_not_stop_uploads(project, media):
+    configure(project, "upload = true")
+    path = project.root / "vkbackup.toml"
+    project.run("index")
+    path.write_text(path.read_text().replace("[storage]", '[storage]\nid = "mine"'))
+    assert project.run("publish") == 0
+
+
 @pytest.mark.parametrize("path", ["backup/catalog/catalog.sqlite", "link/catalog.sqlite"])
 def test_the_path_cannot_be_the_copy_in_the_storage(project, media, path, capsys):
     configure(project, "upload = true")

@@ -25,7 +25,19 @@ chats: treat the result as private. Follow the VK terms of service. The default 
 purpose; lowering it can get your IP address or account blocked. The tool never solves captchas or
 works around access restrictions. It is not affiliated with VK.
 
-## Quick start
+## Quick start with Docker
+
+```bash
+git clone https://github.com/eolonno/vk-backup-kit
+cd vk-backup-kit
+docker compose up -d
+```
+
+Open <http://127.0.0.1:8080/> and follow the setup page: request your archive from VK, put the ZIP file
+into the `import` folder, and your chats appear. [The Docker guide](docs/docker.md) explains how to
+download the media, store it on a server and open the site in your home network.
+
+## Quick start without Docker
 
 You need Python 3.11 or newer on Linux or macOS. [FFmpeg](https://ffmpeg.org) is recommended for
 videos.
@@ -98,10 +110,10 @@ vkbackup serve         # http://127.0.0.1:8080/
 
 The viewer shows your chats with photos, voice messages and videos in place, and searches all
 messages. It never changes anything. It is meant for your own computer or home network, not for the
-open internet. A Docker setup and all options are in [the viewer guide](docs/viewer.md).
+open internet. All options are in [the viewer guide](docs/viewer.md).
 
-There is also a larger [web app](docs/web.md) with statistics, a gallery and a dark theme. It runs on
-Bun.
+There is also a larger [web app](docs/web.md) with statistics, a gallery and a dark theme. It is what
+the Docker setup starts.
 
 ## Commands
 
@@ -117,6 +129,8 @@ Bun.
 | `organize` | Moves enriched copies after you change the folder template; `--dry-run` shows the plan |
 | `verify` | Reads all stored originals again and compares hashes |
 | `serve` | Shows the backup in a web browser, read-only |
+| `publish`, `restore-catalog` | Copy the catalog for the web app and into the storage, and bring it back |
+| `worker` | Imports archives from a folder as they arrive; used by the containers |
 | `report` | Summary per chat as a table, JSON or CSV |
 
 | Exit code | Meaning |
@@ -156,6 +170,7 @@ enriched copies by chat and year. All settings are in the
 
 ## More
 
+- [Docker guide](docs/docker.md)
 - [Configuration reference](docs/configuration.md)
 - [The viewer](docs/viewer.md) and [the web app](docs/web.md)
 - [Architecture](docs/architecture.md)

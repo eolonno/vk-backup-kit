@@ -11,17 +11,13 @@ chat, search in all messages, and statistics. It lives in [`web/`](../web) and r
 
 ## Before the first start
 
-The app needs the catalog that `vkbackup index` writes, with message texts for the search. If the
-site says that the catalog is too old, run `vkbackup index` once.
+The app needs the catalog that `vkbackup index` writes, with message texts for the search. Without one
+it shows a setup page, and opens the chats as soon as the catalog appears. If the site says that the
+catalog cannot be read, it may be too old: run `vkbackup index` once. The log has the exact reason.
 
 ## Run it
 
-With Docker, from the root of the repository:
-
-```bash
-VKBACKUP_STATE=/path/to/state VKBACKUP_BACKUP=/path/to/backup \
-    docker compose -f deploy/compose.web.yaml up -d --build
-```
+With Docker, see [the Docker guide](docker.md).
 
 Without Docker:
 
@@ -43,6 +39,7 @@ All settings are environment variables. Empty ones count as not set.
 | Variable                                           | Default                                 | Meaning                                               |
 | -------------------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
 | `VKBACKUP_CATALOG`                                 | `../state/catalog.sqlite`               | The catalog                                           |
+| `VKBACKUP_STATUS_FILE`                             |                                         | Written by `vkbackup worker`; the setup page shows it |
 | `VKBACKUP_STORAGE_BACKEND`                         | `local`                                 | `local` or `rclone`                                   |
 | `VKBACKUP_LOCAL_ROOT`                              |                                         | Backup folder, for `local`                            |
 | `VKBACKUP_RCLONE_REMOTE`                           |                                         | For `rclone`, such as `store:Backups/VK`              |
@@ -74,7 +71,8 @@ reading your messages through your browser.
 - Thumbnails are made when they are first seen. From a slow remote, the first look at a gallery takes
   a while.
 - The built-in login is HTTP Basic. Without HTTPS the password can be read on the network.
-- `GET /healthz` answers without a login, for health checks.
+- `GET /healthz` answers without a login, for health checks: `ok`, or `setup` until the
+  first import is finished. A catalog that is lost or cannot be read later is an error.
 - The JSON API under `/api/v1/` has the same data as the pages, and the same login.
 
 ## Keyboard
