@@ -115,6 +115,13 @@ def test_half_an_import_is_not_published(project, published, monkeypatch):
     assert count(published, "conversations") == 4
 
 
+def test_the_catalog_is_never_its_own_copy(project, capsys):
+    configure(project, 'path = "state/catalog.sqlite"')
+    assert project.run("index") == 1
+    assert "must not be the catalog itself" in capsys.readouterr().err
+    assert project.sql("SELECT COUNT(*) FROM messages") == [(6,)]
+
+
 def test_publish_needs_a_target(project, capsys):
     project.run("index")
     assert project.run("publish") == 3

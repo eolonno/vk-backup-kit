@@ -40,6 +40,8 @@ def is_enabled(cfg: Config) -> bool:
 
 def publish(cfg: Config, catalog: Catalog) -> None:
     """Replace the published copy and, if configured, the one in the storage."""
+    if cfg.publish.path == cfg.state.dir / "catalog.sqlite":
+        raise ConfigError("publish.path: must not be the catalog itself")
     if catalog.get_meta(IMPORT_RUNNING):
         raise PublishError("the last import did not finish; run `vkbackup index` again")
     if not catalog.totals()["conversations"]:

@@ -216,6 +216,12 @@ def test_bad_environment_values_name_the_variable(tmp_path, name, value):
         build(tmp_path, {name: value})
 
 
+def test_the_small_viewer_can_use_the_published_copy():
+    env = {"VKBACKUP_STATE_DIR": "/published", "VKBACKUP_STORAGE_PATH": "/backup"}
+    cfg = load_config(EXAMPLES.parent / "deploy" / "container.toml", env=env)
+    assert cfg.publish.path == cfg.state.dir / "catalog.sqlite"
+
+
 @pytest.mark.parametrize("backend", ["local", "rclone"])
 def test_container_config_works_with_both_backends(backend):
     from vkbackup.storage import create_backends
