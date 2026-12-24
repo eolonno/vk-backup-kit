@@ -6,6 +6,7 @@ always complete and is replaced in one step.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
@@ -48,7 +49,7 @@ def publish(cfg: Config, catalog: Catalog) -> None:
     own = cfg.state.dir / "catalog.sqlite"
     if _same_file(target, own):
         raise ConfigError("publish.path: must not be the catalog itself")
-    storage = create_backends(cfg)[0]
+    storage = _storage(cfg)
     if isinstance(storage, LocalBackend) and _same_file(
         target, storage.root / cfg.publish.remote_path
     ):
@@ -62,7 +63,7 @@ def publish(cfg: Config, catalog: Catalog) -> None:
                 copy.replace(target)
                 copy = target
                 log_event(log, "published", "catalog published", bytes=size)
-            if cfg.publish.upload:
+            if cfg.publish.upload and storage:
                 _upload(cfg, catalog, storage, copy, size)
     except (OSError, sqlite3.Error) as exc:
         raise PublishError(f"the catalog could not be published: {exc}") from exc
@@ -70,10 +71,20 @@ def publish(cfg: Config, catalog: Catalog) -> None:
         raise PublishError(f"the catalog could not be stored: {exc}") from exc
 
 
+def _storage(cfg: Config) -> StorageBackend | None:
+    try:
+        return create_backends(cfg)[0]
+    except ConfigError:
+        if cfg.publish.upload:
+            raise
+        return None  # a copy for the web app alone needs no storage
+
+
 def _same_file(one: Path, other: Path) -> bool:
-    if one.resolve() == other.resolve():
-        return True
-    return one.exists() and other.exists() and one.samefile(other)  # for example a bind mount
+    try:
+        return one.resolve() == other.resolve() or one.samefile(other)  # such as a bind mount
+    except OSError:  # one of them does not exist or cannot be read
+        return False
 
 
 @contextmanager
@@ -153,27 +164,33 @@ def _stored_id(storage: StorageBackend, rel: str) -> int | None:
     return int.from_bytes(header[_ID_OFFSET : _ID_OFFSET + 4], "big")
 
 
-def _may_replace(catalog: Catalog, storage: StorageBackend, rel: str, place: str) -> bool:
+def _require_replaceable(catalog: Catalog, storage: StorageBackend, rel: str, place: str) -> None:
     found = storage.stat(rel)
     if found is None:
-        return True
+        return
     too_short = 0 <= found.size < _HEADER_BYTES  # a negative size means that it is not known
     upload_id = None if too_short else _stored_id(storage, rel)
     if upload_id is None:  # not a catalog: only what is left of our own interrupted upload
-        return catalog.get_meta(_UPLOAD_PENDING) == place
-    return catalog.get_meta(f"{_UPLOAD_ID}{upload_id}") is not None
-
-
-def _upload(cfg: Config, catalog: Catalog, storage: StorageBackend, copy: Path, size: int) -> None:
-    """Upload and read back."""
-    rel = cfg.publish.remote_path
-    place = f"{storage.identity}\n{rel}"
-    if not _may_replace(catalog, storage, rel, place):
+        if catalog.get_meta(_UPLOAD_PENDING) != place:
+            raise PublishError(
+                f"{rel} in the storage is not a catalog, so it is not replaced. If you do not need"
+                " it, for example after an interrupted upload, delete it; otherwise change"
+                " publish.remote_path"
+            )
+    elif catalog.get_meta(f"{_UPLOAD_ID}{upload_id}") is None:
         raise PublishError(
             f"{rel} in the storage is a catalog that this one does not continue, so it is not"
             " replaced. To continue that backup, use an empty state.dir and run"
             " `vkbackup restore-catalog`; to keep both, change publish.remote_path"
         )
+
+
+def _upload(cfg: Config, catalog: Catalog, storage: StorageBackend, copy: Path, size: int) -> None:
+    """Upload and read back."""
+    rel = cfg.publish.remote_path
+    # Only a hash: the name can hold a password, and SQLite may leave deleted text in the file.
+    place = hashlib.sha256(f"{storage.identity}\n{rel}".encode()).hexdigest()
+    _require_replaceable(catalog, storage, rel, place)
     if isinstance(storage, LocalBackend):
         storage.private.add(rel)
     catalog.set_meta(_UPLOAD_PENDING, place)
