@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -15,6 +15,7 @@ import { createApp, type App } from './app.ts';
 import { parseConfig } from './config/index.ts';
 import { openCatalog, SCHEMA_VERSION } from './db/catalog.ts';
 import { loadFeature } from './features.ts';
+import { MediaService } from './services/media.ts';
 import type { CoverageData } from '../features/coverage/server.ts';
 import type { ChatOverviewData } from '../features/chat-overview/server.ts';
 import type { OverviewData } from '../features/overview/server.ts';
@@ -118,6 +119,14 @@ describe('messages', () => {
         );
     });
 
+    test('a page of one is the message itself', () => {
+        const id = fixture.albumMessage;
+        const page = app.messages.page(ALICE, 1, { at: 'around', id });
+        expect(page.messages.map((m) => m.id)).toEqual([id]);
+        const media = app.mediaList.page(ALICE, 1, ['photo'], { at: 'around', id: fixture.photo });
+        expect(media.items.map((i) => i.id)).toEqual([fixture.photo]);
+    });
+
     test('opens at a date, or at the closest message after it', () => {
         const at = (date: string) => {
             const page = app.messages.page(ALICE, 20, { at: 'date', date });
@@ -191,7 +200,7 @@ describe('search', () => {
     });
 
     test('survives any input', async () => {
-        for (const text of ['', '"', '""', '* OR (', 'a:b^', "'", '-', '_', '"-"'])
+        for (const text of ['', '"a\0b"', '"', '""', '* OR (', 'a:b^', "'", '-', '_', '"-"'])
             expect((await find(text)).total).toBeGreaterThanOrEqual(0);
     });
 
@@ -202,6 +211,32 @@ describe('search', () => {
         expect((await find('палатку', { sender: 'me' })).total).toBe(0);
         expect((await find('left', { from: '2022-06-02', to: '2022-06-02' })).total).toBe(1);
         expect((await find('left', { to: '2022-06-01' })).total).toBe(0);
+    });
+
+    test('matches the catalog that is there now', async () => {
+        const path = join(root, 'swap.sqlite');
+        copyFileSync(fixture.catalog, path);
+        const other = await createApp({ ...app.config, catalog: path });
+        const tents = () => other.search.search({ text: 'палатку', chat: TEAM }, 30, null);
+        expect((await tents()).total).toBe(1);
+
+        // The same messages with other ids, as after building the catalog again.
+        const next = join(root, 'next.sqlite');
+        copyFileSync(fixture.catalog, next);
+        const db = new Database(next);
+        const max = db.query<{ n: number }, []>('SELECT MAX(id) AS n FROM message_text').get()!.n;
+        db.run('UPDATE message_text SET id = -id');
+        db.run('UPDATE message_text SET id = ? + 1 + id', [max]);
+        db.run("INSERT INTO message_fts(message_fts) VALUES('rebuild')");
+        db.run('PRAGMA journal_mode = DELETE');
+        db.close();
+        rmSync(`${path}-wal`, { force: true });
+        rmSync(`${path}-shm`, { force: true });
+        renameSync(next, path);
+        const { hits, total } = await tents();
+        expect(total).toBe(1);
+        expect(hits[0]!.chat.id).toBe(TEAM);
+        other.catalog.close();
     });
 
     test('pages without gaps, newest first', async () => {
@@ -253,6 +288,25 @@ describe('statistics', () => {
         expect(stats).toMatchObject({ activeDays: 2, longestStreak: 2, lastDate: '2022-06-02' });
         await expect(loadFeature(app, 'chat', 'coverage', TEAM)).rejects.toThrow('no such');
     });
+});
+
+test('a rewritten copy is served with its new size', async () => {
+    const enriched = { path: 'copy.jpg', sha256: 'a' };
+    const file = { sha256: 'f', size: 1, ext: 'jpg', mediaType: '', original: 'x', enriched };
+    const service = new MediaService(
+        { file: () => file } as unknown as App['mediaList'],
+        app.storage,
+        app.media.thumbs,
+        { preferEnriched: true },
+    );
+    for (const [sha256, size] of [
+        ['a', 10],
+        ['b', 25],
+    ] as const) {
+        writeFileSync(join(fixture.storage, 'copy.jpg'), new Uint8Array(size));
+        enriched.sha256 = sha256;
+        expect((await service.source('f')).source).toMatchObject({ size, etag: sha256 });
+    }
 });
 
 describe('thumbnails', () => {

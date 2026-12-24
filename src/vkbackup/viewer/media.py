@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import mimetypes
 import os
@@ -9,7 +10,8 @@ import re
 import threading
 import uuid
 from collections import OrderedDict
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -24,15 +26,44 @@ THUMB_PX = 400
 _MAX_SOURCE_BYTES = 100 << 20
 _MAX_PIXELS = 100_000_000
 _SHA_RE = re.compile(r"[0-9a-f]{64}")
-_RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
+_RANGE_RE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})")
+_PART_RE = re.compile(r"[0-9a-f]{32}\.part")
 _TYPE_RE = re.compile(r"[a-z0-9.+-]+/[a-z0-9.+-]+")
 #: What a browser may show by itself. Everything else (HTML, SVG, PDF, ...) is a download,
 #: because it could run scripts with access to the viewer.
 _INLINE_RE = re.compile(r"(?:image/(?!svg)|audio/|video/)[a-z0-9.+-]+")
 
 
+#: Pillow knows many more. Some start other programs (EPS), and browsers show none of them.
+_FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "BMP")
+
+
 class RangeError(Exception):
     """The requested range is outside the file."""
+
+
+class BusyError(Exception):
+    """Too many transfers at once."""
+
+
+class Slots:
+    """Limits how many transfers from a remote run at once. Local files need no limit."""
+
+    def __init__(self, count: int, wait_s: float = 20) -> None:
+        self._free = threading.BoundedSemaphore(count)
+        self._wait_s = wait_s
+
+    @contextmanager
+    def use(self, backend: StorageBackend, path: str) -> Iterator[None]:
+        if backend.local_path(path) is not None:
+            yield
+            return
+        if not self._free.acquire(timeout=self._wait_s):
+            raise BusyError
+        try:
+            yield
+        finally:
+            self._free.release()
 
 
 def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
@@ -76,9 +107,15 @@ class Source:
     path: str
     size: int
     etag: str
+    slots: Slots
 
-    def open(self, start: int, length: int) -> AbstractContextManager[IO[bytes]]:
-        return self.backend.open_range(self.path, start, length)
+    @contextmanager
+    def open(self, start: int, length: int) -> Iterator[IO[bytes]]:
+        with (
+            self.slots.use(self.backend, self.path),
+            self.backend.open_range(self.path, start, length) as stream,
+        ):
+            yield stream
 
 
 class MediaStore:
@@ -90,41 +127,51 @@ class MediaStore:
         self.primary = primary
         self.enriched = enriched
         self.prefer_enriched = prefer_enriched
-        self._sizes: OrderedDict[str, int] = OrderedDict()
+        self._sizes: OrderedDict[tuple[str, str | None], int] = OrderedDict()
+        # Apart from each other, so that paused videos do not block the thumbnails.
+        self._streams = Slots(8)
+        self._short = Slots(4)
         self._lock = threading.Lock()
 
     def source(self, file: MediaFile) -> Source:
         if self.prefer_enriched and file.enriched:
-            size = self._enriched_size(file.enriched)
+            size = self._enriched_size(file.enriched, file.enriched_sha256)
             if size is not None:
                 etag = file.enriched_sha256 or f"{file.sha256}-enriched"
-                return Source(self.enriched, file.enriched, size, etag)
+                return Source(self.enriched, file.enriched, size, etag, self._streams)
         if file.original is None:
             raise StorageError("the file is not in the storage")
-        return Source(self.primary, file.original, file.size, file.sha256)
+        return Source(self.primary, file.original, file.size, file.sha256, self._streams)
 
-    def _enriched_size(self, path: str) -> int | None:
-        """The catalog only knows the size of originals. Asking rclone is slow: remember it."""
+    def _enriched_size(self, path: str, content: str | None) -> int | None:
+        """The catalog only knows the size of originals. Asking rclone is slow: remember it.
+
+        `content` is the hash of the copy, which changes when `metadata` writes it again.
+        """
+        key = path, content
         with self._lock:
-            if path in self._sizes:
-                self._sizes.move_to_end(path)
-                return self._sizes[path]
+            if key in self._sizes:
+                self._sizes.move_to_end(key)
+                return self._sizes[key]
         try:
-            stat = self.enriched.stat(path)
+            with self._short.use(self.enriched, path):
+                stat = self.enriched.stat(path)
         except StorageError:
             return None
         if stat is None:
             return None
         with self._lock:
-            self._sizes[path] = stat.size
+            self._sizes[key] = stat.size
             if len(self._sizes) > 10_000:
                 self._sizes.popitem(last=False)
         return stat.size
 
     def read_original(self, file: MediaFile) -> bytes:
         """The whole file, for a thumbnail."""
-        source = Source(self.primary, file.original, file.size, "") if file.original else None
-        source = source or self.source(file)
+        if file.original:
+            source = Source(self.primary, file.original, file.size, "", self._short)
+        else:
+            source = dataclasses.replace(self.source(file), slots=self._short)
         if source.size > _MAX_SOURCE_BYTES:
             raise StorageError("too large for a thumbnail")
         with source.open(0, source.size) as stream:
@@ -134,7 +181,7 @@ class MediaStore:
 def render_thumbnail(data: bytes) -> bytes:
     """WebP of at most 400 pixels, upright. Raises ValueError if it is not an image."""
     try:
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(io.BytesIO(data), formats=_FORMATS) as image:
             if image.width * image.height > _MAX_PIXELS:
                 raise ValueError("too many pixels")
             image.draft("RGB", (THUMB_PX, THUMB_PX))  # decodes large JPEGs much faster
@@ -156,8 +203,9 @@ class ThumbCache:
         self.max_bytes = max_bytes
         self._lock = threading.Lock()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for leftover in root.glob("*/*.part"):
-            leftover.unlink(missing_ok=True)
+        for leftover in root.glob("[0-9a-f][0-9a-f]/*.part"):
+            if _PART_RE.fullmatch(leftover.name):
+                leftover.unlink(missing_ok=True)
         self._total = sum(size for _mtime, size, _path in self._entries())
 
     def _path(self, sha256: str) -> Path:
@@ -166,8 +214,11 @@ class ThumbCache:
         return self.root / sha256[:2] / f"{sha256}-{THUMB_PX}.webp"
 
     def _entries(self) -> list[tuple[int, int, Path]]:
+        """Only our own files: the folder may be shared with others."""
         found = []
-        for path in self.root.glob("*/*.webp"):
+        for path in self.root.glob(f"[0-9a-f][0-9a-f]/*-{THUMB_PX}.webp"):
+            if not _SHA_RE.fullmatch(path.name.removesuffix(f"-{THUMB_PX}.webp")):
+                continue
             try:
                 stat = path.stat()
             except FileNotFoundError:

@@ -7,11 +7,14 @@ temporary directory first), and large files are transferred one at a time.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
@@ -27,8 +30,51 @@ _BATCH_LIMIT = 32 << 20  # larger files are uploaded one at a time
 _HASH_LINE = re.compile(r"^([0-9a-f]{64})  (.+)$")
 
 
+class _Watched(io.RawIOBase):
+    """Output of a process that is killed when it keeps a reader waiting for too long.
+
+    Time in which nobody reads does not count.
+    """
+
+    def __init__(self, process: subprocess.Popen[bytes], timeout: float) -> None:
+        self._process = process
+        self._timeout = timeout
+        self._waiting_since: float | None = None
+        self._late = False
+        self._done = threading.Event()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _watch(self) -> None:
+        while not self._done.wait(min(self._timeout / 4, 5)):
+            since = self._waiting_since
+            if since is not None and time.monotonic() - since > self._timeout:
+                self._late = True
+                self._process.kill()
+                return
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        assert self._process.stdout is not None  # noqa: S101
+        self._waiting_since = time.monotonic()
+        try:
+            count: int = self._process.stdout.readinto(buffer)  # type: ignore[attr-defined]
+        finally:
+            self._waiting_since = None
+        if self._late:
+            raise StorageError(f"rclone sent nothing for {self._timeout:g} seconds")
+        return count
+
+    def close(self) -> None:
+        self._done.set()
+        super().close()
+
+
 class RcloneBackend(StorageBackend):
     name = "rclone"
+    #: For `open_range`, where a person is waiting.
+    range_timeout_s = 60.0
 
     def __init__(
         self,
@@ -171,25 +217,31 @@ class RcloneBackend(StorageBackend):
         return self._cat(rel)
 
     def open_range(self, rel: str, start: int, length: int) -> AbstractContextManager[IO[bytes]]:
-        return self._cat(rel, "--offset", str(start), "--count", str(length))
+        options = ("--offset", str(start), "--count", str(length))
+        return self._cat(rel, *options, timeout=self.range_timeout_s)
 
     @contextmanager
-    def _cat(self, rel: str, *options: str) -> Iterator[IO[bytes]]:
+    def _cat(self, rel: str, *options: str, timeout: float | None = None) -> Iterator[IO[bytes]]:
         with tempfile.TemporaryFile() as errors:
             process = subprocess.Popen(
                 self._command("cat", *options, self._remote(rel)),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=errors,
+                bufsize=-1 if timeout is None else 0,
             )
             assert process.stdout is not None  # noqa: S101
+            output: IO[bytes] = process.stdout
+            if timeout is not None:
+                output = io.BufferedReader(_Watched(process, timeout), CHUNK)
             try:
-                yield process.stdout
-                complete = not process.stdout.read(1)
+                yield output
+                complete = not output.read(1)
             except BaseException:
                 process.kill()
                 raise
             finally:
+                output.close()
                 process.stdout.close()
                 code = process.wait()
             if complete and code:

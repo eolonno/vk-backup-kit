@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -219,6 +220,31 @@ def test_ranges(backend, start, length):
 def test_range_of_a_missing_file(backend):
     with pytest.raises(StorageError), backend.open_range("none", 0, 3) as stream:
         stream.read()
+
+
+def test_a_remote_that_stops_sending_is_given_up(tmp_path, monkeypatch):
+    binary = tmp_path / "rclone"
+    binary.write_text("#!/bin/sh\nprintf 012\nexec sleep 60\n")
+    binary.chmod(0o755)
+    monkeypatch.setattr(RcloneBackend, "range_timeout_s", 0.4)
+    backend = RcloneBackend("fake:store", binary=str(binary))
+    started = time.monotonic()
+    with (
+        pytest.raises(StorageError, match="sent nothing"),
+        backend.open_range("x", 0, 9) as stream,
+    ):
+        stream.read()
+    assert time.monotonic() - started < 10
+
+
+def test_a_slow_reader_does_not_count_as_a_stalled_remote(fake_rclone, source, monkeypatch):
+    monkeypatch.setattr(RcloneBackend, "range_timeout_s", 1.0)
+    backend = RcloneBackend("fake:store", binary=fake_rclone.binary)
+    backend.put(source, "x")
+    with backend.open_range("x", 0, 5) as stream:
+        assert stream.read(1) == b"h"
+        time.sleep(1.5)
+        assert stream.read() == b"ello"
 
 
 def test_rclone_asks_the_remote_for_the_range_only(fake_rclone, source):

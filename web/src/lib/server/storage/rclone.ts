@@ -1,16 +1,20 @@
 import type { Subprocess } from 'bun';
-import { StorageError } from '../errors.ts';
+import { Busy, StorageError } from '../errors.ts';
 import { redact } from '../log/index.ts';
 import { Limit } from './limit.ts';
-import { checkPath, type Range, type Storage } from './types.ts';
+import { checkPath, type Purpose, type Range, type Storage } from './types.ts';
 
 const NOT_FOUND = new Set([3, 4]); // rclone exit codes: directory / file not found
 
 export interface RcloneOptions {
     remote: string;
     binary?: string;
-    /** rclone processes at a time. Each needs some 50 MB of memory. */
+    /** Streams at a time. Each is an rclone process with some 50 MB of memory. */
     concurrency?: number;
+    /** The same for short work: thumbnails and `stat`. Paused videos must not block it. */
+    shortConcurrency?: number;
+    /** How long a stream waits for its turn. */
+    queueMs?: number;
     /** For the first byte and for `stat`. */
     timeoutMs?: number;
     /** A paused player stops reading; it asks for the rest again later. */
@@ -27,17 +31,22 @@ export class RcloneStorage implements Storage {
     readonly label: string;
     readonly #remote: string;
     readonly #binary: string;
-    readonly #limit: Limit;
+    readonly #streams: Limit;
+    readonly #short: Limit;
+    readonly #queueMs: number;
     readonly #timeoutMs: number;
     readonly #idleMs: number;
 
     constructor(options: RcloneOptions) {
         const { remote } = options;
         this.#remote = /[:/]$/.test(remote) ? remote : `${remote}/`;
-        // An on-the-fly remote (":webdav,url=...,pass=...:") can hold credentials.
-        this.label = remote.startsWith(':') ? 'rclone' : `rclone (${remote.split(':')[0]})`;
+        // ":webdav,url=...,pass=...:" and "name,pass=...:" can hold credentials.
+        const name = remote.split(/[,:]/)[0];
+        this.label = name ? `rclone (${name})` : 'rclone';
         this.#binary = options.binary ?? 'rclone';
-        this.#limit = new Limit(options.concurrency ?? 6);
+        this.#streams = new Limit(options.concurrency ?? 6);
+        this.#short = new Limit(options.shortConcurrency ?? 3);
+        this.#queueMs = options.queueMs ?? 20_000;
         this.#timeoutMs = options.timeoutMs ?? 30_000;
         this.#idleMs = options.idleMs ?? 60_000;
     }
@@ -64,7 +73,7 @@ export class RcloneStorage implements Storage {
 
     async stat(path: string, signal?: AbortSignal): Promise<number | null> {
         const target = this.#remote + checkPath(path);
-        return this.#limit.run(async () => {
+        return this.#short.run(async () => {
             const process = this.#spawn(
                 'lsjson',
                 '--stat',
@@ -96,9 +105,10 @@ export class RcloneStorage implements Storage {
         path: string,
         { start, length }: Range,
         signal?: AbortSignal,
+        purpose: Purpose = 'stream',
     ): Promise<ReadableStream<Uint8Array>> {
         const target = this.#remote + checkPath(path);
-        const release = await this.#limit.acquire(signal);
+        const release = await this.#enter(purpose, signal);
         let process: Reader;
         try {
             process = this.#spawn('cat', '--offset', `${start}`, '--count', `${length}`, target);
@@ -162,6 +172,17 @@ export class RcloneStorage implements Storage {
             },
             { highWaterMark: 0 },
         );
+    }
+
+    async #enter(purpose: Purpose, signal?: AbortSignal): Promise<() => void> {
+        if (purpose === 'short') return this.#short.acquire(signal);
+        const late = AbortSignal.timeout(this.#queueMs);
+        try {
+            return await this.#streams.acquire(signal ? AbortSignal.any([signal, late]) : late);
+        } catch (error) {
+            signal?.throwIfAborted();
+            throw late.aborted ? new Busy() : error;
+        }
     }
 
     /** Kills the process when the client has left or nothing happens for too long. */

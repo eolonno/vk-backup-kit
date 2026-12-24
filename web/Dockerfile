@@ -2,7 +2,8 @@
 
 FROM oven/bun:1.4.5 AS build
 
-ARG TARGETARCH=amd64
+# Set by BuildKit. A default here would override it.
+ARG TARGETARCH
 ARG RCLONE_VERSION=1.76.1
 ARG RCLONE_SHA256_AMD64=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
 ARG RCLONE_SHA256_ARM64=3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698
@@ -12,12 +13,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
-    case "$TARGETARCH" in \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in \
         amd64) sum="$RCLONE_SHA256_AMD64" ;; \
         arm64) sum="$RCLONE_SHA256_ARM64" ;; \
-        *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+        *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac; \
-    name="rclone-v${RCLONE_VERSION}-linux-${TARGETARCH}"; \
+    name="rclone-v${RCLONE_VERSION}-linux-${arch}"; \
     curl -fsSL -o /tmp/rclone.zip "https://downloads.rclone.org/v${RCLONE_VERSION}/${name}.zip"; \
     echo "${sum}  /tmp/rclone.zip" | sha256sum -c -; \
     unzip -q /tmp/rclone.zip -d /tmp; \

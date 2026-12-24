@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows
   [docs/viewer.md](docs/viewer.md). It looks like the web app and brings its own fonts.
 - `index` keeps the message texts in the catalog, with full-text search. Existing catalogs are
   upgraded; run `index` once to add the texts, or set `export.index_text = false`.
+  Version 0.1.0 cannot open an upgraded catalog.
 - `open_range` for storage backends, with a default for existing plugins.
 - Dockerfile and a compose example for the viewer.
 - Environment variables for the storage backend and the viewer.

@@ -69,6 +69,11 @@ export class Catalog {
             .join('|');
     }
 
+    /** Changes when the file is replaced, but not when it is written to. */
+    file(): string {
+        return String(statSync(this.path, { throwIfNoEntry: false })?.ino);
+    }
+
     /** `db.query()` keeps prepared statements, so use constant SQL and bind everything else. */
     get db(): Database {
         const stamp = this.stamp();

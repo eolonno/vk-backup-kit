@@ -28,6 +28,13 @@ export class StorageError extends AppError {
     }
 }
 
+/** Too many transfers at once. */
+export class Busy extends AppError {
+    constructor() {
+        super(503, 'too many transfers at once');
+    }
+}
+
 /** The catalog is missing, broken or has another schema. The message is for the operator. */
 export class CatalogError extends AppError {
     constructor(message: string, options?: ErrorOptions) {

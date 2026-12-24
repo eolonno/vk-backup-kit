@@ -1,7 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { ApiError } from '#lib/types/api.ts';
 import { getApp, type App } from '../app.ts';
-import { AppError, isAbort } from '../errors.ts';
+import { AppError, Busy, isAbort } from '../errors.ts';
 import { log } from '../log/index.ts';
 
 export function problem(
@@ -25,6 +25,10 @@ export function handle<E extends RequestEvent>(
             const { requestId } = event.locals;
             if (isAbort(error) || event.request.signal.aborted)
                 return new Response(null, { status: 499 });
+            if (error instanceof Busy)
+                return problem(503, 'too many transfers at once; try again', event, {
+                    'Retry-After': '10',
+                });
             if (error instanceof AppError) {
                 if (error.status >= 500)
                     log.warn('request failed', { requestId, route: event.route.id, error });

@@ -121,7 +121,9 @@ def link(url: str | None, url_kind: str, detail: str) -> str | None:
 def search_expression(text: str) -> str:
     """FTS5 query: every word must occur, as a beginning of a word; "quotes" match exactly."""
     terms = []
-    for phrase, word in _QUERY_RE.findall(text.replace("ё", "е").replace("Ё", "Е")):
+    for phrase, word in _QUERY_RE.findall(
+        text.replace("\0", " ").replace("ё", "е").replace("Ё", "Е")
+    ):
         if word:
             terms.append(f'"{word}"*')
         elif re.search(r"\w", phrase):

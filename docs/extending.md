@@ -94,6 +94,8 @@ Worth overriding:
   uses it when you seek in a video. The default reads the file from the beginning and drops what
   comes before `start`.
 
+The viewer calls `stat`, `open_read` and `open_range` from several threads at once.
+
 Raise `StorageError` for everything that goes wrong. Paths are relative, use `/`, and have been checked
 with `check_rel` when they reach `_write` through `put`.
 

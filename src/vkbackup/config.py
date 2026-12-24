@@ -118,6 +118,7 @@ class ViewerConfig:
     page_size: int = 50
     prefer_enriched: bool = True
     timezone: str = ""
+    allowed_hosts: tuple[str, ...] = ()
     basic_auth_user: str = ""
     basic_auth_password: str = field(default="", repr=False)
 
@@ -360,6 +361,7 @@ ENV_KEYS = {
     "VKBACKUP_VIEWER_PAGE_SIZE": ("viewer", "page_size"),
     "VKBACKUP_VIEWER_PREFER_ENRICHED": ("viewer", "prefer_enriched"),
     "VKBACKUP_VIEWER_TIMEZONE": ("viewer", "timezone"),
+    "VKBACKUP_VIEWER_ALLOWED_HOSTS": ("viewer", "allowed_hosts"),
     "VKBACKUP_VIEWER_USER": ("viewer", "basic_auth_user"),
     "VKBACKUP_VIEWER_PASSWORD": ("viewer", "basic_auth_password"),
 }
@@ -372,6 +374,8 @@ def _env_value(name: str, keys: tuple[str, ...], text: str) -> Any:
         hint = get_type_hints(hint)[key]
     if hint is Path or Path in get_args(hint):
         return str(Path(text).expanduser().absolute())
+    if get_origin(hint) is tuple:
+        return [item.strip() for item in text.split(",") if item.strip()]
     if hint is bool:
         choices = {"true": True, "1": True, "false": False, "0": False}
         _check(text.lower() in choices, name, "must be true or false")
@@ -391,6 +395,10 @@ def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> None:
                 return  # reported as a type error by the validation that follows
         node[keys[-1]] = value
 
+    in_file = data.get("storage", {})
+    chosen = env.get("VKBACKUP_STORAGE_BACKEND")
+    if isinstance(in_file, dict) and chosen and chosen != in_file.get("backend", "local"):
+        in_file.pop("options", None)  # they belong to the other backend
     for name, keys in ENV_KEYS.items():
         if value := env.get(name):
             put(keys, _env_value(name, keys, value))

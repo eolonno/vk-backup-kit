@@ -3,6 +3,7 @@ import { getApp } from '#lib/server/app.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { problem } from '#lib/server/http/api.ts';
 import { loginMatches } from '#lib/server/http/auth.ts';
+import { hostAllowed } from '#lib/server/http/host.ts';
 import { log } from '#lib/server/log/index.ts';
 
 export const init: ServerInit = async () => {
@@ -32,6 +33,12 @@ export const handle: Handle = async ({ event, resolve }) => {
     let response: Response;
     if (event.request.method !== 'GET' && event.request.method !== 'HEAD')
         response = problem(405, 'this site is read-only', event, { Allow: 'GET, HEAD' });
+    else if (!(await knownHost(event)))
+        response = problem(
+            403,
+            'unknown host name; add it to VKBACKUP_VIEWER_ALLOWED_HOSTS',
+            event,
+        );
     else if (!(await allowed(event)))
         response = problem(401, 'login required', event, {
             'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"',
@@ -53,6 +60,13 @@ export const handle: Handle = async ({ event, resolve }) => {
     });
     return response;
 };
+
+/** With a login, a foreign name gets nothing: the browser keeps the password per name. */
+async function knownHost(event: Parameters<Handle>[0]['event']): Promise<boolean> {
+    if (event.route.id === '/healthz') return true;
+    const { login, allowedHosts } = (await getApp()).config;
+    return !!login || hostAllowed(event.request.headers.get('Host'), allowedHosts);
+}
 
 async function allowed(event: Parameters<Handle>[0]['event']): Promise<boolean> {
     if (event.route.id === '/healthz') return true;

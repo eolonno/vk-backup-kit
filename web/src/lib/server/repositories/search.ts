@@ -14,7 +14,7 @@ const fold = (text: string) => text.replaceAll('ё', 'е').replaceAll('Ё', 'Е'
 
 /** FTS5 query: every word must occur, as a beginning of a word; "quotes" match exactly. */
 export function searchExpression(text: string): string {
-    return [...fold(text).matchAll(QUERY)]
+    return [...fold(text.replaceAll('\0', ' ')).matchAll(QUERY)]
         .filter(([match]) => /[\p{L}\p{N}]/u.test(match))
         .map(([, phrase, word]) => (word ? `"${word}"*` : `"${phrase}"`))
         .join(' ');

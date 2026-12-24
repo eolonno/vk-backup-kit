@@ -39,6 +39,12 @@ const schema = z
                 }),
         ),
         VKBACKUP_PREFER_ENRICHED: flag(true),
+        VKBACKUP_VIEWER_ALLOWED_HOSTS: text.transform((value) =>
+            (value ?? '')
+                .split(',')
+                .map((name) => name.trim().replace(/\.$/, '').toLowerCase())
+                .filter(Boolean),
+        ),
         VKBACKUP_VIEWER_USER: text,
         VKBACKUP_VIEWER_PASSWORD: text,
         LOG_LEVEL: z.preprocess(
@@ -71,6 +77,8 @@ export interface Config {
     thumbCacheBytes: number;
     timezone: string;
     preferEnriched: boolean;
+    /** Names under which the site may be opened, next to IP addresses and local names. */
+    allowedHosts: string[];
     login: { user: string; password: string } | null;
     logLevel: (typeof LEVELS)[number];
 }
@@ -97,6 +105,7 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
         thumbCacheBytes: v.VKBACKUP_THUMB_CACHE_MB * 2 ** 20,
         timezone: v.VKBACKUP_TIMEZONE,
         preferEnriched: v.VKBACKUP_PREFER_ENRICHED,
+        allowedHosts: v.VKBACKUP_VIEWER_ALLOWED_HOSTS,
         login:
             v.VKBACKUP_VIEWER_USER && v.VKBACKUP_VIEWER_PASSWORD
                 ? { user: v.VKBACKUP_VIEWER_USER, password: v.VKBACKUP_VIEWER_PASSWORD }

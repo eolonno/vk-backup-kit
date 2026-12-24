@@ -44,6 +44,10 @@ timezone = "Europe/Berlin"  # default: the time zone of the export
 basic_auth_user = "me"      # with the password in VKBACKUP_VIEWER_PASSWORD
 ```
 
+Without a login, the viewer answers only to IP addresses, names without a dot such as `nas`, and
+`localhost`, so that other websites cannot read your messages through your browser. If you open it
+under another name, add that name to `allowed_hosts`.
+
 The login is sent without encryption unless a proxy adds HTTPS. It keeps out other people in your
 network, and is not enough for the internet.
 
@@ -84,10 +88,12 @@ environment:
 rclone expects the password in its own format, which `rclone obscure` prints. That format is easy to
 reverse, so treat it like the password. An account that can only read is enough.
 
-The catalog can come from the same place. Upload it when no other `vkbackup` command is running:
+The catalog can come from the same place. Upload a copy made by SQLite, because recent changes may
+still be in a second file, `catalog.sqlite-wal`:
 
 ```bash
-rclone copyto state/catalog.sqlite store:Backups/VK/catalog.sqlite
+sqlite3 state/catalog.sqlite ".backup catalog-copy.sqlite"
+rclone copyto catalog-copy.sqlite store:Backups/VK/catalog.sqlite
 ```
 
 Set `VKBACKUP_CATALOG_REMOTE` to `store:Backups/VK/catalog.sqlite` and give the container a writable

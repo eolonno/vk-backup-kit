@@ -5,9 +5,12 @@ set -eu
 if [ -n "${VKBACKUP_CATALOG_REMOTE:-}" ]; then
     target="$VKBACKUP_CATALOG"
     echo "checking for a newer catalog"
+    version() { stat -c '%i %Y %s' "$target" 2>/dev/null || true; }
+    before="$(version)"
     # rclone writes to a temporary name first, so a failed download cannot damage the old file.
     if rclone copyto --update "$VKBACKUP_CATALOG_REMOTE" "$target"; then
-        rm -f "$target-wal" "$target-shm"
+        # Changes in the old WAL file belong to the old catalog. Without a download they count.
+        [ "$before" = "$(version)" ] || rm -f "$target-wal" "$target-shm"
     elif [ -f "$target" ]; then
         echo "download failed; using the catalog from last time" >&2
     else

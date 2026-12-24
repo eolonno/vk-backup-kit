@@ -11,6 +11,7 @@ import json
 import os
 import re
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -34,7 +35,16 @@ from vkbackup.errors import ConfigError, VkBackupError
 from vkbackup.indexer import index_export
 from vkbackup.models import Status
 from vkbackup.storage import create_backends
-from vkbackup.viewer.media import RangeError, ThumbCache, parse_range, render_thumbnail
+from vkbackup.viewer import queries
+from vkbackup.viewer.media import (
+    BusyError,
+    MediaStore,
+    RangeError,
+    Slots,
+    ThumbCache,
+    parse_range,
+    render_thumbnail,
+)
 from vkbackup.viewer.queries import Queries, link, reason, search_expression, snippet
 from vkbackup.viewer.server import ViewerServer
 
@@ -344,7 +354,10 @@ def test_errors_are_json(client, path, status):
     assert reply.status == status and reply.json["error"]
 
 
-def test_page_size_is_bounded(client):
+def test_page_size_is_bounded(client, monkeypatch):
+    monkeypatch.setattr(queries, "MAX_PAGE", 40)
+    assert len(ids(client.json(f"/api/chats/{fx.ALICE}/messages?limit=100000"))) == 40
+    monkeypatch.undo()
     assert len(ids(client.json(f"/api/chats/{fx.ALICE}/messages?limit=100000"))) == 130
     assert len(ids(client.json(f"/api/chats/{fx.ALICE}/messages?limit=-5"))) == 1
 
@@ -477,6 +490,19 @@ def test_enriched_copies_are_preferred(cfg):
         assert client.get(f"/media/{digest}").body == PHOTOS["red"]
 
 
+def test_a_rewritten_copy_is_served_whole(cfg):
+    digest = sha(PHOTOS["red"])
+    backend = create_backends(cfg)[1]
+    with serving(cfg) as client:
+        for copy in (jpeg("green"), jpeg("green") + b"longer" * 50):
+            backend.put_stream(io.BytesIO(copy), "enriched/a.jpg", len(copy))
+            catalog = Catalog(cfg.state.dir / "catalog.sqlite")
+            catalog.set_enriched(backend.identity, "enriched/a.jpg", digest, sha(copy), "d")
+            catalog.commit()
+            catalog.close()
+            assert client.get(f"/media/{digest}").body == copy
+
+
 def test_media_through_rclone(cfg, make_config, fake_rclone):
     """The same relative paths on another backend, as after moving the backup."""
     local = Path(cfg.storage.options["path"])
@@ -524,6 +550,38 @@ def test_thumbnails_are_small_and_upright():
         assert image.size == (200, 400)
     with pytest.raises(ValueError, match="not a readable image"):
         render_thumbnail(b"no image")
+
+
+def test_thumbnails_of_common_formats_only():
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 12), "red").save(buffer, "EPS")  # Pillow would start Ghostscript
+    with pytest.raises(ValueError, match="not a readable image"):
+        render_thumbnail(buffer.getvalue())
+
+
+def test_thumbnail_cache_leaves_other_files_alone(tmp_path):
+    names = ("2019/movie.part", "2019/holiday.webp", "ab/holiday.webp", "ab/movie.part")
+    for name in names:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(b"x" * 500)
+    own = tmp_path / "ab" / f"{'0' * 32}.part"
+    own.touch()
+    cache = ThumbCache(tmp_path, 100)
+    for i in range(3):
+        cache.put(f"{i:064x}", b"x" * 90)
+    assert all((tmp_path / name).exists() for name in names) and not own.exists()
+
+
+def test_busy_remote(cfg, make_config, fake_rclone, monkeypatch):
+    options = {"remote": "fake:VK", "binary": fake_rclone.binary}
+    store = MediaStore(
+        *create_backends(make_config(storage={"backend": "rclone", "options": options})), True
+    )
+    slots = Slots(1, wait_s=0.05)
+    with slots.use(store.primary, "a"), pytest.raises(BusyError), slots.use(store.primary, "b"):
+        pass
+    with slots.use(store.primary, "a"):
+        pass
 
 
 def test_thumbnail_cache_is_bounded(tmp_path):
@@ -607,6 +665,45 @@ def test_login(make_config, cfg):
             assert client.get(path, Authorization=basic("me:wrong")).status == 401
             assert client.get(path, Authorization="Basic %%%").status == 401
             assert client.get(path, Authorization=basic("me:пароль")).status == 200
+
+
+@pytest.mark.parametrize(
+    ("host", "status"),
+    [
+        ("127.0.0.1:8080", 200),
+        ("[::1]:8080", 200),
+        ("localhost", 200),
+        ("nas:8080", 200),
+        ("VK.example.org.:443", 200),
+        ("evil.example", 403),
+        ("127.0.0.1.evil.example:8080", 403),
+    ],
+)
+def test_foreign_host_names_are_refused(cfg, host, status):
+    """Otherwise another website could read everything by DNS rebinding."""
+    viewer = dataclasses.replace(cfg.viewer, allowed_hosts=("vk.example.org",))
+    with serving(dataclasses.replace(cfg, viewer=viewer)) as client:
+        assert client.get("/api/chats", Host=host).status == status
+        assert client.get("/healthz", Host=host).status == 200
+
+
+def test_a_body_is_not_the_next_request(client):
+    hidden = b"GET /api/chats HTTP/1.1\r\nHost: x\r\n\r\n"
+    head = f"GET /healthz HTTP/1.1\r\nHost: x\r\nContent-Length: {len(hidden)}\r\n\r\n"
+    with socket.create_connection(("127.0.0.1", client.port), timeout=10) as raw:
+        raw.sendall(head.encode() + hidden)
+        with raw.makefile("rb") as reply:
+            assert reply.read().count(b"HTTP/1.1 ") == 1
+
+
+def test_odd_requests_are_no_server_errors(client):
+    wanted = f"bytes={'9' * 5000}-"
+    assert client.get(f"/media/{sha(VIDEO)}", Range=wanted).status == 200
+    with socket.create_connection(("127.0.0.1", client.port), timeout=10) as raw:
+        raw.sendall(b"GET http://[/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        with raw.makefile("rb") as reply:
+            assert reply.readline().split()[1] == b"400"
+    assert "results" in search(client, '"a\0b"')
 
 
 def test_half_a_login_is_refused(make_config, cfg):

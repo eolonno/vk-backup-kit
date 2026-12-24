@@ -64,7 +64,7 @@ export class MessageRepository {
     }
 
     #around(chat: number, limit: number, key: Key): MessagePage {
-        const head = Math.max(1, Math.floor(limit / 2));
+        const head = Math.floor(limit / 2);
         const past = this.#older(chat, key, head + 1);
         const future = this.#newer(chat, key, limit - head + 1, true);
         const rows = [...past.slice(0, head).reverse(), ...future.slice(0, limit - head)];

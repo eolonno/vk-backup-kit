@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime
 from fnmatch import fnmatchcase
@@ -154,6 +155,16 @@ def _marks(values: Sequence[object]) -> str:
     return ",".join("?" * len(values))
 
 
+def _statements(script: str) -> Iterator[str]:
+    """`executescript` would commit first, so scripts inside a transaction are split."""
+    statement = ""
+    for line in script.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            yield statement
+            statement = ""
+
+
 def _order_key(message: Message) -> tuple[int, int]:
     """(Unix time or 0, numeric message id): the order of messages within a chat."""
     ts = int(datetime.fromisoformat(message.ts_iso).timestamp()) if message.ts_iso else 0
@@ -168,16 +179,13 @@ class Catalog:
         self.path = path
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode = WAL")
+        self._use_wal()
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             self.db.close()
             raise VkBackupError(f"{path} was created by a newer version of vkbackup")
-        if 0 < version < SCHEMA_VERSION:
-            self._migrate(version)
-        self.db.executescript(SCHEMA)
-        self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        self.db.commit()
+        if version < SCHEMA_VERSION:
+            self._upgrade()
 
     @classmethod
     def open_readonly(cls, path: Path) -> Catalog:
@@ -214,22 +222,47 @@ class Catalog:
             return catalog
         raise VkBackupError(f"cannot read {path}: {error}")
 
-    def _migrate(self, version: int) -> None:
-        """All steps in one transaction, so a failure leaves the old catalog intact."""
+    def _use_wal(self) -> None:
+        """SQLite does not wait by itself if another process is switching at the same time."""
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                self.db.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or time.monotonic() > deadline:
+                    self.db.close()
+                    raise
+                time.sleep(0.05)
+
+    def _upgrade(self) -> None:
+        """Create or migrate in one transaction, so a failure leaves the old catalog intact."""
+        self.db.execute("PRAGMA busy_timeout = 60000")  # another process may be upgrading it
         try:
             self.db.execute("BEGIN IMMEDIATE")
-            for step in range(version, SCHEMA_VERSION):
-                for statement in MIGRATIONS[step]:
+            # Only now is it certain that no other process changes the version.
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise VkBackupError(f"{self.path} was created by a newer version of vkbackup")
+            if 0 < version < SCHEMA_VERSION:
+                for step in range(version, SCHEMA_VERSION):
+                    for statement in MIGRATIONS[step]:
+                        self.db.execute(statement)
+            if version < SCHEMA_VERSION:
+                for statement in _statements(SCHEMA):
                     self.db.execute(statement)
-            self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self.db.commit()
+            self.db.execute("PRAGMA busy_timeout = 5000")
         except BaseException:
             self.db.rollback()
             self.db.close()
             raise
-        log.warning(
-            "catalog upgraded; run `vkbackup index` once to add the message texts for the viewer"
-        )
+        if 0 < version < SCHEMA_VERSION:
+            log.warning(
+                "catalog upgraded; run `vkbackup index` once to add the message texts"
+                " for the viewer"
+            )
 
     def close(self) -> None:
         self.db.close()
@@ -325,8 +358,12 @@ class Catalog:
         if self.has_text:
             self.db.execute("DELETE FROM message_text")
             self.db.execute("INSERT INTO message_fts(message_fts) VALUES('rebuild')")
-            self.commit()
+            self.set_meta("vacuum_pending", "1")  # in case we are interrupted before the end
+        self.commit()
+        if self.get_meta("vacuum_pending"):
             self.db.execute("VACUUM")
+            self.db.execute("DELETE FROM meta WHERE key = 'vacuum_pending'")
+            self.commit()
 
     def totals(self) -> dict[str, int]:
         return {

@@ -18,6 +18,9 @@ services:
       - "${VIEWER_BIND:-127.0.0.1}:${VIEWER_PORT:-8080}:8080"
     environment:
       VKBACKUP_TIMEZONE: "${VIEWER_TIMEZONE:-UTC+03:00}"
+      # Names under which a browser opens the site, such as "vk.example.org". IP addresses and
+      # names without a dot always work, and with a login every name does.
+      VKBACKUP_VIEWER_ALLOWED_HOSTS: "${VIEWER_ALLOWED_HOSTS:-}"
       VKBACKUP_VIEWER_USER: "${VIEWER_USER:-}"
       VKBACKUP_VIEWER_PASSWORD: "${VIEWER_PASSWORD:-}"
       # Backup on an rclone remote instead of a local folder. The remote "store" is defined by

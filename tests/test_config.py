@@ -167,6 +167,11 @@ def test_viewer_settings_from_the_environment(tmp_path):
     assert cfg.viewer.port == 9000 and cfg.viewer.cache_dir == Path("/cache")
     assert not cfg.viewer.prefer_enriched and cfg.viewer.basic_auth_password == "12345"
     assert "12345" not in repr(cfg)
+    with_file = {"storage": {"options": {"path": "backup"}}}
+    env = {"VKBACKUP_STORAGE_BACKEND": "rclone", "VKBACKUP_RCLONE_REMOTE": "cloud:VK"}
+    assert build_config(with_file, tmp_path, env).storage.options == {"remote": "cloud:VK"}
+    env = {"VKBACKUP_VIEWER_ALLOWED_HOSTS": "vk.example.org, nas.local"}
+    assert build(tmp_path, env).viewer.allowed_hosts == ("vk.example.org", "nas.local")
     local = build(tmp_path, {"VKBACKUP_STORAGE_PATH": "/backup"})
     assert local.storage.options == {"path": "/backup"}
 

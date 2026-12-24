@@ -84,10 +84,12 @@
             }
         } catch (error) {
             toast.error(t.media.loadFailed, { description: (error as Error).message });
-            if (!item) onclose();
+            if (view === id && !item) onclose();
         } finally {
             busy = false;
         }
+        // Another picture may have been opened in the meantime.
+        if (view && view !== id) void ensure(view);
     }
 
     function reset() {

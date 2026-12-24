@@ -32,6 +32,13 @@ test('serves chats, pages and errors as JSON', async ({ request }) => {
     }
 });
 
+test('does not answer under a foreign name', async ({ request }) => {
+    const headers = { Host: 'evil.example' };
+    for (const path of ['/', '/api/v1/chats', `/chats/${ALICE}`])
+        expect((await request.get(path, { headers })).status(), path).toBe(403);
+    expect((await request.get('/healthz', { headers })).status()).toBe(200);
+});
+
 test('only reads, and sends strict headers', async ({ request }) => {
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
         const response = await request.fetch('/api/v1/chats', { method, data: {} });

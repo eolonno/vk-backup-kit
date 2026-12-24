@@ -33,7 +33,7 @@ export class SearchService {
     async search(filter: SearchFilter, limit: number, cursor: string | null): Promise<SearchPage> {
         const expression = searchExpression(filter.text);
         if (!expression) return EMPTY;
-        const snapshot = await this.snapshots.get();
+        const snapshot = await this.snapshots.forThisFile();
         if (this.#stamp !== snapshot.stamp) {
             this.#results.clear();
             this.#stamp = snapshot.stamp;
@@ -54,6 +54,7 @@ export class SearchService {
                     if (only !== null && texts.chat[id] !== only) return false;
                     if (sender === 'me' && !texts.own[id]) return false;
                     if (typeof sender === 'number' && texts.sender[id] !== sender) return false;
+                    if (!ts) return !from && !to; // without a date
                     return ts >= start && ts < end;
                 }),
             ).sort((a, b) => texts.ts[b]! - texts.ts[a]! || b - a);

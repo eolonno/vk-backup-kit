@@ -57,6 +57,8 @@ export interface TextIndex {
 
 export interface Snapshot {
     stamp: string;
+    /** Changes when the catalog is replaced by another file, not when it is written to. */
+    file: string;
     builtMs: number;
     chats: ChatFacts[];
     byId: Map<number, ChatFacts>;
@@ -91,7 +93,7 @@ function addFile(target: Map<MediaKind, FileCount>, kind: MediaKind, bytes: numb
     } else target.set(kind, { kind, files: 1, bytes });
 }
 
-async function build(db: Database, clock: Clock, stamp: string): Promise<Snapshot> {
+async function build(db: Database, clock: Clock, stamp: string, file: string): Promise<Snapshot> {
     const started = performance.now();
     const chats = db
         .query<{ peer_id: number; kind: ChatKind; title: string }, []>(
@@ -225,6 +227,7 @@ async function build(db: Database, clock: Clock, stamp: string): Promise<Snapsho
     );
     return {
         stamp,
+        file,
         builtMs: Math.round(performance.now() - started),
         chats,
         byId,
@@ -295,12 +298,22 @@ export class SnapshotRepository {
         return current;
     }
 
+    /** For work with ids of the catalog: another file may have given them to other messages. */
+    async forThisFile(): Promise<Snapshot> {
+        const snapshot = await this.get();
+        if (snapshot.file === this.catalog.file()) return snapshot;
+        await this.#building; // may have started with the old file
+        const next = this.#current;
+        return next && next.file === this.catalog.file() ? next : this.#rebuild();
+    }
+
     #rebuild(): Promise<Snapshot> {
         this.#building ??= (async () => {
             const stamp = this.catalog.stamp();
+            const file = this.catalog.file();
             const db = this.catalog.fork();
             try {
-                this.#current = await build(db, this.clock, stamp);
+                this.#current = await build(db, this.clock, stamp, file);
                 this.#checked = Date.now();
                 log.info('catalog read', {
                     ms: this.#current.builtMs,

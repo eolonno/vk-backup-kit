@@ -21,7 +21,7 @@ export interface Source {
 
 export class MediaService {
     readonly #sizes = new Map<string, number | null>();
-    /** Each one holds a file and a decoded picture in memory. */
+    /** Each one holds a file in memory. */
     readonly #rendering = new Limit(4);
     readonly #inFlight = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
 
@@ -36,7 +36,7 @@ export class MediaService {
     async source(sha256: string): Promise<{ file: StoredFile; source: Source }> {
         const file = this.files.file(sha256);
         if (file.enriched && (this.config.preferEnriched || !file.original)) {
-            const size = await this.#enrichedSize(file.enriched.path);
+            const size = await this.#enrichedSize(file.enriched);
             if (size !== null) {
                 const etag = file.enriched.sha256 ?? `${sha256}-enriched`;
                 return { file, source: { path: file.enriched.path, size, etag } };
@@ -46,14 +46,19 @@ export class MediaService {
         return { file, source: { path: file.original, size: file.size, etag: sha256 } };
     }
 
-    /** The catalog only knows the size of originals. Asking rclone is slow: remember it. */
-    async #enrichedSize(path: string): Promise<number | null> {
-        const known = this.#sizes.get(path);
+    /**
+     * The catalog only knows the size of originals. Asking rclone is slow: remember it, until
+     * `metadata` writes the copy again.
+     */
+    async #enrichedSize(copy: { path: string; sha256: string | null }): Promise<number | null> {
+        const { path } = copy;
+        const key = `${copy.sha256}:${path}`;
+        const known = this.#sizes.get(key);
         if (known !== undefined) return known;
         try {
             const size = await this.storage.stat(path);
             if (this.#sizes.size >= MAX_KNOWN_SIZES) this.#sizes.clear();
-            this.#sizes.set(path, size);
+            this.#sizes.set(key, size);
             return size;
         } catch {
             return null; // the original is still there
@@ -85,7 +90,7 @@ export class MediaService {
         return this.#rendering.run(async () => {
             const length = file.original ? file.size : await this.storage.stat(path);
             if (!length) throw new StorageError('the file is missing in the storage');
-            const stream = await this.storage.read(path, { start: 0, length });
+            const stream = await this.storage.read(path, { start: 0, length }, undefined, 'short');
             const thumb = await renderThumbnail(await new Response(stream).bytes(), size);
             this.thumbs.setDimensions(sha256, thumb.original);
             await this.thumbs.put(key, thumb.data);

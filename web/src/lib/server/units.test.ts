@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseConfig } from './config/index.ts';
 import { loginMatches } from './http/auth.ts';
+import { hostAllowed } from './http/host.ts';
 import { contentType, etagMatches, parseRange } from './http/file.ts';
 import { mediaKinds, messagePosition, searchFilter } from './http/params.ts';
 import { redact } from './log/index.ts';
@@ -119,6 +120,17 @@ describe('http', () => {
         expect(loginMatches(header('me:пароль:1'), login)).toBe(true);
         for (const bad of [null, '', 'Basic', header('me:'), header('me:пароль:1').slice(6)])
             expect(loginMatches(bad, login)).toBe(false);
+    });
+
+    test('foreign host names', () => {
+        const names = parseConfig({
+            VKBACKUP_LOCAL_ROOT: '/backup',
+            VKBACKUP_VIEWER_ALLOWED_HOSTS: 'VK.example.org, nas.local',
+        }).allowedHosts;
+        for (const host of ['127.0.0.1:80', '[::1]:80', 'nas:80', 'nas.local', 'vk.example.org.'])
+            expect(hostAllowed(host, names), host).toBe(true);
+        for (const host of ['evil.example', '127.0.0.1.evil.example:80'])
+            expect(hostAllowed(host, names), host).toBe(false);
     });
 
     test('parameters', () => {
@@ -237,6 +249,22 @@ else tail -c "+$(($3 + 1))" "$file" | head -c "$5"; fi
     test('does not show credentials of a remote', () => {
         const remote = ':webdav,url=https://x,pass=secret:dir';
         expect(new RcloneStorage({ remote }).label).toBe('rclone');
+        const named = new RcloneStorage({ remote: 'store,pass=secret:dir' });
+        expect(named.label).toBe('rclone (store)');
+    });
+
+    test('streams that nobody reads do not block short work, and others wait only so long', async () => {
+        const busy = new RcloneStorage({ remote: 'remote:', binary, concurrency: 1, queueMs: 100 });
+        const abort = new AbortController();
+        const hanging = busy.read('slow', { start: 0, length: 1 }, abort.signal);
+        hanging.catch(() => {});
+        expect(await busy.stat('a.txt')).toBe(10);
+        const short = busy.read('a.txt', { start: 0, length: 2 }, undefined, 'short');
+        expect(await read(short)).toBe('01');
+        await expect(busy.read('a.txt', { start: 0, length: 2 })).rejects.toThrow('too many');
+        abort.abort();
+        await expect(hanging).rejects.toThrow();
+        expect(await read(busy.read('a.txt', { start: 0, length: 2 }))).toBe('01');
     });
 });
 

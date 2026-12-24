@@ -51,6 +51,7 @@ All settings are environment variables. Empty ones count as not set.
 | `VKBACKUP_THUMB_CACHE_MB`                          | `500`                                   | Size limit of the thumbnails                          |
 | `VKBACKUP_TIMEZONE`                                | `UTC+03:00`                             | For all times, such as `Europe/Berlin`                |
 | `VKBACKUP_PREFER_ENRICHED`                         | `true`                                  | Show the copies with added metadata, if there are any |
+| `VKBACKUP_VIEWER_ALLOWED_HOSTS`                    |                                         | Names under which the site is opened, see below       |
 | `VKBACKUP_VIEWER_USER`, `VKBACKUP_VIEWER_PASSWORD` |                                         | Asks for a login. Set both or neither                 |
 | `LOG_LEVEL`                                        | `info`                                  | `debug`, `info`, `warn`, `error` or `silent`          |
 | `HOST`, `PORT`                                     | `0.0.0.0`, `3000` (`8080` in the image) | Address of the server                                 |
@@ -60,6 +61,11 @@ rclone reads its own variables, such as `RCLONE_CONFIG` or `RCLONE_CONFIG_STORE_
 In the image, `VKBACKUP_CATALOG_REMOTE` (such as `store:Backups/VK/catalog.sqlite`) downloads the
 catalog at every start if the remote one is newer. It needs a writable `/data`. If the download
 fails, the last catalog is used.
+
+Without a login, the site answers only to IP addresses, names without a dot such as `nas`, and
+`localhost`. If you open it under another name, such as `vk.example.org` or `nas.local`, put that name
+into `VKBACKUP_VIEWER_ALLOWED_HOSTS`; several are separated by commas. This keeps other websites from
+reading your messages through your browser.
 
 ## Good to know
 

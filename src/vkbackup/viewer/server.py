@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import queue
@@ -33,6 +34,7 @@ from vkbackup.config import Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
 from vkbackup.storage import create_backends
 from vkbackup.viewer.media import (
+    BusyError,
     MediaStore,
     RangeError,
     ThumbCache,
@@ -68,6 +70,22 @@ _IMMUTABLE = "private, max-age=31536000, immutable"
 
 class BadRequestError(Exception):
     """A parameter is wrong; the message says which."""
+
+
+def host_allowed(header: str | None, names: frozenset[str]) -> bool:
+    """Whether the address in the browser is one of ours.
+
+    Another website can point its own name to this server (DNS rebinding) and would then be
+    allowed to read the replies. It cannot do that with an IP address or a name without a dot.
+    """
+    host = re.sub(r":\d*$", "", header or "").strip("[]").rstrip(".").lower()
+    if "." not in host or host.endswith(".localhost") or host in names:
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 class CatalogPool:
@@ -139,6 +157,7 @@ class Viewer:
             for entry in resources.files("vkbackup.viewer").joinpath("static").iterdir()
             if Path(entry.name).suffix in _STATIC_TYPES
         }
+        self.hosts = frozenset(name.rstrip(".").lower() for name in viewer.allowed_hosts)
         login = f"{viewer.basic_auth_user}:{viewer.basic_auth_password}"
         self.login = login.encode() if viewer.basic_auth_user else None
         self._cache: dict[str, tuple[tuple[int, ...], float, Any]] = {}
@@ -186,6 +205,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._started = False
+        if "Content-Length" in self.headers or "Transfer-Encoding" in self.headers:
+            self.close_connection = True  # a body would be read as the next request
         try:
             self._route()
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -194,6 +215,12 @@ class Handler(BaseHTTPRequestHandler):
             self._problem(HTTPStatus.BAD_REQUEST, str(exc))
         except NotFoundError as exc:
             self._problem(HTTPStatus.NOT_FOUND, str(exc))
+        except BusyError:
+            self._problem(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "too many transfers at once; try again",
+                **{"Retry-After": "10"},
+            )
         except StorageError as exc:
             log.warning("cannot read from the storage: %s", exc)
             self._problem(HTTPStatus.BAD_GATEWAY, "the storage cannot deliver this file")
@@ -277,13 +304,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self) -> None:
         self.viewer = self.server.viewer
-        parts = urlsplit(self.path)
+        try:
+            parts = urlsplit(self.path)
+        except ValueError:
+            raise BadRequestError("malformed address") from None
         self.params = parse_qs(parts.query)
         path = parts.path
         if path == "/healthz":
             with self.viewer.queries() as q:
                 q.ping()
             self._json({"status": "ok"})
+            return
+        # With a login, a foreign name gets nothing: the browser keeps the password per name.
+        if self.viewer.login is None and not host_allowed(
+            self.headers.get("Host"), self.viewer.hosts
+        ):
+            self._json(
+                {"error": "unknown host name; add it to viewer.allowed_hosts"},
+                HTTPStatus.FORBIDDEN,
+            )
             return
         if not self.viewer.allowed(self.headers.get("Authorization")):
             self._json(

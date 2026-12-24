@@ -55,13 +55,14 @@ export class MediaRepository {
             const rows = this.#rows(chat, kinds, key, '>', limit + 1);
             return this.#result(rows.slice(0, limit).reverse(), rows.length > limit, true);
         }
-        const half = Math.max(1, Math.floor(limit / 2));
+        const half = Math.floor(limit / 2);
+        const rest = limit - half; // with the attachment itself
         const newer = this.#rows(chat, kinds, key, '>', half + 1);
-        const older = this.#rows(chat, kinds, key, '<=', half + 1);
+        const older = this.#rows(chat, kinds, key, '<=', rest + 1);
         return this.#result(
-            [...newer.slice(0, half).reverse(), ...older.slice(0, half)],
+            [...newer.slice(0, half).reverse(), ...older.slice(0, rest)],
             newer.length > half,
-            older.length > half,
+            older.length > rest,
         );
     }
 

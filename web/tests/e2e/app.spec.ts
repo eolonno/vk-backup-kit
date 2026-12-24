@@ -104,6 +104,38 @@ test('an album opens in the viewer, which has an address of its own', async ({ p
     await expect(page).toHaveURL(`/chats/${ALICE}`);
 });
 
+test('the viewer shows the picture that was opened last', async ({ page, request }) => {
+    const list = await request.get(`/api/v1/chats/${ALICE}/media?kind=photo`);
+    const { items } = (await list.json()) as { items: { id: number }[] };
+    const [a, b] = [items[0]!, items.at(-1)!];
+    let first = true;
+    let letGo = () => {};
+    const release = new Promise<void>((resolve) => (letGo = resolve));
+    // The list around the first picture is late, and has nothing but that picture.
+    await page.route(/\/media\?.*around=/, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const wanted = Number(new URL(route.request().url()).searchParams.get('around'));
+        body.items = body.items.filter((item: { id: number }) => item.id === wanted);
+        body.newer = body.older = false;
+        if (first) {
+            first = false;
+            await release;
+        }
+        await route.fulfill({ response, json: body });
+    });
+    const asked = page.waitForRequest(/\/media\?.*around=/);
+    await page.goto(`/chats/${ALICE}/media?view=${a.id}`);
+    await asked;
+    await expect(page.getByTestId('viewer')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.locator(`a[href$="view=${b.id}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`view=${b.id}$`));
+    await expect(page.getByTestId('viewer')).toBeVisible();
+    letGo();
+    await expect(page.getByTestId('viewer').getByRole('img')).toBeVisible();
+});
+
 test('a voice message shows its length and plays', async ({ page }) => {
     await page.goto(`/chats/${ALICE}`);
     await settled(page);

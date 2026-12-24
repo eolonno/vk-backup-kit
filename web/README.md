@@ -74,7 +74,8 @@ A few things to know before changing something:
    ```
 
 2. Create `Weekend.svelte` next to it. It receives `data`. Charts are in `components/charts`.
-3. Create `index.ts`:
+3. Add the texts to `src/lib/i18n/en.ts`, here `weekend: { title: 'Weekends' }`.
+4. Create `index.ts`:
 
    ```ts
    export const weekend = defineFeature<WeekendData>({
@@ -85,7 +86,7 @@ A few things to know before changing something:
    });
    ```
 
-4. Add `weekend` to the list in `src/lib/features/registry.ts`.
+5. Add `weekend` to the list in `src/lib/features/registry.ts`.
 
 The page is now at `/stats/weekend`, in the navigation, in the command palette, and as JSON at
 `/api/v1/stats/weekend`. Results for the whole archive are cached until the catalog changes.

@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -184,6 +186,38 @@ def test_migrates_a_version_1_catalog(tmp_path, make_config, caplog, monkeypatch
     caplog.clear()
     Catalog(path).close()
     assert not caplog.text
+
+
+def test_an_interrupted_removal_of_texts_is_finished_later(catalog, make_config, tmp_path):
+    reindex(catalog, make_config, tmp_path, said(1, "Verschwiegenes"))
+    catalog.db.execute("DELETE FROM message_text")  # as if killed before VACUUM
+    catalog.db.execute("INSERT INTO message_fts(message_fts) VALUES('rebuild')")
+    catalog.set_meta("vacuum_pending", "1")
+    catalog.commit()
+    catalog.clear_text()
+    assert catalog.get_meta("vacuum_pending") is None
+    catalog.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert b"erschwiegenes" not in catalog.path.read_bytes()
+
+
+@pytest.mark.parametrize("version", [0, 1])
+def test_several_processes_can_open_a_catalog_first(tmp_path, version):
+    path = tmp_path / "c.sqlite"
+    if version:
+        old = sqlite3.connect(path)
+        old.executescript(Path(__file__).with_name("schema_v1.sql").read_text())
+        old.executemany(
+            "INSERT INTO messages VALUES(1, ?, 1, 'A', 0, NULL, NULL)",
+            [(str(i),) for i in range(50_000)],
+        )
+        old.commit()
+        old.close()
+    code = "import sys, pathlib; from vkbackup.catalog import Catalog; Catalog(pathlib.Path(sys.argv[1]))"
+    running = [
+        subprocess.Popen([sys.executable, "-c", code, str(path)], stderr=subprocess.PIPE)
+        for _ in range(4)
+    ]
+    assert [(p.communicate()[1].decode()[-300:], p.returncode)[1] for p in running] == [0] * 4
 
 
 def test_a_failed_migration_changes_nothing(tmp_path):
