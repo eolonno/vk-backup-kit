@@ -13,7 +13,7 @@ from vkbackup.enrichers import Enricher, load_enrichers
 from vkbackup.errors import ConfigError, StorageError
 from vkbackup.models import AttachmentRef, Outcome, Status
 from vkbackup.resolvers import Registry, Resolver, ResolverContext
-from vkbackup.storage import FileStat, StorageBackend, create_backend
+from vkbackup.storage import FileStat, StorageBackend, create_backend, storage_name
 from vkbackup.throttle import PoliteClient
 
 
@@ -95,6 +95,27 @@ def test_storage_plugin_inherits_verified_operations(installed, tmp_path):
         assert stream.read() == b"at"
     with pytest.raises(StorageError, match="mismatch"):
         backend.put(tmp_path / "f", "d", "0" * 64)
+
+
+class SlottedBackend(MemoryBackend):
+    """Has attributes of its own that must not get into the catalog, and allows no others."""
+
+    __slots__ = ("key",)
+
+    def __init__(self, label):
+        super().__init__(label)
+        self.key = "AN-ACCESS-KEY"
+
+    def __setattr__(self, name, value):
+        if name not in ("label", "files", "key"):
+            raise AttributeError(name)
+        super().__setattr__(name, value)
+
+
+def test_the_name_of_a_storage_does_not_depend_on_attributes_of_a_plugin(make_config):
+    backend = SlottedBackend("x")
+    assert storage_name(make_config(), backend) == "memory:x"
+    assert storage_name(make_config(storage={"id": "mine"}), backend) == "mine"
 
 
 def test_resolver_plugin(installed, make_config):

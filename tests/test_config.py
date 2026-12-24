@@ -56,6 +56,8 @@ INVALID = [
     ({"storage": {"layout": "{sha8}.{ext}"}}, "storage.layout: must contain {sha256}"),
     ({"storage": {"layout": "../{sha256}.{ext}"}}, "storage.layout: must be a relative path"),
     ({"storage": {"id": " x"}}, "storage.id: must not start or end"),
+    ({"enriched": {"backend": "local", "id": "x "}}, "enriched.id: must not start or end"),
+    ({"enriched": {"enabled": True, "id": "x"}}, "enriched.id: needs"),
     ({"enriched": {"template": "{chat}/{sha256}.{ext}"}}, "enriched.template: unknown variable {chat}"),
     ({"enriched": {"template": "{sha256}"}}, "enriched.template: must end with .{ext}"),
     ({"enriched": {"kinds": ["photos"]}}, "enriched.kinds[0]: 'photos' is not one of"),
@@ -173,6 +175,8 @@ def test_viewer_settings_from_the_environment(tmp_path):
     with_file = {"storage": {"options": {"path": "backup"}}}
     env = {"VKBACKUP_STORAGE_BACKEND": "rclone", "VKBACKUP_RCLONE_REMOTE": "cloud:VK"}
     assert build_config(with_file, tmp_path, env).storage.options == {"remote": "cloud:VK"}
+    with_id = {"storage": {"id": "mine", "options": {"path": "backup"}}}
+    assert build_config(with_id, tmp_path, env).storage.id == ""  # of the other backend
     env = {"VKBACKUP_VIEWER_ALLOWED_HOSTS": "vk.example.org, nas.local"}
     assert build(tmp_path, env).viewer.allowed_hosts == ("vk.example.org", "nas.local")
     for wrong in ("vk.example.org:8443", "https://vk.example.org"):

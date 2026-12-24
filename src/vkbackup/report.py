@@ -56,6 +56,9 @@ def status_text(catalog: Catalog, scope: ScopeConfig, backend: str) -> str:
         lines.append(
             f"note: {elsewhere} files are stored in a different backend than the configured one"
         )
+    if names := {**dict.fromkeys(catalog.enriched_storages(), 0), **catalog.storages()}:
+        places = [(n, count, "(configured)" if n == backend else "") for n, count in names.items()]
+        lines += ["", table(["storage", "originals", ""], places)]
     if runs := catalog.recent_runs():
         lines += ["", table(["run", "command", "started", "status"], [
             (r["run_id"], r["command"], r["started_at"], _shorten(r["status"], 60)) for r in runs

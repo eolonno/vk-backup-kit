@@ -21,7 +21,7 @@ from vkbackup.logs import log_event
 from vkbackup.metadata import capture_time
 from vkbackup.models import AttachmentRef, Outcome, Status
 from vkbackup.resolvers import Registry, Resolver
-from vkbackup.storage import StorageBackend
+from vkbackup.storage import StorageBackend, storage_name
 from vkbackup.util import human_bytes, human_duration, sha256_file
 
 log = logging.getLogger("vkbackup.fetch")
@@ -66,6 +66,7 @@ class Fetcher:
         self.cfg = cfg
         self.catalog = catalog
         self.storage = storage
+        self.storage_name = storage_name(cfg, storage)
         self.deriver = deriver
         self.registry = registry
         self.run_id = run_id
@@ -216,7 +217,7 @@ class Fetcher:
 
     def _state_of(self, sha: str) -> Status | None:
         """Where a known file is: stored, waiting in the spool, or neither."""
-        if self.catalog.is_stored(sha, self.storage.key):
+        if self.catalog.is_stored(sha, self.storage_name):
             return Status.VERIFIED
         ext = self.catalog.file_ext(sha)
         if ext and (self.spool / self._spool_rel(sha, ext)).is_file():
@@ -278,7 +279,7 @@ class Fetcher:
         errors = self.storage.put_tree(self.spool, files) if files else {}
         stored = {rel: sha for rel, sha in files.items() if rel not in errors}
         for rel, sha in stored.items():
-            self.catalog.mark_stored(sha, self.storage.key, rel)
+            self.catalog.mark_stored(sha, self.storage_name, rel)
         self.catalog.commit()
         moved = self.stats.by_status
         moved[Status.VERIFIED] += moved.pop(Status.SPOOLED, 0)

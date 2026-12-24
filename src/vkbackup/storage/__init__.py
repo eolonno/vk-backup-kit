@@ -32,12 +32,27 @@ def create_backend(
 def create_backends(cfg: Config) -> tuple[StorageBackend, StorageBackend]:
     """(backend for originals, backend for enriched copies)."""
     primary = create_backend(cfg.storage.backend, cfg.storage.options, cfg.base_dir, "storage")
-    primary.configured_id = cfg.storage.id
     if not cfg.enriched.backend:
         return primary, primary
     return primary, create_backend(
         cfg.enriched.backend, cfg.enriched.options, cfg.base_dir, "enriched"
     )
+
+
+def storage_name(cfg: Config, primary: StorageBackend) -> str:
+    """The name of the storage for originals in the catalog.
+
+    The identity of a backend changes when the same files are reached in another way, for
+    example from a container. A configured id does not.
+    """
+    return cfg.storage.id or primary.identity
+
+
+def enriched_name(cfg: Config, enriched: StorageBackend) -> str:
+    """The same for enriched copies, which may have a storage of their own."""
+    if not cfg.enriched.backend:
+        return storage_name(cfg, enriched)
+    return cfg.enriched.id or enriched.identity
 
 
 __all__ = [
@@ -48,4 +63,6 @@ __all__ = [
     "StorageBackend",
     "create_backend",
     "create_backends",
+    "enriched_name",
+    "storage_name",
 ]

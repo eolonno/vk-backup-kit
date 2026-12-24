@@ -19,7 +19,8 @@ All notable changes are listed here. The format follows
 - A JSON Schema for `vkbackup.toml`, for completion and checks in editors. See
   [docs/configuration.md](docs/configuration.md#help-in-your-editor).
 - `storage.id`: keeps the name of a storage in the catalog when its path or remote name changes.
-  Commands that write now stop if the catalog has files, but none in the configured storage.
+  Commands that write now stop if the catalog has files, but does not know the configured storage.
+  `enriched.id` does the same for a separate backend of enriched copies, and `status` lists the names.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
   [docs/web.md](docs/web.md).
 

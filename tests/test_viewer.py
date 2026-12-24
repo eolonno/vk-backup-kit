@@ -490,6 +490,19 @@ def test_enriched_copies_are_preferred(cfg):
         assert client.get(f"/media/{digest}").body == PHOTOS["red"]
 
 
+def test_files_of_the_configured_storage_are_preferred(cfg):
+    digest = sha(PHOTOS["red"])
+    catalog = Catalog(cfg.state.dir / "catalog.sqlite")
+    catalog.mark_stored(digest, "aaa", "objects/gone-1.jpg")
+    catalog.db.execute("UPDATE stored SET backend = 'mine' WHERE backend LIKE 'local:%'")
+    catalog.mark_stored(digest, "zzz", "objects/gone-2.jpg")
+    catalog.commit()
+    catalog.close()
+    named = dataclasses.replace(cfg, storage=dataclasses.replace(cfg.storage, id="mine"))
+    with serving(named) as client:
+        assert client.get(f"/media/{digest}").body == PHOTOS["red"]
+
+
 def test_a_rewritten_copy_is_served_whole(cfg):
     digest = sha(PHOTOS["red"])
     backend = create_backends(cfg)[1]
