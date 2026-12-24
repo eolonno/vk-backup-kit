@@ -6,6 +6,7 @@ always complete and is replaced in one step.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
@@ -16,7 +17,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from vkbackup.catalog import SCHEMA_VERSION, Catalog
+from vkbackup.catalog import SCHEMA_VERSION, Catalog, is_damage
 from vkbackup.config import Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
 from vkbackup.logs import log_event
@@ -40,40 +41,66 @@ def is_enabled(cfg: Config) -> bool:
 
 def publish(cfg: Config, catalog: Catalog) -> None:
     """Replace the published copy and, if configured, the one in the storage."""
-    if catalog.get_meta(IMPORT_RUNNING):
-        raise PublishError("the last import did not finish; run `vkbackup index` again")
-    if not catalog.totals()["conversations"]:
-        raise PublishError("the catalog is empty; run `vkbackup index` first")
-    target = cfg.publish.path or cfg.state.dir / "upload.sqlite"
-    own = cfg.state.dir / "catalog.sqlite"
-    if _same_file(target, own):
-        raise ConfigError("publish.path: must not be the catalog itself")
-    storage = create_backends(cfg)[0]
-    if isinstance(storage, LocalBackend) and _same_file(
-        target, storage.root / cfg.publish.remote_path
-    ):
-        # It would be replaced without a look at what is there.
-        raise ConfigError("publish.path: is the copy in the storage; use publish.upload for that")
     try:
+        if catalog.get_meta(IMPORT_RUNNING):
+            raise PublishError("the last import did not finish; run `vkbackup index` again")
+        if not catalog.totals()["conversations"]:
+            raise PublishError("the catalog is empty; run `vkbackup index` first")
+        target = cfg.publish.path or cfg.state.dir / "upload.sqlite"
+        own = cfg.state.dir / "catalog.sqlite"
+        if _same_file(target, own):
+            raise ConfigError("publish.path: must not be the catalog itself")
+        storage = _storage(cfg)
+        if isinstance(storage, LocalBackend) and _same_file(
+            target, storage.root / cfg.publish.remote_path
+        ):
+            # It would be replaced without a look at what is there.
+            raise ConfigError(
+                "publish.path: is the copy in the storage; use publish.upload for that"
+            )
         upload_id = _new_upload_id(catalog) if cfg.publish.upload else 0
-        with _copy(catalog, target, upload_id) as copy:
+        with _copy(cfg, catalog, target, upload_id) as copy:
             size = copy.stat().st_size
             if cfg.publish.path:
                 copy.replace(target)
                 copy = target
                 log_event(log, "published", "catalog published", bytes=size)
-            if cfg.publish.upload:
+            if cfg.publish.upload and storage:
                 _upload(cfg, catalog, storage, copy, size)
     except (OSError, sqlite3.Error) as exc:
+        if isinstance(exc, sqlite3.Error) and is_damage(exc):
+            raise _damaged(cfg) from exc
         raise PublishError(f"the catalog could not be published: {exc}") from exc
     except StorageError as exc:
         raise PublishError(f"the catalog could not be stored: {exc}") from exc
 
 
+def _damaged(cfg: Config) -> PublishError:
+    away = f"move catalog.sqlite* out of {cfg.state.dir} and"
+    if cfg.publish.upload:
+        advice = f"To go back to the stored copy, {away} run `vkbackup restore-catalog`"
+    else:
+        advice = (
+            f"{cfg.publish.path} may be the last good one, so save it first. To go back to it,"
+            f" {away} put a copy of that file there as catalog.sqlite"
+        )
+    return PublishError(f"the catalog is damaged, so no copy of it is replaced. {advice}")
+
+
+def _storage(cfg: Config) -> StorageBackend | None:
+    try:
+        return create_backends(cfg)[0]
+    except ConfigError:
+        if cfg.publish.upload:
+            raise
+        return None  # a copy for the web app alone needs no storage
+
+
 def _same_file(one: Path, other: Path) -> bool:
-    if one.resolve() == other.resolve():
-        return True
-    return one.exists() and other.exists() and one.samefile(other)  # for example a bind mount
+    try:
+        return one.resolve() == other.resolve() or one.samefile(other)  # such as a bind mount
+    except OSError:  # one of them does not exist or cannot be read
+        return False
 
 
 @contextmanager
@@ -91,7 +118,7 @@ def _part(target: Path) -> Iterator[Path]:
 
 
 @contextmanager
-def _copy(catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
+def _copy(cfg: Config, catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
     """A complete copy next to ``target`` in a single file, without a WAL."""
     with _part(target) as part:
         pages, page_size = (
@@ -112,11 +139,7 @@ def _copy(catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
             db.commit()
             db.execute(f"PRAGMA application_id = {upload_id}")
         if _problem(part):  # a copy has the same damage, and must not replace a good one
-            raise PublishError(
-                "the catalog is damaged, so its copies are not replaced. To go back to the stored"
-                f" copy, move catalog.sqlite* out of {catalog.path.parent} and run"
-                " `vkbackup restore-catalog`"
-            )
+            raise _damaged(cfg)
         with part.open("rb") as handle:
             os.fsync(handle.fileno())
         yield part
@@ -159,27 +182,33 @@ def _stored_id(storage: StorageBackend, rel: str) -> int | None:
     return int.from_bytes(header[_ID_OFFSET : _ID_OFFSET + 4], "big")
 
 
-def _may_replace(catalog: Catalog, storage: StorageBackend, rel: str, place: str) -> bool:
+def _require_replaceable(catalog: Catalog, storage: StorageBackend, rel: str, place: str) -> None:
     found = storage.stat(rel)
     if found is None:
-        return True
+        return
     too_short = 0 <= found.size < _HEADER_BYTES  # a negative size means that it is not known
     upload_id = None if too_short else _stored_id(storage, rel)
     if upload_id is None:  # not a catalog: only what is left of our own interrupted upload
-        return catalog.get_meta(_UPLOAD_PENDING) == place
-    return catalog.get_meta(f"{_UPLOAD_ID}{upload_id}") is not None
-
-
-def _upload(cfg: Config, catalog: Catalog, storage: StorageBackend, copy: Path, size: int) -> None:
-    """Upload and read back."""
-    rel = cfg.publish.remote_path
-    place = f"{storage.identity}\n{rel}"
-    if not _may_replace(catalog, storage, rel, place):
+        if catalog.get_meta(_UPLOAD_PENDING) != place:
+            raise PublishError(
+                f"{rel} in the storage is not a catalog, so it is not replaced. If you do not need"
+                " it, for example after an interrupted upload, delete it; otherwise change"
+                " publish.remote_path"
+            )
+    elif catalog.get_meta(f"{_UPLOAD_ID}{upload_id}") is None:
         raise PublishError(
             f"{rel} in the storage is a catalog that this one does not continue, so it is not"
             " replaced. To continue that backup, use an empty state.dir and run"
             " `vkbackup restore-catalog`; to keep both, change publish.remote_path"
         )
+
+
+def _upload(cfg: Config, catalog: Catalog, storage: StorageBackend, copy: Path, size: int) -> None:
+    """Upload and read back."""
+    rel = cfg.publish.remote_path
+    # Only a hash: the name can hold a password, and SQLite may leave deleted text in the file.
+    place = hashlib.sha256(f"{storage.identity}\n{rel}".encode()).hexdigest()
+    _require_replaceable(catalog, storage, rel, place)
     if isinstance(storage, LocalBackend):
         storage.private.add(rel)
     catalog.set_meta(_UPLOAD_PENDING, place)
@@ -209,7 +238,7 @@ def restore(cfg: Config) -> None:
             for suffix in ("-wal", "-shm"):  # leftovers would be applied to the new file
                 target.with_name(target.name + suffix).unlink(missing_ok=True)
             part.replace(target)
-    except OSError as exc:
+    except (OSError, sqlite3.Error) as exc:
         raise VkBackupError(f"the catalog could not be restored: {exc}") from exc
     log_event(log, "catalog_restored", "catalog restored from the storage", bytes=size)
 
@@ -220,7 +249,9 @@ def _problem(path: Path) -> str:
         with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             healthy = db.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        if not is_damage(exc):
+            raise
         version, healthy = 0, False
     if not healthy or not version:
         return "is damaged or not a catalog"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import sqlite3
 from contextlib import nullcontext
@@ -14,6 +15,7 @@ from tests.conftest import VOICE, A, B, C, Project, damage, jpeg
 from vkbackup import cli
 from vkbackup.catalog import Catalog
 from vkbackup.errors import StorageError
+from vkbackup.publish import _problem
 from vkbackup.storage import FileStat, LocalBackend
 
 REMOTE = "catalog/catalog.sqlite"
@@ -242,6 +244,72 @@ def test_the_path_cannot_be_the_copy_in_the_storage(project, media, path, capsys
     assert (project.store / REMOTE).read_bytes() == before
 
 
+def test_the_path_cannot_be_the_stored_copy_under_another_name(project, media, capsys):
+    """One file with two names, as with a bind mount."""
+    configure(project, "upload = true")
+    project.run("index")
+    before = (project.store / REMOTE).read_bytes()
+    (project.root / "out").mkdir()
+    (project.root / "out" / "catalog.sqlite").hardlink_to(project.store / REMOTE)
+    configure(project, 'path = "out/catalog.sqlite"')
+    assert project.run("publish") == 3
+    assert "publish.path" in capsys.readouterr().err
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_the_path_cannot_be_the_place_of_the_first_stored_copy(project, capsys):
+    (project.store / "catalog").mkdir(parents=True)
+    (project.root / "link").symlink_to(project.store / "catalog")
+    configure(project, 'path = "link/catalog.sqlite"')
+    assert project.run("index") == 1
+    assert "publish.path" in capsys.readouterr().err
+    assert not (project.store / REMOTE).exists()
+
+
+@pytest.mark.parametrize("storage", [{"options": ""}, {"backend": "missing-plugin"}])
+def test_a_copy_for_the_web_app_needs_no_storage(project, published, storage):
+    text = (project.root / "vkbackup.toml").read_text()
+    section = text[text.index("[publish]") :]
+    project.configure(**storage)
+    path = project.root / "vkbackup.toml"
+    path.write_text(f"{path.read_text()}\n{section}")
+    assert project.run("index") == 0
+    assert project.run("publish") == 0
+    assert count(published) == 6
+
+
+def test_an_upload_without_a_storage_is_an_error(project, capsys):
+    configure(project, 'path = "out/catalog.sqlite"')
+    assert project.run("index") == 0
+    project.configure(options="")
+    path = project.root / "vkbackup.toml"
+    path.write_text(f'{path.read_text()}\n[publish]\npath = "out/catalog.sqlite"\nupload = true\n')
+    capsys.readouterr()
+    assert project.run("publish") == 3
+    assert "storage" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("folder", ["backup/catalog", "out"])
+def test_a_folder_that_cannot_be_read_is_no_crash(project, web, published, monkeypatch, folder):
+    """The tests may run as root, so the refusal is simulated."""
+    web.add(A, status=500)
+    web.add(B, status=500)
+    web.add(C, status=500)
+    web.add(VOICE, status=500)
+    assert project.run("index") == 0
+    denied, original = project.root / folder, os.stat
+
+    def stat(path, *args, **more):
+        if isinstance(path, str | Path) and Path(path).parent == denied:
+            raise PermissionError(13, "Permission denied")
+        return original(path, *args, **more)
+
+    monkeypatch.setattr(os, "stat", stat)
+    assert project.run("fetch") == 2  # paused, and not hidden by the publishing
+    if folder != "out":
+        assert project.run("publish") == 0
+
+
 def interrupt_an_upload(project, monkeypatch):
     def fail(self, local, rel, sha256=None):
         raise StorageError("offline")
@@ -260,6 +328,32 @@ def test_an_interrupted_upload_allows_nothing_at_another_place(project, media, m
     configure(project, 'upload = true\nremote_path = "notes.txt"')
     assert project.run("publish") == 1
     assert notes.read_bytes() == b"my notes " * 50
+
+
+def test_an_interrupted_upload_allows_nothing_in_another_storage(
+    project, media, monkeypatch, capsys
+):
+    configure(project, "upload = true")
+    project.run("index")
+    interrupt_an_upload(project, monkeypatch)
+    other = project.root / "other" / REMOTE
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"my notes " * 50)
+    path = project.root / "vkbackup.toml"
+    path.write_text(path.read_text().replace('path = "backup"', 'path = "other"'))
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    assert "is not a catalog" in capsys.readouterr().err
+    assert other.read_bytes() == b"my notes " * 50
+
+
+def test_an_interrupted_upload_does_not_record_the_storage(project, media, monkeypatch):
+    """Its name can hold a password, and deleted rows can stay readable in the copies."""
+    configure(project, "upload = true")
+    project.run("index")
+    interrupt_an_upload(project, monkeypatch)
+    [(place,)] = project.sql("SELECT value FROM meta WHERE key = 'upload_pending'")
+    assert str(project.store) not in place and REMOTE not in place
 
 
 def test_a_restored_catalog_has_no_interrupted_upload(project, media, monkeypatch):
@@ -333,6 +427,87 @@ def test_a_damaged_catalog_replaces_nothing(project, media, table, command, caps
     lose_the_state(project)
     assert project.run("restore-catalog") == 0
     assert project.sql("SELECT COUNT(*) FROM message_text") == [(count(copies[0], "message_text"),)]
+
+
+@pytest.mark.parametrize("table", ["message_text", "conversations"])
+def test_the_advice_without_a_stored_copy_works(project, media, published, table, capsys):
+    project.run("index")
+    project.run("fetch")
+    good = published.read_bytes()
+    own = project.root / "state" / "catalog.sqlite"
+    damage(own, table)
+    capsys.readouterr()
+    assert project.run("publish") == 1
+    message = capsys.readouterr().err
+    assert "damaged" in message and str(published) in message
+    assert "restore-catalog" not in message  # there is nothing to restore
+    lose_the_state(project)
+    own.parent.mkdir(exist_ok=True)
+    own.write_bytes(good)
+    assert project.run("verify") == 0
+    assert project.statuses()["verified"] == 4
+
+
+def failing(code: int, text: str) -> sqlite3.OperationalError:
+    error = sqlite3.OperationalError(text)
+    error.sqlite_errorcode = code
+    return error
+
+
+def test_a_locked_catalog_is_not_called_damaged(project, monkeypatch, capsys):
+    project.run("index")
+
+    def locked(*_args):
+        raise failing(sqlite3.SQLITE_BUSY, "database is locked")
+
+    monkeypatch.setattr(Catalog, "start_run", locked)
+    capsys.readouterr()
+    assert project.run("verify") == 1
+    message = capsys.readouterr().err
+    assert "database is locked" in message and "damaged" not in message
+
+
+@pytest.mark.parametrize("command", ["publish", "restore-catalog"])
+def test_a_check_that_cannot_run_is_not_called_damage(project, monkeypatch, command, capsys):
+    configure(project, "upload = true")
+    project.run("index")
+    before = (project.store / REMOTE).read_bytes()
+    if command == "restore-catalog":
+        lose_the_state(project)
+
+    def unreadable(_path):
+        raise failing(sqlite3.SQLITE_IOERR_READ, "disk I/O error")
+
+    monkeypatch.setattr("vkbackup.publish._problem", unreadable)
+    capsys.readouterr()
+    assert project.run(command) == 1
+    message = capsys.readouterr().err
+    assert "disk I/O error" in message and "damaged" not in message
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_the_check_tells_damage_from_other_errors(tmp_path):
+    with pytest.raises(sqlite3.OperationalError):
+        _problem(tmp_path / "missing.sqlite")
+    (tmp_path / "text").write_bytes(b"not a database" * 100)
+    assert "damaged" in _problem(tmp_path / "text")
+
+
+def test_damage_during_a_paused_run_does_not_hide_the_pause(project, web, published, monkeypatch):
+    for url in (A, B, C, VOICE):
+        web.add(url, status=500)
+    project.run("index")
+    original = Catalog.finish_run
+
+    def finish(self, *args):
+        original(self, *args)
+        monkeypatch.setattr(Catalog, "totals", broken)
+
+    def broken(_self):
+        raise failing(sqlite3.SQLITE_CORRUPT, "database disk image is malformed")
+
+    monkeypatch.setattr(Catalog, "finish_run", finish)
+    assert project.run("fetch") == 2
 
 
 def test_an_empty_catalog_is_not_published(project, capsys):
