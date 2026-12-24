@@ -121,6 +121,12 @@ export class RcloneStorage implements Storage {
         const watch = this.#watch(process, signal);
         void process.exited.then(release, release);
         const source = process.stdout.getReader();
+        const end = () => {
+            watch.stop();
+            process.kill('SIGKILL');
+            // The pipe of a killed process stays open until its reader is cancelled.
+            source.cancel().catch(() => {});
+        };
         let pending: Uint8Array | null = null;
         try {
             const first = await source.read();
@@ -133,18 +139,13 @@ export class RcloneStorage implements Storage {
             }
             pending = first.value ?? null;
         } catch (error) {
-            watch.stop();
-            process.kill('SIGKILL');
+            end();
             throw error;
         }
 
         let sent = 0;
         const idleMs = this.#idleMs;
         const failure = () => this.#failure('cat', process);
-        const end = () => {
-            watch.stop();
-            process.kill('SIGKILL');
-        };
         return new ReadableStream<Uint8Array>(
             {
                 async pull(controller) {

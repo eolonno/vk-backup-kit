@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdtempSync,
+    readdirSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseConfig } from './config/index.ts';
@@ -205,6 +213,7 @@ for last; do :; done
 file="${root}/\${last#remote:}"
 case "$1 $last" in
     *slow*) exec sleep 30 ;;
+    *endless*) exec cat /dev/zero ;;
     *short*) printf 012; exit 0 ;;
     *broken*) printf 012; echo "failed https://u:secret@host/?t=1" >&2; exit 1 ;;
 esac
@@ -247,6 +256,34 @@ else tail -c "+$(($3 + 1))" "$file" | head -c "$5"; fi
         await stream.cancel();
         expect(await storage.stat('a.txt')).toBe(10);
     });
+
+    test.skipIf(!existsSync('/proc/self/fd'))(
+        'leaves nothing open when clients leave early',
+        async () => {
+            const open = () => readdirSync('/proc/self/fd').length;
+            const range = { start: 0, length: 1e9 };
+            const before = open();
+            for (let i = 0; i < 20; i++) {
+                const unread = await storage.read('endless', range);
+                await unread.cancel();
+                const reader = (await storage.read('endless', range)).getReader();
+                await reader.read();
+                await reader.cancel();
+                const abort = new AbortController();
+                const aborted = (await storage.read('endless', range, abort.signal)).getReader();
+                await aborted.read();
+                abort.abort();
+                await expect(
+                    (async () => {
+                        while (!(await aborted.read()).done);
+                    })(),
+                ).rejects.toThrow('abort');
+            }
+            for (let i = 0; i < 40 && open() > before + 5; i++) await Bun.sleep(50);
+            expect(open()).toBeLessThanOrEqual(before + 5);
+        },
+        20_000,
+    );
 
     test('does not show credentials of a remote', () => {
         const remote = ':webdav,url=https://x,pass=secret:dir';
