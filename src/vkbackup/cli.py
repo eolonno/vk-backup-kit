@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -528,6 +529,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("vkbackup: interrupted; progress is saved", file=sys.stderr)
         return 2
+    except sqlite3.Error as exc:
+        print(f"vkbackup: the catalog may be damaged: {exc}", file=sys.stderr)
+        return 1
     except BrokenPipeError:  # for example `vkbackup report | head`
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 1

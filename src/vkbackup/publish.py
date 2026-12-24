@@ -111,6 +111,12 @@ def _copy(catalog: Catalog, target: Path, upload_id: int) -> Iterator[Path]:
             db.execute("DELETE FROM meta WHERE key = ?", (_UPLOAD_PENDING,))
             db.commit()
             db.execute(f"PRAGMA application_id = {upload_id}")
+        if _problem(part):  # a copy has the same damage, and must not replace a good one
+            raise PublishError(
+                "the catalog is damaged, so its copies are not replaced. To go back to the stored"
+                f" copy, move catalog.sqlite* out of {catalog.path.parent} and run"
+                " `vkbackup restore-catalog`"
+            )
         with part.open("rb") as handle:
             os.fsync(handle.fileno())
         yield part
@@ -197,7 +203,8 @@ def restore(cfg: Config) -> None:
             part.touch(mode=0o600)
             storage.download(rel, part)
             part.chmod(0o600)
-            _check(part)
+            if problem := _problem(part):
+                raise VkBackupError(f"the catalog in the storage {problem}")
             size = part.stat().st_size
             for suffix in ("-wal", "-shm"):  # leftovers would be applied to the new file
                 target.with_name(target.name + suffix).unlink(missing_ok=True)
@@ -207,7 +214,8 @@ def restore(cfg: Config) -> None:
     log_event(log, "catalog_restored", "catalog restored from the storage", bytes=size)
 
 
-def _check(path: Path) -> None:
+def _problem(path: Path) -> str:
+    """What is wrong with a copy of a catalog, or nothing."""
     try:
         with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -215,6 +223,5 @@ def _check(path: Path) -> None:
     except sqlite3.Error:
         version, healthy = 0, False
     if not healthy or not version:
-        raise VkBackupError("the catalog in the storage is damaged or not a catalog")
-    if version > SCHEMA_VERSION:
-        raise VkBackupError("the catalog in the storage was made by a newer version of vkbackup")
+        return "is damaged or not a catalog"
+    return "was made by a newer version of vkbackup" if version > SCHEMA_VERSION else ""

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import VOICE, A, B, C, Project, jpeg
+from tests.conftest import VOICE, A, B, C, Project, damage, jpeg
 from vkbackup import cli
 from vkbackup.catalog import Catalog
 from vkbackup.errors import StorageError
@@ -313,6 +313,26 @@ def test_restore_reports_a_folder_it_cannot_read(project, monkeypatch, capsys):
     monkeypatch.setattr(LocalBackend, "stat", denied)
     assert project.run("restore-catalog") == 1
     assert "could not be restored" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["publish", "verify"])
+@pytest.mark.parametrize("table", ["message_text", "runs", "conversations"])
+def test_a_damaged_catalog_replaces_nothing(project, media, table, command, capsys):
+    configure(project, 'path = "out/catalog.sqlite"\nupload = true')
+    project.run("index")
+    project.run("fetch")
+    copies = [project.root / "out" / "catalog.sqlite", project.store / REMOTE]
+    before = [path.read_bytes() for path in copies]
+    damage(project.root / "state" / "catalog.sqlite", table)
+    capsys.readouterr()
+    assert project.run(command) == 1
+    assert [path.read_bytes() for path in copies] == before
+    assert not list((project.root / "out").glob(".*.part"))
+    if command == "publish":
+        assert "damaged" in capsys.readouterr().err
+    lose_the_state(project)
+    assert project.run("restore-catalog") == 0
+    assert project.sql("SELECT COUNT(*) FROM message_text") == [(count(copies[0], "message_text"),)]
 
 
 def test_an_empty_catalog_is_not_published(project, capsys):
