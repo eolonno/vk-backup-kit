@@ -1,0 +1,65 @@
+import { Catalog } from './db/catalog.ts';
+import { parseConfig, type Config } from './config/index.ts';
+import { log, setLevel } from './log/index.ts';
+import { MediaRepository } from './repositories/media.ts';
+import { MessageRepository } from './repositories/messages.ts';
+import { SearchRepository } from './repositories/search.ts';
+import { SnapshotRepository } from './repositories/snapshot.ts';
+import { ChatService } from './services/chats.ts';
+import { MediaService } from './services/media.ts';
+import { PeopleService } from './services/people.ts';
+import { SearchService } from './services/search.ts';
+import { createStorage, type Storage } from './storage/index.ts';
+import { ThumbCache } from './thumbs/cache.ts';
+import { Clock } from './time.ts';
+
+/** Everything the routes and features share. Built once per process. */
+export interface App {
+    config: Config;
+    clock: Clock;
+    catalog: Catalog;
+    storage: Storage;
+    snapshots: SnapshotRepository;
+    messages: MessageRepository;
+    mediaList: MediaRepository;
+    chats: ChatService;
+    people: PeopleService;
+    search: SearchService;
+    media: MediaService;
+}
+
+export async function createApp(config: Config): Promise<App> {
+    setLevel(config.logLevel);
+    const clock = new Clock(config.timezone);
+    const catalog = new Catalog(config.catalog);
+    void catalog.db; // fail now rather than on the first request
+    const storage = createStorage(config.storage);
+    const thumbs = await ThumbCache.open(config.cacheDir, config.thumbCacheBytes);
+    const dimensions = (sha256: string) => thumbs.dimensions(sha256);
+    const snapshots = new SnapshotRepository(catalog, clock);
+    const mediaList = new MediaRepository(catalog, clock, dimensions);
+    return {
+        config,
+        clock,
+        catalog,
+        storage,
+        snapshots,
+        messages: new MessageRepository(catalog, clock, dimensions),
+        mediaList,
+        chats: new ChatService(snapshots, clock),
+        people: new PeopleService(snapshots),
+        search: new SearchService(new SearchRepository(catalog, clock), snapshots, clock),
+        media: new MediaService(mediaList, storage, thumbs, config),
+    };
+}
+
+let app: Promise<App> | null = null;
+
+export function getApp(): Promise<App> {
+    app ??= createApp(parseConfig(process.env)).then((created) => {
+        // Reads the whole catalog ahead of the first visitor.
+        created.snapshots.get().catch((error) => log.error('cannot read the catalog', { error }));
+        return created;
+    });
+    return app;
+}

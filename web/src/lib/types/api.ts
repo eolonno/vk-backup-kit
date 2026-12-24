@@ -1,0 +1,181 @@
+/** Shapes of the JSON API (`/api/v1`). Shared by the server and the browser. */
+
+export const CHAT_KINDS = ['dm', 'self', 'group', 'community'] as const;
+export type ChatKind = (typeof CHAT_KINDS)[number];
+
+export const CATEGORIES = [
+    'photo',
+    'video',
+    'doc',
+    'voice',
+    'audio',
+    'sticker',
+    'wall',
+    'link',
+    'forward',
+    'call',
+    'gift',
+    'poll',
+    'other',
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+export const STATUSES = [
+    'verified',
+    'spooled',
+    'retryable',
+    'not_found_or_denied',
+    'auth_required',
+    'external',
+    'unsupported',
+    'not_a_file',
+    'excluded',
+    'placeholder',
+    'pending',
+] as const;
+export type Status = (typeof STATUSES)[number];
+
+export const MEDIA_KINDS = ['photo', 'video', 'audio', 'other'] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+/** Why an attachment has no file. The texts are in `#lib/i18n`. */
+export type Reason =
+    | 'pending'
+    | 'no_details'
+    | 'not_in_export'
+    | 'removed_from_backup'
+    | 'too_large'
+    | 'private_album'
+    | 'deleted'
+    | 'private_profile'
+    | 'denied'
+    | 'gone_or_denied'
+    | 'spooled'
+    | 'retryable'
+    | 'auth_required'
+    | 'external'
+    | 'unsupported'
+    | 'not_a_file';
+
+export interface ChatPreview {
+    text: string;
+    own: boolean;
+    /** Something that happened in the chat, rather than something that was written. */
+    notice: boolean;
+    /** Null in one-to-one chats, where the name would only repeat the title. */
+    sender: string | null;
+    /** The kind of the first attachment, for messages without text. */
+    category: Category | null;
+}
+
+export interface Chat {
+    id: number;
+    title: string;
+    kind: ChatKind;
+    messages: number;
+    /** Attachments with a stored file. */
+    media: number;
+    /** Unix time; 0 if there are no dated messages. */
+    lastTs: number;
+    /** `YYYY-MM-DD` in the configured time zone. */
+    firstDate: string | null;
+    lastDate: string | null;
+    preview: ChatPreview | null;
+}
+
+export interface MediaFile {
+    sha256: string;
+    kind: MediaKind;
+    size: number;
+    ext: string;
+    /** Name offered for downloads. */
+    name: string;
+    /** Of photos, if known. */
+    width: number | null;
+    height: number | null;
+}
+
+export interface Attachment {
+    id: number;
+    type: string;
+    category: Category;
+    status: Status;
+    /** Page on VK or elsewhere. Never a signed file link. */
+    link: string | null;
+    file: MediaFile | null;
+    reason: Reason | null;
+}
+
+export interface MessageHead {
+    id: string;
+    senderId: number | null;
+    sender: string | null;
+    own: boolean;
+    ts: number;
+    /** `YYYY-MM-DD` and `HH:MM` in the configured time zone. */
+    date: string | null;
+    time: string;
+}
+
+export interface Message extends MessageHead {
+    text: string;
+    attachments: Attachment[];
+}
+
+export interface MessagePage {
+    messages: Message[];
+    older: boolean;
+    newer: boolean;
+    /** The message to scroll to, for `around` and `date`. */
+    target: string | null;
+}
+
+export interface MediaItem extends Attachment {
+    file: MediaFile;
+    message: MessageHead;
+}
+
+export interface MediaPage {
+    /** Newest first. */
+    items: MediaItem[];
+    newer: boolean;
+    older: boolean;
+}
+
+export interface SnippetPart {
+    text: string;
+    match: boolean;
+}
+
+export interface SearchHit {
+    chat: { id: number; title: string; kind: ChatKind };
+    message: MessageHead;
+    snippet: SnippetPart[];
+}
+
+export interface SearchPage {
+    hits: SearchHit[];
+    total: number;
+    /** Chats with the most matches. Only on the first page. */
+    chats: { id: number; title: string; kind: ChatKind; count: number }[];
+    next: string | null;
+}
+
+export interface Participant {
+    id: number | null;
+    name: string;
+    own: boolean;
+    messages: number;
+}
+
+export interface AppInfo {
+    version: string;
+    /** False if the export was indexed without message texts. */
+    hasText: boolean;
+    timezone: string;
+}
+
+export interface ApiError {
+    error: string;
+    requestId?: string;
+}

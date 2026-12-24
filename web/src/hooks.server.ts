@@ -1,0 +1,94 @@
+import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks';
+import { getApp } from '#lib/server/app.ts';
+import { AppError } from '#lib/server/errors.ts';
+import { problem } from '#lib/server/http/api.ts';
+import { loginMatches } from '#lib/server/http/auth.ts';
+import { log } from '#lib/server/log/index.ts';
+
+export const init: ServerInit = async () => {
+    try {
+        const { config, storage } = await getApp();
+        log.info('ready', { storage: storage.label, timezone: config.timezone });
+    } catch (error) {
+        log.error('cannot start', { reason: (error as Error).message });
+        process.exit(1);
+    }
+};
+
+const HEADERS = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+const COMPRESSIBLE = /^(?:text\/html|application\/json|text\/plain)/;
+
+export const handle: Handle = async ({ event, resolve }) => {
+    const started = performance.now();
+    event.locals.requestId = crypto.randomUUID().slice(0, 8);
+    let response: Response;
+    if (event.request.method !== 'GET' && event.request.method !== 'HEAD')
+        response = problem(405, 'this site is read-only', event, { Allow: 'GET, HEAD' });
+    else if (!(await allowed(event)))
+        response = problem(401, 'login required', event, {
+            'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"',
+        });
+    else response = await compress(event.request, await resolve(event));
+
+    const { headers } = response;
+    for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
+    if (!headers.has('Content-Security-Policy')) headers.set('Content-Security-Policy', API_CSP);
+    if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store');
+    headers.set('X-Request-Id', event.locals.requestId);
+    // The route, not the address: that would contain search texts and chat ids.
+    log[event.route.id === '/healthz' ? 'debug' : 'info']('request', {
+        requestId: event.locals.requestId,
+        method: event.request.method,
+        route: event.route.id,
+        status: response.status,
+        ms: Math.round((performance.now() - started) * 10) / 10,
+    });
+    return response;
+};
+
+async function allowed(event: Parameters<Handle>[0]['event']): Promise<boolean> {
+    if (event.route.id === '/healthz') return true;
+    const { login } = (await getApp()).config;
+    return !login || loginMatches(event.request.headers.get('Authorization'), login);
+}
+
+async function compress(request: Request, response: Response): Promise<Response> {
+    const { headers } = response;
+    if (
+        request.method === 'HEAD' ||
+        !response.body ||
+        headers.has('Content-Encoding') ||
+        !COMPRESSIBLE.test(headers.get('Content-Type') ?? '') ||
+        !/\bgzip\b/.test(request.headers.get('Accept-Encoding') ?? '')
+    )
+        return response;
+    const body = await response.bytes();
+    const next = new Headers(headers);
+    next.append('Vary', 'Accept-Encoding');
+    if (body.byteLength < 1400)
+        return new Response(body, { status: response.status, headers: next });
+    const packed = Bun.gzipSync(body, { level: 5 });
+    next.set('Content-Encoding', 'gzip');
+    next.set('Content-Length', String(packed.byteLength));
+    return new Response(packed, { status: response.status, headers: next });
+}
+
+export const handleError: HandleServerError = ({ kind, error, event }) => {
+    const { requestId } = event.locals;
+    if (error instanceof AppError) {
+        const { status } = error;
+        if (status >= 500) log.warn('page failed', { requestId, route: event.route.id, error });
+        // The details of server problems are for the log.
+        return { status, message: status >= 500 ? 'unavailable' : error.message, requestId };
+    }
+    if (kind === 'unknown') log.error('page failed', { requestId, route: event.route.id, error });
+    return { requestId };
+};

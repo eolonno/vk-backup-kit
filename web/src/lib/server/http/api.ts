@@ -1,0 +1,49 @@
+import type { RequestEvent } from '@sveltejs/kit';
+import type { ApiError } from '#lib/types/api.ts';
+import { getApp, type App } from '../app.ts';
+import { AppError, isAbort } from '../errors.ts';
+import { log } from '../log/index.ts';
+
+export function problem(
+    status: number,
+    error: string,
+    event: RequestEvent,
+    headers = {},
+): Response {
+    const body: ApiError = { error, requestId: event.locals.requestId };
+    return Response.json(body, { status, headers });
+}
+
+/** Answers errors as JSON. Unexpected ones are logged and not described to the client. */
+export function handle<E extends RequestEvent>(
+    respond: (event: E, app: App) => Promise<Response>,
+): (event: E) => Promise<Response> {
+    return async (event) => {
+        try {
+            return await respond(event, await getApp());
+        } catch (error) {
+            const { requestId } = event.locals;
+            if (isAbort(error) || event.request.signal.aborted)
+                return new Response(null, { status: 499 });
+            if (error instanceof AppError) {
+                if (error.status >= 500)
+                    log.warn('request failed', { requestId, route: event.route.id, error });
+                const text = error.status >= 500 ? PUBLIC[error.status] : error.message;
+                return problem(error.status, text ?? 'internal error', event);
+            }
+            log.error('request failed', { requestId, route: event.route.id, error });
+            return problem(500, 'internal error, see the log', event);
+        }
+    };
+}
+
+const PUBLIC: Record<number, string> = {
+    502: 'the storage cannot deliver this file',
+    503: 'the catalog cannot be read',
+};
+
+export function api<E extends RequestEvent>(
+    respond: (event: E, app: App) => unknown,
+): (event: E) => Promise<Response> {
+    return handle<E>(async (event, app) => Response.json(await respond(event, app)));
+}
