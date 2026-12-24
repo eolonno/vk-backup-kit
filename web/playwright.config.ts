@@ -45,6 +45,8 @@ export default defineConfig({
         server(LOGIN_PORT, 'test-results/.login', 'catalog.sqlite', {
             VKBACKUP_VIEWER_USER: 'me',
             VKBACKUP_VIEWER_PASSWORD: 'right',
+            // Each try of the test has an address of its own.
+            ADDRESS_HEADER: 'X-Real-IP',
         }),
     ],
 });

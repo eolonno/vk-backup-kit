@@ -63,8 +63,10 @@ class LoginGuard:
                 return "ok"
             if header:  # browsers ask without one first
                 failures = failures or _Failures(0)
-                # A program with an old password repeats it, which is no guessing.
-                failures.guesses.add(hashlib.sha256(header.encode()).digest())
+                guess = hashlib.sha256(header.encode()).digest()
+                if guess in failures.guesses:
+                    return "wrong"  # a program with an old password, which is no guessing
+                failures.guesses.add(guess)
                 failures.until = now + self._block_s
                 self._failures.pop(client, None)
                 self._failures[client] = failures

@@ -72,8 +72,10 @@ reading your messages through your browser.
   a while.
 - The built-in login is HTTP Basic. Without HTTPS the password can be read on the network.
 - After ten different wrong logins, an address has to wait for a minute, also with the right one.
-  Behind a reverse proxy, all visitors share its address. If the proxy always sets the header itself,
-  `ADDRESS_HEADER=X-Real-IP` makes the site use the address in it.
+  Behind a reverse proxy, and with some Docker setups, all visitors share one address.
+- `ADDRESS_HEADER=X-Real-IP` makes the site use the address in that header. Set it only if visitors
+  can reach the site through the proxy alone, and the proxy replaces the header. Otherwise anyone can
+  send a new address with every guess, and there is no limit.
 - `GET /healthz` answers without a login, for health checks: `ok`, or `setup` until the
   first import is finished. A catalog that is lost or cannot be read later is an error.
 - The JSON API under `/api/v1/` has the same data as the pages, and the same login.

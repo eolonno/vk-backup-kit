@@ -763,6 +763,28 @@ def test_login_guard():
     assert attempt("a", "right") == "ok"
 
 
+def test_login_guard_repeats_and_order():
+    now = [0.0]
+    guard = LoginGuard("me:right", limit=3, block_s=60, clients=2, clock=lambda: now[0])
+
+    def attempt(client, password, scheme="Basic"):
+        text = base64.b64encode(f"me:{password}".encode()).decode()
+        return guard.check(client, f"{scheme} {text}")
+
+    assert attempt("a", "right", "Digest") == "wrong"
+    attempt("a", "1")
+    now[0] = 50
+    attempt("a", "1")  # a repeat does not keep the older ones alive
+    now[0] = 60
+    attempt("a", "2")
+    assert attempt("a", "right") == "ok"
+    attempt("b", "1")
+    attempt("a", "3")  # now b is the oldest
+    attempt("c", "1")
+    attempt("a", "4")
+    assert attempt("a", "right") == 60
+
+
 @pytest.mark.parametrize(
     ("one", "other", "same"),
     [

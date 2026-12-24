@@ -190,6 +190,32 @@ describe('http', () => {
             expect(attempt('a', 'right')).toEqual({ retryAfter: 60 });
         });
 
+        test('that are repeated do not keep the older ones alive', () => {
+            const { clock, attempt } = setup();
+            attempt('a', '1');
+            attempt('a', '2');
+            clock.now = 50_000;
+            attempt('a', '2');
+            clock.now = 60_000;
+            attempt('a', '3');
+            expect(attempt('a', 'right')).toBe('ok');
+        });
+
+        test('drop the address that failed longest ago', () => {
+            const { attempt } = setup();
+            attempt('a', '1');
+            attempt('b', '1');
+            attempt('a', '2');
+            attempt('c', '1');
+            attempt('a', '3');
+            expect(attempt('a', 'right')).toEqual({ retryAfter: 60 });
+        });
+
+        test('know an IPv6 address in every spelling', () => {
+            expect(clientKey('FD00:0001:0:0::5')).toBe(clientKey('fd00:1::6'));
+            expect(clientKey('::ffff:10.0.0.1%eth0')).toBe(clientKey('10.0.0.1'));
+        });
+
         test('are counted together for the addresses of one IPv6 network', () => {
             expect(clientKey('::ffff:10.0.0.1')).toBe(clientKey('10.0.0.1'));
             expect(clientKey('fd00:1:2:3::5')).toBe(clientKey('fd00:1:2:3:aaaa::6'));
