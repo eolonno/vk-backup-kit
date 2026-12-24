@@ -236,12 +236,15 @@ and `publish.upload` is on. It needs `publish.path`, and never makes a request t
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `import_dir` | none | Folder to watch. Of several ZIP files, the newest is used |
+| `import_dir` | none | Folder to watch. Of several ZIP files, the newest is used. One that is older than the last import is ignored |
 | `status_file` | none | What the worker is doing, as JSON for the web app. It has no names or paths |
 | `poll_s` | `5.0` | Seconds between two looks at the folder |
 | `settle_s` | `30.0` | An archive must be unchanged for this long before it is imported |
 
 You can run other commands next to it. The worker waits until they are finished.
+
+A damaged archive is reported and left alone until you replace it. Other problems, such as a storage that
+is offline, are tried again after 30 seconds, and then with pauses of up to an hour.
 
 ## `[logging]`
 

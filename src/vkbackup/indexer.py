@@ -8,7 +8,7 @@ from itertools import groupby
 from vkbackup import progress
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
-from vkbackup.errors import ExportError
+from vkbackup.errors import BadExportError
 from vkbackup.export import VkExport, conversation_kind, infer_timezone, open_export
 from vkbackup.logs import log_event
 from vkbackup.publish import IMPORT_RUNNING
@@ -23,7 +23,7 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
         owner = export.owner
         known = catalog.get_meta("owner_id")
         if known is not None and known != str(owner.user_id):
-            raise ExportError(
+            raise BadExportError(
                 "this state directory belongs to a different VK account; use another state.dir"
             )
         catalog.set_meta("owner_id", str(owner.user_id))

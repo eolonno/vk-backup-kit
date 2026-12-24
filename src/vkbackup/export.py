@@ -7,6 +7,7 @@ import binascii
 import json
 import re
 import zipfile
+import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from urllib.parse import urlsplit
 from lxml import etree
 from lxml import html as lhtml
 
-from vkbackup.errors import ExportError
+from vkbackup.errors import BadExportError, ExportError
 
 ENCODING = "cp1251"
 GROUP_PEER_BASE = 2_000_000_000
@@ -203,7 +204,10 @@ class ZipSource(ExportSource):
         return self._zip.namelist()
 
     def read(self, name: str) -> bytes:
-        return self._zip.read(name)
+        try:
+            return self._zip.read(name)
+        except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+            raise BadExportError(f"the export is damaged: {exc}") from exc
 
     def mtime(self, name: str) -> datetime | None:
         try:
@@ -236,7 +240,9 @@ def open_export(path: Path) -> ExportSource:
         return ZipSource(path)
     except FileNotFoundError:
         raise ExportError(f"export not found: {path}") from None
-    except (zipfile.BadZipFile, OSError) as exc:
+    except zipfile.BadZipFile as exc:
+        raise BadExportError(f"cannot open export {path}: {exc}") from exc
+    except OSError as exc:
         raise ExportError(f"cannot open export {path}: {exc}") from exc
 
 
@@ -289,7 +295,7 @@ class VkExport:
         found = [(m, n) for n in source.names() if (m := _PAGE_RE.match(n))]
         self.pages = sorted((int(m[1]), int(m[2]), name) for m, name in found)
         if not self.pages:
-            raise ExportError(
+            raise BadExportError(
                 "no messages/<id>/messagesN.html pages found; is this a VK data export "
                 "that includes messages?"
             )
@@ -317,7 +323,7 @@ class VkExport:
         for _name, data in self._page_meta():
             if "user_id" in data:
                 return int(data["user_id"])
-        raise ExportError("cannot find the account id in the export (no usable 'jd' metadata)")
+        raise BadExportError("cannot find the account id in the export (no usable 'jd' metadata)")
 
     def _profile_name(self) -> str | None:
         try:

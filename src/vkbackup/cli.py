@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -50,6 +51,7 @@ exit codes:
   1  error
   2  paused for safety or interrupted; run the same command again later to resume
   3  configuration or usage error
+  4  the VK export is damaged or the wrong one
 """
 
 
@@ -110,8 +112,10 @@ def _tracked(
             write_json_atomic(cfg.state.dir / "runs" / f"{run_id}.json", metrics)
             if cfg.logging.metrics_file:
                 write_json_atomic(cfg.logging.metrics_file, metrics)
-            published = _publish_after(cfg, catalog)
-            progress.finish()
+            try:
+                published = _publish_after(cfg, catalog)
+            finally:
+                progress.finish()
         return code if published else code or 1
 
 
@@ -351,13 +355,13 @@ def cmd_verify(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 def cmd_publish(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     if not is_enabled(cfg):
         raise ConfigError("nothing to do: set publish.path or publish.upload")
-    with state_lock(cfg.state.dir), _catalog(cfg) as catalog:
+    with _stop_like_ctrl_c(), state_lock(cfg.state.dir), _catalog(cfg) as catalog:
         publish(cfg, catalog)
     return 0
 
 
 def cmd_restore_catalog(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
-    with state_lock(cfg.state.dir):
+    with _stop_like_ctrl_c(), state_lock(cfg.state.dir):
         restore(cfg)
     return 0
 
@@ -550,6 +554,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("vkbackup: interrupted; progress is saved", file=sys.stderr)
         return 2
+    except sqlite3.Error as exc:
+        print(f"vkbackup: problem with the catalog: {exc}", file=sys.stderr)
+        return 1
     except BrokenPipeError:  # for example `vkbackup report | head`
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 1

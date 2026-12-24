@@ -229,7 +229,7 @@ def test_going_back_to_an_earlier_storage(project, media):
 def test_an_empty_catalog_is_not_published(project, capsys):
     configure(project, "upload = true")
     (project.root / "Archive.zip").write_bytes(b"broken")
-    assert project.run("index") == 1
+    assert project.run("index") == 4
     assert project.run("publish") == 1
     assert "empty" in capsys.readouterr().err
     assert not (project.store / REMOTE).exists()
