@@ -6,5 +6,6 @@
 !src
 !deploy/container.toml
 !deploy/entrypoint.sh
+!deploy/worker-health.sh
 **/__pycache__
 **/*.pyc

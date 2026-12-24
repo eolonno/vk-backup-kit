@@ -1,0 +1,113 @@
+# The web app and the worker that imports your archive. Guide: docs/docker.md
+#
+#   docker compose up -d        then put the ZIP file from VK into ./import
+#
+# Anyone who can open the port can read your messages. Keep it on this computer, your own network
+# or a VPN. Never publish it on the internet.
+#
+# Settings are in .env, see .env.example. Needs Docker Compose 2.24 or newer.
+
+name: vk-backup
+
+x-common: &common
+  restart: unless-stopped
+  init: true
+  # Owner of the files in ./import and ./backup.
+  user: "${PUID:-1000}:${PGID:-1000}"
+  # Storage, time zone, login and rclone remote. Every VKBACKUP_* and RCLONE_* variable works.
+  env_file:
+    - path: .env
+      required: false
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  web:
+    <<: *common
+    image: "ghcr.io/eolonno/vk-backup-kit-web:${VERSION:-edge}"
+    build: ./web
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    environment:
+      VKBACKUP_CATALOG: /published/catalog.sqlite
+      VKBACKUP_STATUS_FILE: /published/status.json
+    volumes:
+      - published:/published:ro
+      - "${BACKUP_DIR:-./backup}:/backup:ro"
+      - cache:/cache
+    depends_on:
+      folders:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  worker:
+    <<: *common
+    image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
+    build: .
+    command: [worker]
+    environment:
+      VKBACKUP_PUBLISH_UPLOAD: "${VKBACKUP_PUBLISH_UPLOAD:-true}"
+    volumes:
+      - "${IMPORT_DIR:-./import}:/import:ro"
+      - "${STATE_DIR:-state}:/data"
+      - published:/published
+      - "${BACKUP_DIR:-./backup}:/backup"
+    depends_on:
+      folders:
+        condition: service_completed_successfully
+    # Time to finish the current file and to publish the catalog.
+    stop_grace_period: 2m
+    healthcheck:
+      test: [CMD, worker-health]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  # Docker creates missing folders for root. This gives them to PUID, and then ends.
+  folders:
+    image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
+    build: .
+    restart: "no"
+    user: "0:0"
+    network_mode: none
+    entrypoint: [sh, -c]
+    command:
+      - chown "${PUID:-1000}:${PGID:-1000}" /import /data /published /backup || true
+    volumes:
+      - "${IMPORT_DIR:-./import}:/import"
+      - "${STATE_DIR:-state}:/data"
+      - published:/published
+      - "${BACKUP_DIR:-./backup}:/backup"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    security_opt:
+      - no-new-privileges:true
+
+  # The smaller viewer without statistics: docker compose --profile old-viewer up -d
+  viewer:
+    <<: *common
+    profiles: [old-viewer]
+    image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
+    build: .
+    command: [serve]
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${OLD_VIEWER_PORT:-8081}:8080"
+    environment:
+      VKBACKUP_STATE_DIR: /published
+    volumes:
+      - published:/published:ro
+      - "${BACKUP_DIR:-./backup}:/backup:ro"
+      - viewer-cache:/cache
+
+volumes:
+  state:
+  published:
+  cache:
+  viewer-cache:

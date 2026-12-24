@@ -4,6 +4,13 @@
 [state]
 dir = "/data"
 
+[publish]
+path = "/published/catalog.sqlite"
+
+[worker]
+import_dir = "/import"
+status_file = "/published/status.json"
+
 [viewer]
 host = "0.0.0.0"
 cache_dir = "/cache"

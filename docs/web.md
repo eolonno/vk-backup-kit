@@ -17,12 +17,7 @@ catalog cannot be read, it may be too old: run `vkbackup index` once. The log ha
 
 ## Run it
 
-With Docker, from the root of the repository:
-
-```bash
-VKBACKUP_STATE=/path/to/state VKBACKUP_BACKUP=/path/to/backup \
-    docker compose -f deploy/compose.web.yaml up -d --build
-```
+With Docker, see [the Docker guide](docker.md).
 
 Without Docker:
 

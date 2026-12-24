@@ -1,0 +1,68 @@
+name: Images
+
+# Published images: `edge` from main, and the version and `latest` from a tag such as v0.2.0.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+        image: [vk-backup-kit, vk-backup-kit-web]
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: vk-backup-kit, context: "." }
+          - { image: vk-backup-kit-web, context: web }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TARGET: ${{ matrix.image }}:build-${{ github.sha }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build --pull -t "$REGISTRY/$TARGET" "${{ matrix.context }}"
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$REGISTRY/$TARGET"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Tag for all architectures
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          case "$GITHUB_REF" in
+            refs/tags/v*) tags="${GITHUB_REF_NAME#v} latest" ;;
+            *) tags="edge" ;;
+          esac
+          for image in vk-backup-kit vk-backup-kit-web; do
+            built="$REGISTRY/$image:build-$GITHUB_SHA"
+            for tag in $tags; do
+              docker buildx imagetools create -t "$REGISTRY/$image:$tag" "$built-amd64" "$built-arm64"
+            done
+          done

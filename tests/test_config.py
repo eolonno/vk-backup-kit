@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -155,6 +156,22 @@ def test_reference_documents_every_key():
         for f in dataclasses.fields(section):
             assert f"`{f.name}`" in text or f".{f.name}]" in text, f.name
     assert all(name in text for name in ENV_KEYS)
+
+
+def test_the_env_example_names_real_settings():
+    """Uncommented, each line must be a variable that something reads."""
+    from vkbackup.config import ENV_KEYS
+
+    root = EXAMPLES.parent
+    lines = (root / ".env.example").read_text("utf-8").splitlines()
+    names = [m[1] for line in lines if (m := re.match(r"# ([A-Z_]+)=", line))]
+    known = "".join(
+        (root / f).read_text("utf-8")
+        for f in ("compose.yaml", "src/vkbackup/config.py", "web/src/lib/server/config/index.ts")
+    )
+    assert len(names) > 15
+    for name in names:
+        assert name in ENV_KEYS or name in known or name.startswith("RCLONE_CONFIG_STORE_"), name
 
 
 def test_there_are_examples():

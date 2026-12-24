@@ -14,7 +14,8 @@ All notable changes are listed here. The format follows
   upgraded; run `index` once to add the texts, or set `export.index_text = false`.
   Version 0.1.0 cannot open an upgraded catalog.
 - `open_range` for storage backends, with a default for existing plugins.
-- Dockerfile and a compose example for the viewer.
+- `compose.yaml` with the web app and the worker, and ready-made images. See
+  [docs/docker.md](docs/docker.md).
 - Environment variables for the storage backend and the viewer.
 - A JSON Schema for `vkbackup.toml`, for completion and checks in editors. See
   [docs/configuration.md](docs/configuration.md#help-in-your-editor).

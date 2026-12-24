@@ -388,11 +388,13 @@ def _validate(cfg: Config) -> None:
 #: Environment variable -> config key. Values win over the file.
 ENV_KEYS = {
     "VKBACKUP_EXPORT": ("export", "path"),
+    "VKBACKUP_TIMEZONE": ("export", "timezone"),
     "VKBACKUP_STATE_DIR": ("state", "dir"),
     "VKBACKUP_COOKIES": ("fetch", "session", "cookies_file"),
     "VKBACKUP_LOG_LEVEL": ("logging", "level"),
     "VKBACKUP_STORAGE_BACKEND": ("storage", "backend"),
     "VKBACKUP_STORAGE_ID": ("storage", "id"),
+    "VKBACKUP_ENRICHED": ("enriched", "enabled"),
     "VKBACKUP_PUBLISH_PATH": ("publish", "path"),
     "VKBACKUP_PUBLISH_UPLOAD": ("publish", "upload"),
     "VKBACKUP_PUBLISH_REMOTE_PATH": ("publish", "remote_path"),

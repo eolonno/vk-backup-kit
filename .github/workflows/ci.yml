@@ -59,6 +59,12 @@ jobs:
           vkbackup --version
           vkbackup init
 
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/compose_smoke.sh
+
   web:
     runs-on: ubuntu-latest
     defaults:
