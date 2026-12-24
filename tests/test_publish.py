@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -11,6 +11,7 @@ import pytest
 from tests.conftest import VOICE, A, B, C, Project, jpeg
 from vkbackup import cli
 from vkbackup.catalog import Catalog
+from vkbackup.errors import StorageError
 from vkbackup.storage import LocalBackend
 
 REMOTE = "catalog/catalog.sqlite"
@@ -154,14 +155,162 @@ def test_a_new_catalog_never_replaces_an_unknown_one(project, media, capsys):
     assert (project.store / REMOTE).read_bytes() == before
 
 
-def test_a_catalog_changed_by_someone_else_is_not_replaced(project, media):
+def test_a_deleted_catalog_does_not_replace_the_stored_one(project, media):
+    """Other files in the state folder must not vouch for a new catalog."""
     configure(project, "upload = true")
     project.run("index")
-    other = project.store / REMOTE
-    other.write_bytes(other.read_bytes() + b"more")
-    before = other.read_bytes()
-    assert project.run("fetch") == 1
-    assert other.read_bytes() == before
+    project.run("fetch")
+    before = (project.store / REMOTE).read_bytes()
+    for path in (project.root / "state").glob("catalog.sqlite*"):
+        path.unlink()
+    assert project.run("index") == 1
+    assert project.run("publish") == 1
+    assert (project.store / REMOTE).read_bytes() == before
+
+
+def test_a_second_computer_that_went_on_is_not_overwritten(project, media):
+    configure(project, "upload = true")
+    state, first = project.root / "state", project.root / "first"
+    project.run("index")
+    state.rename(first)
+    assert project.run("restore-catalog") == 0
+    assert project.run("fetch") == 0
+    newer = (project.store / REMOTE).read_bytes()
+    state.rename(project.root / "second")
+    first.rename(state)
+    assert project.run("publish") == 1
+    assert (project.store / REMOTE).read_bytes() == newer
+    state.rename(first)
+    (project.root / "second").rename(state)
+    assert project.run("publish") == 0  # the one that went on may
+
+
+def test_a_failed_upload_does_not_open_the_door(project, media, monkeypatch):
+    configure(project, "upload = true")
+    project.run("index")
+
+    def fail(self, local, rel, sha256=None):
+        raise StorageError("offline")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LocalBackend, "put", fail)
+        assert project.run("publish") == 1
+    other = sqlite3.connect(project.root / "other.sqlite")
+    other.execute("CREATE TABLE precious(x)")
+    other.execute("PRAGMA application_id = 77")
+    other.commit()
+    other.close()
+    foreign = (project.root / "other.sqlite").read_bytes()
+    (project.store / REMOTE).write_bytes(foreign)
+    assert project.run("publish") == 1
+    assert (project.store / REMOTE).read_bytes() == foreign
+
+
+def test_something_else_at_the_path_is_kept(project):
+    configure(project, "upload = true")
+    target = project.store / REMOTE
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"my notes")
+    assert project.run("index") == 1
+    assert target.read_bytes() == b"my notes"
+
+
+def test_going_back_to_an_earlier_storage(project, media):
+    configure(project, "upload = true")
+    path = project.root / "vkbackup.toml"
+    first = path.read_text()
+    project.run("index")
+    path.write_text(first.replace("upload = true", 'upload = true\nremote_path = "b/c.sqlite"'))
+    assert project.run("publish") == 0
+    path.write_text(first)
+    assert project.run("publish") == 0
+
+
+def test_an_empty_catalog_is_not_published(project, capsys):
+    configure(project, "upload = true")
+    (project.root / "Archive.zip").write_bytes(b"broken")
+    assert project.run("index") == 1
+    assert project.run("publish") == 1
+    assert "empty" in capsys.readouterr().err
+    assert not (project.store / REMOTE).exists()
+
+
+def test_the_stored_copy_is_private(project, media):
+    configure(project, "upload = true")
+    project.run("index")
+    project.run("fetch")
+    assert (project.store / REMOTE).stat().st_mode & 0o777 == 0o600
+    photo = next(project.store.rglob("*.jpg"))
+    assert photo.stat().st_mode & 0o044  # others are as before
+
+
+@pytest.mark.parametrize(
+    "path", ["state/catalog.sqlite", "state/../state/catalog.sqlite", "link/catalog.sqlite"]
+)
+def test_the_catalog_is_never_its_own_copy(project, path, capsys):
+    configure(project, f'path = "{path}"')
+    (project.root / "state").mkdir(exist_ok=True)
+    (project.root / "link").symlink_to(project.root / "state")
+    assert project.run("index") == 1
+    assert "must not be the catalog itself" in capsys.readouterr().err
+    assert project.sql("SELECT COUNT(*) FROM messages") == [(6,)]
+
+
+def test_a_full_disk_is_noticed_before_the_copy(project, published, monkeypatch, capsys):
+    usage = shutil.disk_usage(project.root)
+    monkeypatch.setattr("vkbackup.publish.shutil.disk_usage", lambda _: usage._replace(free=1000))
+    assert project.run("index") == 1
+    assert "not enough free space" in capsys.readouterr().err
+    assert not published.exists()
+
+
+def test_files_of_a_killed_process_are_removed(project, published):
+    published.parent.mkdir()
+    old = published.with_name(".catalog.sqlite.0123abcd.part")
+    old.write_bytes(b"x")
+    project.run("index")
+    assert not old.exists()
+
+
+def test_restore_ignores_the_log_of_a_lost_catalog(project, media):
+    configure(project, "upload = true")
+    project.run("index")
+    db = sqlite3.connect(project.root / "state" / "catalog.sqlite")
+    db.execute("PRAGMA wal_autocheckpoint = 0")
+    db.execute("DELETE FROM attachments")
+    db.commit()
+    log = (project.root / "state" / "catalog.sqlite-wal").read_bytes()
+    db.close()
+    assert log
+    lose_the_state(project)
+    (project.root / "state").mkdir()
+    (project.root / "state" / "catalog.sqlite-wal").write_bytes(log)
+    assert project.run("restore-catalog") == 0
+    assert project.sql("SELECT COUNT(*) FROM attachments") == [(10,)]
+
+
+def test_restore_reports_a_full_disk(project, media, monkeypatch, capsys):
+    configure(project, "upload = true")
+    project.run("index")
+    lose_the_state(project)
+
+    def full(self, rel, target):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(LocalBackend, "download", full)
+    assert project.run("restore-catalog") == 1
+    assert "could not be restored" in capsys.readouterr().err
+
+
+def test_a_catalog_of_a_newer_version_is_not_restored(project, capsys):
+    configure(project, "upload = true")
+    project.run("index")
+    db = sqlite3.connect(project.store / REMOTE)
+    db.execute("PRAGMA user_version = 999")
+    db.close()
+    lose_the_state(project)
+    assert project.run("restore-catalog") == 1
+    assert "newer version" in capsys.readouterr().err
 
 
 def test_an_interrupted_upload_is_repeated(project, media, monkeypatch):
@@ -198,13 +347,6 @@ def test_restore_without_a_stored_catalog(project, capsys):
     configure(project, "upload = true")
     assert project.run("restore-catalog") == 1
     assert "no catalog" in capsys.readouterr().err
-
-
-def test_the_upload_record_has_no_secrets(project, media):
-    configure(project, "upload = true")
-    project.run("index")
-    record = json.loads((project.root / "state" / "uploaded.json").read_text())
-    assert record.keys() == {"storage", "path", "size", "pending"} and not record["pending"]
 
 
 def test_only_the_published_copy_is_uploaded_if_there_is_one(project, media):

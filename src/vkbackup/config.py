@@ -341,11 +341,6 @@ def _validate(cfg: Config) -> None:
         "publish.remote_path",
         "must be a relative path such as 'catalog/catalog.sqlite'",
     )
-    _check(
-        cfg.publish.path != cfg.state.dir / "catalog.sqlite",
-        "publish.path",
-        "must not be the catalog itself",
-    )
 
     viewer = cfg.viewer
     _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")

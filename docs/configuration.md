@@ -222,8 +222,9 @@ The first import is published when it is complete. `vkbackup publish` makes the 
 time.
 
 If you lose the state folder, `vkbackup restore-catalog` brings the catalog back from the storage into
-an empty one. A catalog in the storage that was not written from the same state folder is never
-replaced: the command reports an error and leaves it alone.
+an empty one. A catalog in the storage is only replaced by a later state of itself. Any other one, for
+example from a second computer, is left alone, and the command reports an error. Do not run two
+computers with the same `remote_path` at the same time.
 
 The copy has the same private data as the catalog: messages, names and links.
 
