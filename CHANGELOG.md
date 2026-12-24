@@ -23,6 +23,9 @@ All notable changes are listed here. The format follows
   `enriched.id` does the same for a separate backend of enriched copies, and `status` lists the names.
 - `[publish]`: a finished copy of the catalog after every run, for the web app and in the storage.
   `vkbackup publish` makes it at any time, `vkbackup restore-catalog` brings it back.
+- `vkbackup worker`: imports archives that appear in a folder and keeps the published catalog up to
+  date.
+- Commands end cleanly on SIGTERM, and a run that was killed is no longer listed as running.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
   [docs/web.md](docs/web.md).
 

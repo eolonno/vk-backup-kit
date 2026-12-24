@@ -513,7 +513,7 @@ def test_damage_during_a_paused_run_does_not_hide_the_pause(project, web, publis
 def test_an_empty_catalog_is_not_published(project, capsys):
     configure(project, "upload = true")
     (project.root / "Archive.zip").write_bytes(b"broken")
-    assert project.run("index") == 1
+    assert project.run("index") == 4
     assert project.run("publish") == 1
     assert "empty" in capsys.readouterr().err
     assert not (project.store / REMOTE).exists()

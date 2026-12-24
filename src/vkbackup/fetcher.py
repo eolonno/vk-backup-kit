@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vkbackup import progress
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.derive import Deriver
@@ -131,6 +132,7 @@ class Fetcher:
                 self.stats.stopped = "time limit"
                 return
             self._process(ref, resolver)
+            progress.report(number, total)
             if self._spool_bytes >= self.cfg.storage.spool_mb * 1024 * 1024:
                 self.flush()
             if number % self.cfg.logging.progress_every == 0 or number == total:

@@ -2,27 +2,60 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from itertools import groupby
 
+from vkbackup import progress
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
-from vkbackup.errors import ExportError
-from vkbackup.export import VkExport, conversation_kind, infer_timezone, open_export
+from vkbackup.errors import BadExportError
+from vkbackup.export import (
+    VkExport,
+    conversation_kind,
+    fingerprint,
+    infer_timezone,
+    open_export,
+)
 from vkbackup.logs import log_event
 from vkbackup.publish import IMPORT_RUNNING
 
 log = logging.getLogger("vkbackup.index")
 
+#: In the catalog: which archive was imported last.
+LAST_EXPORT = "last_export"
+
 
 def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
     """Idempotent: running it again (also with a newer export) refreshes the catalog."""
+    archive = fingerprint(cfg.export_path) if cfg.export_path.is_file() else None
+    complete = not catalog.get_meta(IMPORT_RUNNING) and catalog.totals()["conversations"] > 0
+    try:
+        totals = _index(cfg, catalog)
+    except BadExportError:
+        catalog.db.rollback()
+        if complete:  # an import only adds, so everything from before is still there
+            catalog.delete_meta(IMPORT_RUNNING)
+            catalog.commit()
+        elif not catalog.totals()["conversations"]:  # nothing of it is left
+            catalog.delete_meta(IMPORT_RUNNING)
+            catalog.delete_meta("owner_id")
+            catalog.commit()
+        raise
+    if archive:
+        catalog.set_meta(LAST_EXPORT, json.dumps(archive))
+    catalog.delete_meta(IMPORT_RUNNING)
+    catalog.commit()
+    return totals
+
+
+def _index(cfg: Config, catalog: Catalog) -> dict[str, int]:
     with open_export(cfg.export_path) as source:
         export = VkExport(source, cfg.tz, cfg.export.owner_name)
         owner = export.owner
         known = catalog.get_meta("owner_id")
         if known is not None and known != str(owner.user_id):
-            raise ExportError(
+            raise BadExportError(
                 "this state directory belongs to a different VK account; use another state.dir"
             )
         catalog.set_meta("owner_id", str(owner.user_id))
@@ -37,7 +70,7 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
             catalog.clear_text()
 
         titles = export.titles()
-        undated = 0
+        undated = done = 0
         for number, (peer, pages) in enumerate(groupby(export.pages, key=lambda p: p[0]), 1):
             kind = conversation_kind(peer, owner.user_id)
             fallback = "Saved Messages" if kind == "self" else f"chat {peer}"
@@ -46,11 +79,11 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
                 messages = export.messages(name)
                 undated += sum(m.ts_iso is None for m in messages)
                 catalog.add_messages(messages, with_text=cfg.export.index_text)
+                done += 1
+                progress.report(done, len(export.pages))
             catalog.commit()
             if number % cfg.logging.progress_every == 0:
                 log.info("indexed %d chats", number)
-    catalog.delete_meta(IMPORT_RUNNING)
-    catalog.commit()
     totals = catalog.totals()
     if undated:
         log.warning("%d messages have a date that could not be read", undated)

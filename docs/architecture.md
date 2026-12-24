@@ -34,6 +34,8 @@ flowchart LR
 | `layout` | Templates, sanitizing, planning; pure functions |
 | `derive` | Keeps sidecars, enriched copies and their layout up to date |
 | `publish` | Finished copies of the catalog, and restoring one |
+| `worker` | The service for containers: imports, status file. Runs the normal commands as processes |
+| `locking`, `progress` | One command at a time per state folder, and how far it is |
 | `viewer/` | Read-only web viewer: `queries` for the catalog, `media` for files, `server` for HTTP |
 | `logs` | Handlers and redaction |
 

@@ -296,6 +296,8 @@ class Catalog:
         self.db.execute("DELETE FROM meta WHERE key = ?", (key,))
 
     def start_run(self, run_id: str, command: str, params: dict[str, Any]) -> None:
+        """Only one run writes at a time, so an older one that never ended was killed."""
+        self.db.execute("UPDATE runs SET status = 'interrupted' WHERE status = 'running'")
         self.db.execute(
             "INSERT INTO runs VALUES(?, ?, ?, NULL, 'running', ?)",
             (run_id, command, now_iso(), json.dumps(params, default=str)),
@@ -694,6 +696,13 @@ class Catalog:
             " WHERE sha256 IN (SELECT sha256 FROM stored)"
         ).fetchone()
         return row[0], row[1]
+
+    def last_run(self) -> tuple[object, ...]:
+        """(run id, command, status, end) of the run recorded last, whatever the clock said."""
+        row = self.db.execute(
+            "SELECT run_id, command, status, finished_at FROM runs ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+        return tuple(row) if row else ()
 
     def recent_runs(self, limit: int = 5) -> list[sqlite3.Row]:
         return self.db.execute(

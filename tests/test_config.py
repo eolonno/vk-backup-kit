@@ -70,6 +70,8 @@ INVALID = [
     ({"viewer": {"timezone": "Mars/Base"}}, "viewer.timezone: unknown timezone"),
     ({"publish": {"remote_path": "../up.sqlite"}}, "publish.remote_path: must be a relative path"),
     ({"publish": {"remote_path": ""}}, "publish.remote_path: must be a relative path"),
+    ({"worker": {"poll_s": 0}}, "worker.poll_s: must be at least 1"),
+    ({"worker": {"settle_s": -1}}, "worker.settle_s: must not be negative"),
     ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
     ({"logging": {"console": "pretty"}}, "logging.console: must be"),
     ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),

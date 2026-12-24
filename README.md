@@ -125,6 +125,7 @@ Bun.
 | 1 | Error |
 | 2 | Paused for safety, or interrupted. Run the same command again later to resume |
 | 3 | Configuration or usage error |
+| 4 | The VK export is damaged or the wrong one |
 
 ## What you get
 
