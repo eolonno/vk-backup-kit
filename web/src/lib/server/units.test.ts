@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseConfig } from './config/index.ts';
-import { loginMatches } from './http/auth.ts';
+import { clientKey, LoginGuard, loginMatches } from './http/auth.ts';
 import { hostAllowed } from './http/host.ts';
 import { contentType, etagMatches, parseRange } from './http/file.ts';
 import { mediaKinds, messagePosition, searchFilter } from './http/params.ts';
@@ -128,6 +128,85 @@ describe('http', () => {
         expect(loginMatches(header('me:пароль:1'), login)).toBe(true);
         for (const bad of [null, '', 'Basic', header('me:'), header('me:пароль:1').slice(6)])
             expect(loginMatches(bad, login)).toBe(false);
+    });
+
+    describe('failed logins', () => {
+        const login = { user: 'me', password: 'right' };
+        const basic = (password: string) =>
+            `Basic ${Buffer.from(`me:${password}`).toString('base64')}`;
+        const setup = () => {
+            const clock = { now: 0 };
+            const guard = new LoginGuard({
+                limit: 3,
+                blockMs: 60_000,
+                clients: 2,
+                now: () => clock.now,
+            });
+            const attempt = (client: string, password: string | null) =>
+                guard.check(client, password === null ? null : basic(password), login);
+            return { clock, attempt };
+        };
+
+        test('block an address for a while, also for the right password', () => {
+            const { clock, attempt } = setup();
+            for (const guess of ['1', '2', '3']) expect(attempt('a', guess)).toBe('wrong');
+            expect(attempt('a', 'right')).toEqual({ retryAfter: 60 });
+            expect(attempt('b', 'right')).toBe('ok');
+            clock.now = 59_500;
+            expect(attempt('a', '4')).toEqual({ retryAfter: 1 });
+            clock.now = 60_000;
+            expect(attempt('a', 'right')).toBe('ok');
+        });
+
+        test('do not count without a password, or for the same one again', () => {
+            const { attempt } = setup();
+            for (let i = 0; i < 9; i++) {
+                expect(attempt('a', null)).toBe('wrong');
+                expect(attempt('a', 'old')).toBe('wrong');
+            }
+            expect(attempt('a', 'right')).toBe('ok');
+        });
+
+        test('are not forgotten after a success, only after some time', () => {
+            const { clock, attempt } = setup();
+            attempt('a', '1');
+            attempt('a', '2');
+            expect(attempt('a', 'right')).toBe('ok');
+            attempt('a', '3');
+            expect(attempt('a', 'right')).toEqual({ retryAfter: 60 });
+            clock.now = 200_000;
+            attempt('a', '4');
+            attempt('a', '5');
+            expect(attempt('a', 'right')).toBe('ok');
+        });
+
+        test('count again from the last one', () => {
+            const { clock, attempt } = setup();
+            attempt('a', '1');
+            clock.now = 40_000;
+            attempt('a', '2');
+            clock.now = 70_000; // a minute after the first, but not after the last
+            attempt('a', '3');
+            expect(attempt('a', 'right')).toEqual({ retryAfter: 60 });
+        });
+
+        test('are counted together for the addresses of one IPv6 network', () => {
+            expect(clientKey('::ffff:10.0.0.1')).toBe(clientKey('10.0.0.1'));
+            expect(clientKey('fd00:1:2:3::5')).toBe(clientKey('fd00:1:2:3:aaaa::6'));
+            expect(clientKey('fe80::1%eth0')).toBe(clientKey('fe80::2'));
+            expect(clientKey('fd00::1:2:3:4:5')).toBe(clientKey('fd00:0:0:1::9'));
+            expect(clientKey('fd00::1:2:3:4:5')).not.toBe(clientKey('fd00::2:2:3:4:5'));
+            expect(clientKey('fd00:1:2:3::5')).not.toBe(clientKey('fd00:1:2:4::5'));
+            expect(clientKey('10.0.0.1')).not.toBe(clientKey('10.0.0.2'));
+        });
+
+        test('are kept for so many addresses only', () => {
+            const { attempt } = setup();
+            for (const guess of ['1', '2', '3']) attempt('a', guess);
+            attempt('b', '1');
+            attempt('c', '1');
+            expect(attempt('a', 'right')).toBe('ok');
+        });
     });
 
     test('foreign host names', () => {

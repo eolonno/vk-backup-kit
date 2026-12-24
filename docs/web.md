@@ -71,6 +71,9 @@ reading your messages through your browser.
 - Thumbnails are made when they are first seen. From a slow remote, the first look at a gallery takes
   a while.
 - The built-in login is HTTP Basic. Without HTTPS the password can be read on the network.
+- After ten different wrong logins, an address has to wait for a minute, also with the right one.
+  Behind a reverse proxy, all visitors share its address. If the proxy always sets the header itself,
+  `ADDRESS_HEADER=X-Real-IP` makes the site use the address in it.
 - `GET /healthz` answers without a login, for health checks: `ok`, or `setup` until the
   first import is finished. A catalog that is lost or cannot be read later is an error.
 - The JSON API under `/api/v1/` has the same data as the pages, and the same login.
