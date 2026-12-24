@@ -83,9 +83,16 @@ Back up `backup/`. If the volumes are lost, the worker brings the catalog back f
 start. `docker compose down` keeps the volumes, `docker compose down -v` deletes them.
 
 The copy of the catalog has all your messages. If you do not want them in the storage, set
-`VKBACKUP_PUBLISH_UPLOAD=false`, and delete `backup/catalog/` if it is already there.
+`VKBACKUP_PUBLISH_UPLOAD=false`, and delete the `catalog` folder in the storage if it is already there:
+`backup/catalog/`, or the same folder on your server. A lost state then cannot be restored.
 
 ## Use a backup you already have
+
+The containers do not read your old `vkbackup.toml`. Some settings have an
+[environment variable](configuration.md#environment-variables). If you changed others, mount your own
+config file over `/etc/vkbackup/vkbackup.toml` in the `worker` service. Start from
+`deploy/container.toml`, because the paths in it must stay. This matters most for
+`index_text = false`: without it, the next import stores the texts of your messages.
 
 Do this before the first start:
 
@@ -111,8 +118,9 @@ To build the images yourself, run `docker compose up -d --build`.
 
 ## If something is wrong
 
-- `docker compose ps` shows whether both services are healthy.
-- `docker compose logs worker` has the reason why an import failed.
+- `docker compose ps` shows whether both services are running. A healthy worker can still have a problem
+  with an archive or the storage.
+- `docker compose logs worker` has the reason why an import or a copy failed.
 - **"Permission denied":** `PUID` and `PGID` must own the files in the `backup` folder. If you changed
   them later, run `sudo chown -R "$(id -u):$(id -g)" backup`.
 - **"Unknown host name":** you open the site under a name with a dot. Add it to

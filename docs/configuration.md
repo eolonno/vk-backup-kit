@@ -248,11 +248,13 @@ and `publish.upload` is on. It needs `publish.path`, and never makes a request t
 | `poll_s` | `5.0` | Seconds between two looks at the folder |
 | `settle_s` | `30.0` | An archive must be unchanged for this long before it is imported |
 
-You can run other commands next to it. The worker waits until they are finished.
+You can run other commands next to it. The worker waits until they are finished. It uses changes in the
+config file without a restart, except for `state.dir` and `[logging]`.
 
 A damaged archive is reported and left alone until you replace it. Chats that could be read before the
-damaged page are kept. An archive with a date in the future is imported after all others. Other problems, such as a storage that
-is offline, are tried again after 30 seconds, and then with pauses of up to an hour.
+damaged page are kept. An archive with a date in the future is imported after all others. Other
+problems, such as a storage that is offline, are tried again after 30 seconds, and then with pauses of
+up to an hour.
 
 ## `[logging]`
 
