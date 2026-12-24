@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from vkbackup.config import LoggingConfig
+from vkbackup.errors import VkBackupError
 
 ROOT = "vkbackup"
 _URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s\"'<>]+", re.IGNORECASE)
@@ -127,7 +128,11 @@ class _LogFile(logging.FileHandler):
     def handleError(self, record: logging.LogRecord) -> None:
         if not self._failed:
             self._failed = True
-            print("vkbackup: cannot write the log file", file=sys.stderr)
+            exc = sys.exc_info()[1]
+            reason = (exc.strerror if isinstance(exc, OSError) else None) or type(exc).__name__
+            if sys.stderr is not None:  # else it would go to stdout
+                with suppress(OSError, ValueError):  # the work is more important than the message
+                    print(f"vkbackup: cannot write the log file: {reason}", file=sys.stderr)
 
     def close(self) -> None:
         with suppress(OSError):
@@ -171,8 +176,11 @@ def setup_logging(
     console.setLevel(level)
     handlers = [console]
     if json_path := cfg.json_file or default_json:
-        json_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = _LogFile(json_path, encoding="utf-8")
+        try:
+            json_path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = _LogFile(json_path, encoding="utf-8")
+        except OSError as exc:
+            raise VkBackupError(f"cannot open the log file {json_path}: {exc.strerror}") from exc
         file_handler.setFormatter(JsonFormatter(run_id))
         file_handler.setLevel(logging.DEBUG)  # the file always has every item
         handlers.append(file_handler)

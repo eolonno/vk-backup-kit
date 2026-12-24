@@ -50,13 +50,9 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
     def note(peer: int) -> None:
         """Part of the same commit as the chat, so it is right whenever the import ends."""
         done.add(peer)
-        if peer in newer:
-            return
-        if date is None:
-            partial.pop(peer, None)
-        else:
+        if peer not in newer and date is not None:
             partial[peer] = date
-        catalog.set_meta(PARTIAL, json.dumps(list(partial.items())))
+            catalog.set_meta(PARTIAL, json.dumps(list(partial.items())))
 
     try:
         totals = _index(cfg, catalog, newer, note)

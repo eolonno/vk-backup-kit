@@ -76,14 +76,16 @@ def publish(cfg: Config, catalog: Catalog) -> None:
 
 
 def published_copy(cfg: Config) -> str:
-    """``good``, ``newer`` (version), ``unknown`` if it cannot be read now, or nothing."""
+    """``good``, ``newer`` (version), ``damaged``, ``unknown`` if it cannot be read, or nothing."""
     path = cfg.publish.path
     if path is None or _same_file(path, cfg.state.dir / "catalog.sqlite"):
         return ""
     try:
         path.stat()
         problem = _problem(path)
-        return "newer" if "newer version" in problem else "" if problem else "good"
+        if not problem:
+            return "good"
+        return "newer" if "newer version" in problem else "damaged"
     except FileNotFoundError:
         return ""
     except (OSError, sqlite3.Error):
@@ -100,18 +102,23 @@ def damage_message(cfg: Config) -> str:
         advice = f"{path} cannot be read now, but may be a good copy. Make it readable first"
     elif state == "newer":
         advice = f"{path} was made by a newer version of vkbackup. Save it, and use that version"
-    elif state and cfg.publish.upload:
+    elif state == "good" and cfg.publish.upload:
         advice = (
             f"There may be two good copies: {path}, so save it first, and the one in the storage."
             f" Usually the first is newer. To go back to it, {use_published}. For the one in the"
             f" storage, {use_stored}"
         )
-    elif state:
+    elif state == "good":
         advice = (
             f"{path} may be the last good one, so save it first. To go back to it, {use_published}"
         )
     elif cfg.publish.upload:
         advice = f"To go back to the stored copy, {use_stored}"
+    elif state == "damaged":
+        advice = (
+            f"{path} is damaged too, but may be all that is left, so save it first."
+            f" To start again, {away} run `vkbackup index`"
+        )
     else:
         advice = f"There is no other good copy that vkbackup knows; use a backup of {cfg.state.dir}"
     return f"the catalog is damaged, so no copy of it is replaced. {advice}"

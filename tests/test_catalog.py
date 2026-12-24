@@ -132,6 +132,14 @@ def test_a_chat_that_a_later_export_does_not_have_stays_protected(catalog, make_
     assert content(catalog)[0] == "New"
 
 
+def test_a_damaged_export_dated_ahead_does_not_end_the_protection(catalog, make_config):
+    cfg = make_config()
+    import_dated(catalog, cfg, 100, {FIRST: ("New", [one("new")])}, broken=True)
+    import_dated(catalog, cfg, -7200, {FIRST: ("Ahead", [one("ahead")])}, broken=True)
+    import_dated(catalog, cfg, 200, {FIRST: ("Old", [one("old")])})
+    assert content(catalog)[0] == "Ahead"
+
+
 def test_many_exports_are_remembered(catalog, make_config):
     for age in (500, 400, 300, 200):
         import_dated(catalog, make_config(), age, {FIRST: ("Chat", [one("x")])})

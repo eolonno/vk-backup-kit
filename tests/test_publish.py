@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing, nullcontext
 from pathlib import Path
 
@@ -737,6 +740,71 @@ def test_a_log_file_on_a_full_disk_is_one_line(project, monkeypatch, capfd):
     assert project.run("index") == 0
     err = capfd.readouterr().err
     assert err.count("cannot write the log file") == 1 and "Traceback" not in err
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("redirect", ["2>/dev/full", "2>&-"])
+def test_the_work_is_done_even_if_no_message_can_be_written(project, published, redirect):
+    path = project.root / "vkbackup.toml"
+    path.write_text(path.read_text().replace("[logging]\n", '[logging]\njson_file = "/dev/full"\n'))
+    command = [sys.executable, "-m", "vkbackup", "-c", str(path), "index"]
+    done = subprocess.run(
+        ["sh", "-c", f'exec "$@" {redirect}', "sh", *command],
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert count(published) == 6
+    assert "cannot write" not in done.stdout  # it may be read by a program
+
+
+def test_a_log_file_that_cannot_be_opened_is_one_line(project, capsys):
+    project.configure()
+    (project.root / "file").write_bytes(b"not a folder")
+    path = project.root / "vkbackup.toml"
+    path.write_text(
+        path.read_text().replace("[logging]\n", '[logging]\njson_file = "file/log.json"\n')
+    )
+    assert project.run("index") == 1
+    assert "cannot open the log file" in capsys.readouterr().err
+
+
+def test_both_metrics_files_say_that_one_is_missing(project):
+    project.configure()
+    (project.root / "metrics.json").mkdir()
+    assert project.run("index") == 1
+    (run,) = (project.root / "state" / "runs").glob("*.json")
+    metrics = json.loads(run.read_text())
+    assert metrics["exit_code"] == 1 and metrics["status"] != "done"
+
+
+def test_metrics_keep_the_code_of_a_paused_run(project, web):
+    for url in (A, B, C, VOICE):
+        web.add(url, status=500)
+    project.run("index")
+    runs = project.root / "state" / "runs"
+    runs.rename(project.root / "old")
+    runs.write_bytes(b"not a folder")
+    assert project.run("fetch") == 2
+    assert project.metrics["exit_code"] == 2
+
+
+def test_a_cut_off_file_does_not_replace_a_damaged_copy(project, published, capsys):
+    """It may be all that is left, and most of it may be readable."""
+    project.run("index")
+    damage(published, "messages")
+    left = published.read_bytes()
+    lose_the_state(project)
+    (project.root / "state").mkdir(exist_ok=True)
+    (project.root / "state" / "catalog.sqlite").write_bytes(b"")
+    capsys.readouterr()
+    assert project.run("index") == 1
+    assert published.read_bytes() == left
+    message = capsys.readouterr().err
+    assert str(published) in message and "damaged too" in message
+    (project.root / "state" / "catalog.sqlite").unlink()  # as the message says
+    assert project.run("index") == 0 and count(published) == 6
 
 
 @pytest.mark.parametrize("paused", [True, False])
