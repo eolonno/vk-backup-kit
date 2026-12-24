@@ -1,0 +1,182 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn-svelte/tailwind.css';
+@import '@fontsource-variable/onest';
+@import '@fontsource-variable/jetbrains-mono';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Neutral graphite without a tint, and one accent (sea green). The accent marks what is selected,
+ * linked or one's own; it is never decoration. Contrast of text is at least 4.5:1 in both themes.
+ */
+:root {
+    color-scheme: light;
+    --radius: 0.625rem;
+    --canvas: oklch(0.965 0 0);
+    --background: oklch(0.99 0 0);
+    --foreground: oklch(0.22 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: var(--foreground);
+    --popover: oklch(1 0 0);
+    --popover-foreground: var(--foreground);
+    --primary: oklch(0.47 0.085 178);
+    --primary-foreground: oklch(0.99 0 0);
+    --secondary: oklch(0.945 0 0);
+    --secondary-foreground: var(--foreground);
+    --muted: oklch(0.945 0 0);
+    --muted-foreground: oklch(0.48 0 0);
+    --accent: oklch(0.93 0 0);
+    --accent-foreground: var(--foreground);
+    --destructive: oklch(0.53 0.17 27);
+    --border: oklch(0.895 0 0);
+    --input: oklch(0.86 0 0);
+    --ring: oklch(0.55 0.09 178);
+    --sidebar: oklch(0.975 0 0);
+    --own: oklch(0.915 0.035 178);
+    --own-foreground: oklch(0.24 0.02 178);
+    --mark: oklch(0.9 0.11 92);
+    --mark-foreground: oklch(0.25 0.03 92);
+    --chart-other: oklch(0.74 0 0);
+    --lost: oklch(0.62 0.12 45);
+    --avatar-l: 0.55;
+}
+
+.dark {
+    color-scheme: dark;
+    --canvas: oklch(0.175 0 0);
+    --background: oklch(0.2 0 0);
+    --foreground: oklch(0.93 0 0);
+    --card: oklch(0.25 0 0);
+    --popover: oklch(0.245 0 0);
+    --primary: oklch(0.8 0.095 172);
+    --primary-foreground: oklch(0.2 0.02 172);
+    --secondary: oklch(0.28 0 0);
+    --muted: oklch(0.27 0 0);
+    --muted-foreground: oklch(0.7 0 0);
+    --accent: oklch(0.295 0 0);
+    --destructive: oklch(0.73 0.14 25);
+    --border: oklch(0.31 0 0);
+    --input: oklch(0.37 0 0);
+    --ring: oklch(0.7 0.09 172);
+    --sidebar: oklch(0.215 0 0);
+    --own: oklch(0.35 0.04 175);
+    --own-foreground: oklch(0.95 0.01 175);
+    --mark: oklch(0.8 0.12 88);
+    --mark-foreground: oklch(0.2 0.03 88);
+    --chart-other: oklch(0.52 0 0);
+    --lost: oklch(0.72 0.11 50);
+    --avatar-l: 0.48;
+}
+
+@theme inline {
+    --font-sans: 'Onest Variable', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+    --color-canvas: var(--canvas);
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+    --color-sidebar: var(--sidebar);
+    --color-own: var(--own);
+    --color-own-foreground: var(--own-foreground);
+    --color-mark: var(--mark);
+    --color-mark-foreground: var(--mark-foreground);
+    --color-chart-other: var(--chart-other);
+    --color-lost: var(--lost);
+    /* LayerChart */
+    --color-surface-100: var(--card);
+    --color-surface-200: var(--muted);
+    --color-surface-300: var(--border);
+    --color-surface-content: var(--foreground);
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) + 4px);
+    --animate-anchor: anchor 2.6s ease-out;
+
+    @keyframes anchor {
+        0%,
+        55% {
+            outline: 3px solid var(--mark);
+            outline-offset: 2px;
+        }
+        100% {
+            outline: 3px solid transparent;
+            outline-offset: 2px;
+        }
+    }
+}
+
+@layer base {
+    * {
+        border-color: var(--color-border);
+    }
+    html {
+        background: var(--color-canvas);
+    }
+    body {
+        color: var(--color-foreground);
+        font-family: var(--font-sans);
+        font-size: 0.9375rem;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+        overscroll-behavior: none;
+    }
+    :focus-visible {
+        outline: 2px solid var(--color-ring);
+        outline-offset: 2px;
+    }
+    button:not(:disabled),
+    [role='button']:not(:disabled) {
+        cursor: pointer;
+    }
+    mark {
+        background: var(--color-mark);
+        color: var(--color-mark-foreground);
+        border-radius: 3px;
+    }
+    h1,
+    h2,
+    h3 {
+        text-wrap: balance;
+    }
+}
+
+@utility scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-input) transparent;
+}
+
+/* Numbers in tables and charts. */
+@utility figures {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

@@ -1,0 +1,4 @@
+[install]
+# Skip releases younger than three days, so a hijacked package has time to be noticed.
+minimumReleaseAge = 259200
+exact = true
