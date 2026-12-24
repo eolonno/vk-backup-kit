@@ -30,6 +30,8 @@ mypy
 pytest --cov
 ```
 
+`tests/compose_smoke.sh` tries the containers and needs Docker. It does not use your `.env`.
+
 The tests need no network. Those for FFmpeg and the real rclone are skipped if the program is missing.
 
 ## Guidelines

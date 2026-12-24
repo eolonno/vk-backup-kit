@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.cookiejar
 import json
 from http.cookiejar import Cookie
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 import requests
 
 from tests.conftest import jpeg
+from vkbackup.config import SessionConfig
 from vkbackup.errors import SafetyStop, SessionError
 from vkbackup.models import AttachmentRef, Status
 from vkbackup.resolvers import (
@@ -309,3 +311,20 @@ def test_login_check_offline(web):
     web.routes[CHECK_URL] = [requests.ConnectionError("boom")]
     with pytest.raises(SessionError, match="cannot reach"):
         check_login(PoliteClient(FAST))
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (PermissionError(13, "Permission denied"), "no permission"),
+        (http.cookiejar.LoadError("line with SECRET"), "not a Netscape"),
+    ],
+)
+def test_a_cookies_file_that_cannot_be_read(tmp_path, monkeypatch, error, message):
+    def fail(*_args, **_more):
+        raise error
+
+    monkeypatch.setattr(http.cookiejar.MozillaCookieJar, "load", fail)
+    with pytest.raises(SessionError, match=message) as caught:
+        load_cookies(SessionConfig(cookies_file=tmp_path / "cookies.txt"))
+    assert "SECRET" not in str(caught.value)

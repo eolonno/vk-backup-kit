@@ -1,4 +1,5 @@
-# The viewer: `vkbackup serve` plus rclone. See docs/viewer.md.
+# vkbackup with rclone, FFmpeg and yt-dlp: the worker, all commands, and the small viewer.
+# See docs/docker.md.
 
 FROM python:3.13-slim AS build
 
@@ -28,19 +29,27 @@ RUN set -eu; \
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN python -m venv /opt/vkbackup && /opt/vkbackup/bin/pip install --no-cache-dir .
+RUN python -m venv /opt/vkbackup && /opt/vkbackup/bin/pip install --no-cache-dir '.[video]'
 
 FROM python:3.13-slim
+
+LABEL org.opencontainers.image.source="https://github.com/eolonno/vk-backup-kit" \
+    org.opencontainers.image.licenses="MIT"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /usr/local/bin/rclone /usr/local/bin/rclone
 COPY --from=build /opt/vkbackup /opt/vkbackup
 COPY deploy/container.toml /etc/vkbackup/vkbackup.toml
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint
+COPY --chmod=0755 deploy/worker-health.sh /usr/local/bin/worker-health
 
 # The folders are writable for every user, because compose may run the container as your own.
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin vkbackup \
-    && mkdir -p /data /cache /backup \
-    && chmod 1777 /data /cache
+    && mkdir -p /data /published /cache /backup /import \
+    && chmod 1777 /data /published /cache
 
 ENV PATH="/opt/vkbackup/bin:$PATH" \
     HOME=/tmp \

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -157,6 +158,22 @@ def test_reference_documents_every_key():
     assert all(name in text for name in ENV_KEYS)
 
 
+def test_the_env_example_names_real_settings():
+    """Uncommented, each line must be a variable that something reads."""
+    from vkbackup.config import ENV_KEYS
+
+    root = EXAMPLES.parent
+    lines = (root / ".env.example").read_text("utf-8").splitlines()
+    names = [m[1] for line in lines if (m := re.match(r"# ([A-Z_]+)=", line))]
+    known = "".join(
+        (root / f).read_text("utf-8")
+        for f in ("compose.yaml", "src/vkbackup/config.py", "web/src/lib/server/config/index.ts")
+    )
+    assert len(names) > 15
+    for name in names:
+        assert name in ENV_KEYS or name in known or name.startswith("RCLONE_CONFIG_STORE_"), name
+
+
 def test_there_are_examples():
     assert len(list(EXAMPLES.glob("*.toml"))) >= 3
 
@@ -197,6 +214,12 @@ def test_viewer_settings_from_the_environment(tmp_path):
 def test_bad_environment_values_name_the_variable(tmp_path, name, value):
     with pytest.raises(ConfigError, match=f"^{name}: must be"):
         build(tmp_path, {name: value})
+
+
+def test_the_small_viewer_can_use_the_published_copy():
+    env = {"VKBACKUP_STATE_DIR": "/published", "VKBACKUP_STORAGE_PATH": "/backup"}
+    cfg = load_config(EXAMPLES.parent / "deploy" / "container.toml", env=env)
+    assert cfg.publish.path == cfg.state.dir / "catalog.sqlite"
 
 
 @pytest.mark.parametrize("backend", ["local", "rclone"])

@@ -1,0 +1,87 @@
+name: Images
+
+# Published images: `edge` from main, the version from a tag such as v0.2.0 or v0.2.0-rc1, and
+# `latest` from a tag without a suffix. Nothing is published before all checks have passed.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: checks
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+        image: [vk-backup-kit, vk-backup-kit-web]
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: vk-backup-kit, context: "." }
+          - { image: vk-backup-kit-web, context: web }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TARGET: ${{ matrix.image }}:build-${{ github.sha }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build --pull -t "$REGISTRY/$TARGET" "${{ matrix.context }}"
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$REGISTRY/$TARGET"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Tag for all architectures
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # An older run that is repeated must not move `edge` or `latest` back.
+          set -o pipefail
+          repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          case "$GITHUB_REF" in
+            refs/tags/*-*) tags="${GITHUB_REF_NAME#v}" ;;
+            refs/tags/*)
+              tags="${GITHUB_REF_NAME#v}"
+              newest="$(git ls-remote --tags --refs "$repository" | sed 's|.*refs/tags/||' \
+                | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+              if [ "$newest" = "$GITHUB_REF_NAME" ]; then tags="$tags latest"; fi
+              ;;
+            *)
+              newest="$(git ls-remote "$repository" refs/heads/main | cut -f1)"
+              if [ -z "$newest" ]; then echo "cannot read main" >&2; exit 1; fi
+              if [ "$newest" != "$GITHUB_SHA" ]; then echo "main has moved on"; exit 0; fi
+              tags="edge"
+              ;;
+          esac
+          for image in vk-backup-kit vk-backup-kit-web; do
+            built="$REGISTRY/$image:build-$GITHUB_SHA"
+            for tag in $tags; do
+              docker buildx imagetools create -t "$REGISTRY/$image:$tag" "$built-amd64" "$built-arm64"
+            done
+          done

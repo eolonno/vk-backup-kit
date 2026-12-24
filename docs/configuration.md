@@ -275,6 +275,7 @@ They take precedence over the file.
 | --- | --- |
 | `VKBACKUP_CONFIG` | the location of the config file |
 | `VKBACKUP_EXPORT` | `export.path` |
+| `VKBACKUP_TIMEZONE` | `export.timezone` |
 | `VKBACKUP_STATE_DIR` | `state.dir` |
 | `VKBACKUP_COOKIES` | `fetch.session.cookies_file` |
 | `VKBACKUP_LOG_LEVEL` | `logging.level` |
@@ -283,6 +284,7 @@ They take precedence over the file.
 | `VKBACKUP_STORAGE_ID` | `storage.id` |
 | `VKBACKUP_STORAGE_PATH` | the `path` option, if the storage backend is `local` |
 | `VKBACKUP_RCLONE_REMOTE` | the `remote` option, if the storage backend is `rclone` |
+| `VKBACKUP_ENRICHED` | `enriched.enabled` |
 | `VKBACKUP_PUBLISH_PATH` | `publish.path` |
 | `VKBACKUP_PUBLISH_UPLOAD` | `publish.upload` |
 | `VKBACKUP_PUBLISH_REMOTE_PATH` | `publish.remote_path` |

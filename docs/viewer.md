@@ -56,18 +56,17 @@ If you do not want message texts in the catalog, set `export.index_text = false`
 
 ## Docker
 
-The image has the viewer and rclone. From a copy of this repository:
+[The Docker guide](docker.md#the-small-viewer) has the simplest way: the viewer next to the web app.
+
+To run only the viewer, for example on another machine than the backup:
 
 ```bash
-cd deploy
-export VKBACKUP_STATE=/path/to/state VKBACKUP_BACKUP=/path/to/backup
-export PUID=$(id -u) PGID=$(id -g)
-docker compose up -d --build
+docker run -d --name vk-viewer --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 \
+    -v /path/to/state:/data:ro -v /path/to/backup:/backup:ro \
+    ghcr.io/eolonno/vk-backup-kit:edge
 ```
 
-[compose.yaml](../deploy/compose.yaml) opens port 8080 on this computer only. `VIEWER_BIND` and
-`VIEWER_PORT` change that; set `VIEWER_BIND` to the address of the machine in your network. Every
-setting has an [environment variable](configuration.md#environment-variables).
+Every setting has an [environment variable](configuration.md#environment-variables).
 
 ### Backup on a server
 
