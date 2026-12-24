@@ -126,6 +126,11 @@ class RcloneBackend(StorageBackend):
 
     def _command(self, *args: str) -> list[str]:
         if shutil.which(self.binary) is None:
+            if len(self.binary.split()) > 1:  # arguments can hold a password
+                raise StorageError(
+                    "the program in the 'binary' option was not found; it must be only a name or a"
+                    " path, and arguments belong in 'extra_args'"
+                )
             raise StorageError(
                 f"{self.binary!r} not found; install rclone (https://rclone.org/install/) or set "
                 "the 'binary' option"

@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from itertools import groupby
 
 from vkbackup import progress
@@ -30,9 +31,9 @@ LAST_EXPORT = "last_export"
 #: And all of them, so that the worker imports each one only once.
 EXPORTS = "exports"
 _REMEMBERED = 1000
-#: Chats that came from a damaged or unfinished archive, and its date.
-#: An older archive only adds to them.
-PARTIAL = "partial"
+#: With the id of a chat that came from a damaged or unfinished archive: the date of the archive.
+#: An older archive only adds to such a chat.
+PARTIAL = "partial:"
 _CLOCK_NS = 300 * 10**9
 
 
@@ -52,7 +53,7 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
         done.add(peer)
         if peer not in newer and date is not None:
             partial[peer] = date
-            catalog.set_meta(PARTIAL, json.dumps(list(partial.items())))
+            catalog.set_meta(f"{PARTIAL}{peer}", str(date))
 
     try:
         totals = _index(cfg, catalog, newer, note)
@@ -66,8 +67,8 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
             catalog.delete_meta("owner_id")
             catalog.commit()
         raise
-    left = [(peer, date) for peer, date in partial.items() if peer in newer or peer not in done]
-    catalog.set_meta(PARTIAL, json.dumps(left))
+    for peer in (partial.keys() & done) - newer:
+        catalog.delete_meta(f"{PARTIAL}{peer}")
     if archive:
         catalog.set_meta(LAST_EXPORT, json.dumps(archive))
         before = [item for item in imported_exports(catalog) if item != archive]
@@ -86,11 +87,14 @@ def imported_exports(catalog: Catalog) -> list[Fingerprint]:
 
 
 def _partial(catalog: Catalog) -> dict[int, int]:
-    try:
-        items = json.loads(catalog.get_meta(PARTIAL) or "[]")
-        return {int(peer): int(date) for peer, date in items}
-    except (ValueError, TypeError, OverflowError):
-        return {}
+    rows = catalog.db.execute(
+        "SELECT substr(key, ?), value FROM meta WHERE key GLOB ?", (len(PARTIAL) + 1, f"{PARTIAL}*")
+    )
+    dates = {}
+    for peer, date in rows:
+        with suppress(ValueError, TypeError):
+            dates[int(peer)] = int(date)
+    return dates
 
 
 def _index(

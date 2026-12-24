@@ -254,6 +254,12 @@ def test_rclone_missing_binary():
         RcloneBackend("x:", binary="no-such-rclone").check()
 
 
+def test_rclone_binary_with_arguments_is_not_shown():
+    with pytest.raises(StorageError, match="extra_args") as error:
+        RcloneBackend("x:", binary="rclone --webdav-pass hunter2").check()
+    assert "hunter2" not in str(error.value)
+
+
 @pytest.mark.parametrize(
     ("name", "options", "message"),
     [

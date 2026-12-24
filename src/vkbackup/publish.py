@@ -29,6 +29,8 @@ log = logging.getLogger("vkbackup.publish")
 #: In the catalog while an import runs, so that half of one is never published.
 IMPORT_RUNNING = "import_running"
 _SPARE_BYTES = 64 << 20
+#: One page. SQLite takes some shorter files for a new, empty catalog.
+SMALLEST_CATALOG = 512
 
 
 class PublishError(VkBackupError):
@@ -81,7 +83,8 @@ def published_copy(cfg: Config) -> str:
     if path is None or _same_file(path, cfg.state.dir / "catalog.sqlite"):
         return ""
     try:
-        path.stat()
+        if path.stat().st_size < SMALLEST_CATALOG:
+            return ""  # nothing in it to save
         problem = _problem(path)
         if not problem:
             return "good"
@@ -113,7 +116,16 @@ def damage_message(cfg: Config) -> str:
             f"{path} may be the last good one, so save it first. To go back to it, {use_published}"
         )
     elif cfg.publish.upload:
-        advice = f"To go back to the stored copy, {use_stored}"
+        advice = (
+            f"To go back to the copy in the storage, {use_stored}. If nothing is stored there, "
+        )
+        if state == "damaged":
+            advice += (
+                f"{path} is damaged too, but may be all that is left, so save it before you"
+                " run `vkbackup index`"
+            )
+        else:
+            advice += f"use a backup of {cfg.state.dir}, or start again with `vkbackup index`"
     elif state == "damaged":
         advice = (
             f"{path} is damaged too, but may be all that is left, so save it first."

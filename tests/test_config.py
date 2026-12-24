@@ -95,6 +95,7 @@ def test_errors_do_not_show_a_password(tmp_path, value):
         {"viewer": "hunter2"},
         {"storage": [{"options": {"remote": ":webdav,pass=hunter2:"}}]},
         {"storage": {"options": "hunter2"}},
+        {"publish": {"remote_path": ["hunter2"]}},
         {"storage": {"backend": "rclone", "options": {"remote": "x:", "extra_args": "hunter2"}}},
         {"storage": {"backend": "rclone", "options": {"remote": "x:", "binary": ["hunter2"]}}},
         {"storage": {"backend": "rclone", "options": {"remote": ["hunter2"]}}},
