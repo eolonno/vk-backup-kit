@@ -15,7 +15,9 @@
     let offline = $state(false);
 
     onMount(() => {
-        const timer = setInterval(async () => {
+        let timer: ReturnType<typeof setTimeout>;
+        let left = false;
+        async function poll() {
             try {
                 const response = await fetch('/api/v1/setup', {
                     signal: AbortSignal.timeout(10_000),
@@ -23,37 +25,51 @@
                 if (!response.ok) throw new Error(String(response.status));
                 info = (await response.json()) as SetupInfo;
                 offline = false;
-                // A full load: the layout has no chats yet.
-                if (info.catalog === 'ready') location.replace('/');
+                if (left) return;
+                if (info.catalog === 'ready') {
+                    // A full load: the layout has no chats yet. It can take a while, and another
+                    // round would start it again.
+                    location.replace('/');
+                    return;
+                }
             } catch {
                 offline = true;
             }
-        }, POLL_MS);
-        return () => clearInterval(timer);
+            if (!left) timer = setTimeout(poll, POLL_MS);
+        }
+        timer = setTimeout(poll, POLL_MS);
+        return () => {
+            left = true;
+            clearTimeout(timer);
+        };
     });
 
     const worker = $derived(info.worker);
-    const status = $derived(
-        offline
-            ? { title: t.errors.network, hint: t.setup.offlineHint }
-            : info.catalog === 'broken' && (!worker || worker.state === 'idle')
-              ? t.setup.broken
-              : worker
-                ? t.setup.worker[worker.state]
-                : t.setup.manual,
-    );
-    const problem = $derived(
-        offline ||
-            info.catalog === 'broken' ||
-            (!!worker && ['failed', 'silent'].includes(worker.state)),
-    );
     const working = $derived(
         !offline &&
-            !!worker &&
-            ['copying', 'importing', 'restoring', 'busy'].includes(worker.state),
+            (worker
+                ? ['copying', 'importing', 'restoring', 'busy'].includes(worker.state)
+                : info.catalog === 'importing'),
+    );
+    const status = $derived.by(() => {
+        if (offline) return { title: t.errors.network, hint: t.setup.offlineHint };
+        if (info.catalog === 'broken' && !working) return t.setup.broken;
+        if (!worker) return info.catalog === 'importing' ? t.setup.partial : t.setup.manual;
+        if (worker.state === 'failed' && !worker.badArchive) return t.setup.retrying;
+        return t.setup.worker[worker.state];
+    });
+    const problem = $derived(
+        offline ||
+            (info.catalog === 'broken' && !working) ||
+            (!!worker && ['failed', 'silent'].includes(worker.state)),
     );
     const share = $derived(worker?.progress ?? null);
-    const steps = $derived(!!worker && ['waiting', 'failed'].includes(worker.state) && !offline);
+    const steps = $derived(
+        !!worker &&
+            !offline &&
+            info.catalog !== 'broken' &&
+            (worker.state === 'waiting' || (worker.state === 'failed' && worker.badArchive)),
+    );
 </script>
 
 <svelte:head><title>{t.setup.title} · {t.app}</title></svelte:head>

@@ -180,7 +180,8 @@ export interface ApiError {
     requestId?: string;
 }
 
-export type CatalogState = 'ready' | 'missing' | 'broken';
+/** `importing`: the first import into it has not finished. */
+export type CatalogState = 'ready' | 'missing' | 'importing' | 'broken';
 
 export interface WorkerStatus {
     /** `silent`: it has not reported for a while. */
@@ -188,6 +189,8 @@ export interface WorkerStatus {
         'waiting' | 'copying' | 'importing' | 'restoring' | 'idle' | 'failed' | 'busy' | 'silent';
     /** From 0 to 1, if known. */
     progress: number | null;
+    /** Only another file helps. Other failures are tried again by the worker. */
+    badArchive: boolean;
 }
 
 export interface SetupInfo {

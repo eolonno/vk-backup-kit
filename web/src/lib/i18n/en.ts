@@ -334,6 +334,14 @@ export const en = {
             title: 'There is no catalog yet',
             hint: 'Run `vkbackup index`, and set `VKBACKUP_CATALOG` to the file it writes.',
         },
+        partial: {
+            title: 'Importing',
+            hint: 'The chats appear when `vkbackup index` is finished. If it was stopped, run it again.',
+        },
+        retrying: {
+            title: 'The worker has a problem',
+            hint: 'It tries again by itself. Check the log of the worker for the reason.',
+        },
         worker: {
             waiting: {
                 title: 'Waiting for your archive',

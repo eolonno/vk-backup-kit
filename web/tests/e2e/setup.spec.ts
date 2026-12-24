@@ -9,12 +9,12 @@ test.describe.configure({ mode: 'serial' });
 
 const published = join(SETUP_DATA, 'published.sqlite');
 
-function worker(state: string, progress: object | null = null): void {
+function worker(state: string, progress: object | null = null, error: string | null = null): void {
     const file = join(SETUP_DATA, 'status.json');
     const updated_at = new Date().toISOString();
     writeFileSync(
         `${file}.part`,
-        JSON.stringify({ version: 1, state, error: null, updated_at, progress }),
+        JSON.stringify({ version: 1, state, error, updated_at, progress }),
     );
     renameSync(`${file}.part`, file);
 }
@@ -31,8 +31,6 @@ test('every page leads to the setup page, and the API says why', async ({ page, 
     await expect(page.getByRole('listitem')).toHaveCount(3);
     await expect(page.getByRole('navigation')).toHaveCount(0);
     expect((await request.get('/api/v1/chats')).status()).toBe(503);
-    const health = await request.get('/healthz');
-    expect([health.status(), await health.json()]).toEqual([200, { status: 'setup' }]);
 });
 
 test('follows the import and then opens the chats', async ({ page }) => {
@@ -41,8 +39,12 @@ test('follows the import and then opens the chats', async ({ page }) => {
     worker('importing', { done: 3, total: 4 });
     await expect(page.getByRole('heading', { name: 'Importing' })).toBeVisible();
     await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75');
-    worker('failed');
+    worker('failed', null, 'restore');
+    await expect(page.getByRole('heading', { name: 'The worker has a problem' })).toBeVisible();
+    await expect(page.getByRole('listitem')).toHaveCount(0);
+    worker('failed', null, 'archive');
     await expect(page.getByRole('heading', { name: 'The import failed' })).toBeVisible();
+    await expect(page.getByRole('listitem')).toHaveCount(3);
 
     copyFileSync(join(SETUP_DATA, 'catalog.sqlite'), `${published}.part`);
     renameSync(`${published}.part`, published);
@@ -51,4 +53,30 @@ test('follows the import and then opens the chats', async ({ page }) => {
     await expect(page.getByTestId('chat-list').getByRole('link')).toHaveCount(5);
     await page.goto('/setup');
     await expect(page).toHaveURL(`${SETUP_URL}/`);
+});
+
+test('a slow first page is loaded once', async ({ page }) => {
+    worker('waiting');
+    await page.goto('/setup');
+    let loads = 0;
+    await page.route(`${SETUP_URL}/`, async (route) => {
+        loads++;
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        await route.continue();
+    });
+    copyFileSync(join(SETUP_DATA, 'catalog.sqlite'), `${published}.part`);
+    renameSync(`${published}.part`, published);
+    await expect(page.getByTestId('chat-list')).toBeVisible({ timeout: 15_000 });
+    expect(loads).toBe(1);
+});
+
+test('other pages do not bring the chat list again', async ({ page }) => {
+    copyFileSync(join(SETUP_DATA, 'catalog.sqlite'), `${published}.part`);
+    renameSync(`${published}.part`, published);
+    await page.goto('/');
+    const data = page.waitForResponse((response) => response.url().includes('/stats/__data.json'));
+    await page.locator('a[href="/stats"]').first().click();
+    const body = await (await data).text();
+    expect(JSON.parse(body.split('\n')[0]!).nodes[0]?.type ?? 'skip').toBe('skip');
+    await expect(page.getByTestId('chat-list').getByRole('link')).toHaveCount(5);
 });

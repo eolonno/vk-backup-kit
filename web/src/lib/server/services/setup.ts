@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { z } from 'zod';
 import type { CatalogState, SetupInfo, WorkerStatus } from '#lib/types/api.ts';
 import type { Catalog } from '../db/catalog.ts';
@@ -18,6 +18,7 @@ const SILENT_MS = 90_000;
 /** Whether there is something to show, and what the worker is doing until then. */
 export class SetupService {
     #logged = '';
+    #seen = false;
 
     constructor(
         private readonly source: Catalog,
@@ -25,9 +26,17 @@ export class SetupService {
     ) {}
 
     catalog(): CatalogState {
-        if (!existsSync(this.source.path)) return 'missing';
         try {
-            this.source.db.query('SELECT 1 FROM conversations LIMIT 1').get();
+            // Unlike `existsSync`, this fails for a folder that may not be read.
+            if (!statSync(this.source.path, { throwIfNoEntry: false })) return 'missing';
+            const { db } = this.source;
+            const chats = !!db.query('SELECT 1 FROM conversations LIMIT 1').get();
+            // Without a worker, `vkbackup index` may be writing into this very file. Later imports
+            // only add to it, so they do not hide what is already shown.
+            const partial = !!db.query("SELECT 1 FROM meta WHERE key = 'import_running'").get();
+            if (!this.#seen && (!chats || partial)) return 'importing';
+            this.#seen = true;
+            this.#logged = '';
             return 'ready';
         } catch (error) {
             // The setup page asks every few seconds, so the same problem is logged once.
@@ -38,13 +47,18 @@ export class SetupService {
         }
     }
 
+    /** Waiting for the first import is healthy. Losing a catalog that was there is not. */
+    waiting(): boolean {
+        return !this.#seen && ['missing', 'importing'].includes(this.catalog());
+    }
+
     info(now = Date.now()): SetupInfo {
         return { catalog: this.catalog(), worker: this.#worker(now) };
     }
 
     #worker(now: number): WorkerStatus | null {
         if (!this.statusFile) return null;
-        const silent: WorkerStatus = { state: 'silent', progress: null };
+        const silent: WorkerStatus = { state: 'silent', progress: null, badArchive: false };
         let status;
         try {
             status = schema.parse(JSON.parse(readFileSync(this.statusFile, 'utf8')));
@@ -56,6 +70,7 @@ export class SetupService {
         return {
             state: (KNOWN.has(status.state) ? status.state : 'busy') as WorkerStatus['state'],
             progress: total > 0 ? Math.min(1, done / total) : null,
+            badArchive: status.error === 'archive',
         };
     }
 }
