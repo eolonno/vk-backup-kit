@@ -53,7 +53,7 @@ class MemoryBackend(StorageBackend):
 
     @property
     def identity(self):
-        # Recorded in the catalog. Must be stable and must not contain secrets.
+        # The name in the catalog, unless storage.id is set. Stable, and without secrets.
         return f"memory:{self.label}"
 
     def _write(self, local, rel):

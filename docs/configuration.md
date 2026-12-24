@@ -99,12 +99,20 @@ The other `[fetch]` limits apply to the session as well.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `backend` | `"local"` | `local`, `rclone` or the name of a [plugin](extending.md) |
+| `id` | made from the target, such as `local:/srv/backup` | Name of this storage in the catalog, see below |
 | `layout` | `"objects/sha256/{sha2}/{sha256}.{ext}"` | Path of originals; must contain `{sha256}` |
 | `spool_mb` | `200` | Upload whenever this much has been downloaded |
 | `options` | | Table with the options of the backend, see below |
 
 Variables for `layout`: `{sha256}`, `{sha2}` (first two characters), `{sha8}` (first eight), `{ext}`.
 Choose the layout before the first run: files that are already stored are not moved.
+
+The catalog remembers in which storage a file is. If the same backup gets another path or another
+remote name, for example in a container, set `id` to the name that is recorded. `vkbackup fetch`
+prints it. Without that, `fetch`, `metadata`, `organize` and `verify --requeue` stop instead of
+storing everything a second time. If you copied the files to a new place, run `vkbackup verify` there
+once instead: it reads all of them and records the new storage. If you want to begin a new, empty
+backup, use another `state.dir`.
 
 ### Options for `local`
 
@@ -216,6 +224,7 @@ They take precedence over the file.
 | `VKBACKUP_LOG_LEVEL` | `logging.level` |
 | `VKBACKUP_RCLONE_CONFIG` | the `config` option of rclone backends |
 | `VKBACKUP_STORAGE_BACKEND` | `storage.backend`; if it differs, `storage.options` of the file are ignored |
+| `VKBACKUP_STORAGE_ID` | `storage.id` |
 | `VKBACKUP_STORAGE_PATH` | the `path` option, if the storage backend is `local` |
 | `VKBACKUP_RCLONE_REMOTE` | the `remote` option, if the storage backend is `rclone` |
 | `VKBACKUP_VIEWER_HOST`, `VKBACKUP_VIEWER_PORT` | `viewer.host`, `viewer.port` |

@@ -88,6 +88,7 @@ class FetchConfig:
 @dataclass(frozen=True, slots=True)
 class StorageConfig:
     backend: str = "local"
+    id: str = ""
     layout: str = "objects/sha256/{sha2}/{sha256}.{ext}"
     spool_mb: int = 200
     options: dict[str, Any] = field(default_factory=dict)
@@ -295,6 +296,9 @@ def _validate(cfg: Config) -> None:
         "set either cookies_file or browser, not both",
     )
 
+    _check(
+        cfg.storage.id == cfg.storage.id.strip(), "storage.id", "must not start or end with a space"
+    )
     _check(cfg.storage.spool_mb >= 1, "storage.spool_mb", "must be at least 1")
     layout = Template(cfg.storage.layout, ORIGINAL_VARS, "storage.layout")
     _check("sha256" in layout.fields, "storage.layout", "must contain {sha256}")
@@ -360,6 +364,7 @@ ENV_KEYS = {
     "VKBACKUP_COOKIES": ("fetch", "session", "cookies_file"),
     "VKBACKUP_LOG_LEVEL": ("logging", "level"),
     "VKBACKUP_STORAGE_BACKEND": ("storage", "backend"),
+    "VKBACKUP_STORAGE_ID": ("storage", "id"),
     "VKBACKUP_VIEWER_HOST": ("viewer", "host"),
     "VKBACKUP_VIEWER_PORT": ("viewer", "port"),
     "VKBACKUP_VIEWER_CACHE_DIR": ("viewer", "cache_dir"),

@@ -285,6 +285,60 @@ def test_rclone_backend_and_switching(project, media, fake_rclone):
     assert project.metrics["verify"] == {"ok": 3}
 
 
+def moved_backup(project, storage_id=""):
+    """The same files under another path, as in a container. The catalog knows the old one."""
+    project.store.rename(project.root / "mounted")
+    project.store = project.root / "mounted"
+    project.configure(options='path = "mounted"')
+    if storage_id:
+        path = project.root / "vkbackup.toml"
+        path.write_text(path.read_text().replace("[storage]", f'[storage]\nid = "{storage_id}"'))
+
+
+def test_a_storage_id_keeps_a_moved_backup(project, media):
+    project.run("index")
+    project.run("fetch")
+    before, calls = project.files(), len(media.calls)
+    recorded = project.sql("SELECT * FROM stored ORDER BY sha256")
+    moved_backup(project, storage_id=recorded[0][1])
+    for command in ("fetch", "metadata", "organize", "verify"):
+        assert project.run(command) == 0
+    assert project.metrics["verify"] == {"ok": 3}
+    assert project.files() == before and len(media.calls) == calls
+    assert project.sql("SELECT * FROM stored ORDER BY sha256") == recorded
+
+
+@pytest.mark.parametrize("command", ["fetch", "metadata", "organize"])
+def test_an_unknown_storage_stops_before_it_writes(project, media, capsys, command):
+    project.run("index")
+    project.run("fetch")
+    before, calls = project.files(), len(media.calls)
+    recorded = project.sql("SELECT * FROM stored ORDER BY sha256")
+    moved_backup(project)
+    capsys.readouterr()
+    assert project.run(command) == 3
+    message = capsys.readouterr().err
+    assert recorded[0][1] in message and "storage.id" in message and "verify" in message
+    assert project.files() == before and len(media.calls) == calls
+    assert project.sql("SELECT * FROM stored ORDER BY sha256") == recorded
+
+
+def test_requeue_does_not_forget_a_backup_it_cannot_see(project, media):
+    project.run("index")
+    project.run("fetch")
+    project.configure(options='path = "elsewhere"')
+    assert project.run("verify", "--requeue") == 3
+    assert project.statuses()["verified"] == 4
+
+
+def test_verify_adopts_a_moved_backup_for_the_other_commands(project, media):
+    project.run("index")
+    project.run("fetch")
+    moved_backup(project)
+    assert project.run("verify") == 0
+    assert project.run("fetch") == 0 and project.run("metadata") == 0
+
+
 def test_report_and_status(project, media, tmp_path, capsys):
     project.run("index")
     project.run("fetch")

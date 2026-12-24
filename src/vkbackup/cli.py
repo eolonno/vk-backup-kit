@@ -29,7 +29,7 @@ from vkbackup.models import CATEGORIES, AttachmentRef
 from vkbackup.report import chat_summary, plan_text, report_text, status_text
 from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.session import add_cookies, check_login, load_cookies
-from vkbackup.storage import create_backends
+from vkbackup.storage import StorageBackend, create_backends
 from vkbackup.throttle import Policy, PoliteClient
 from vkbackup.util import new_run_id, now_iso, write_json_atomic
 from vkbackup.verify import verify_storage
@@ -135,6 +135,22 @@ def _graceful_stop(event: threading.Event) -> Iterator[None]:
             signal.signal(signum, old)
 
 
+def _require_known_storage(catalog: Catalog, storage: StorageBackend) -> None:
+    """Stop if the catalog knows stored files, but none of them in this storage.
+
+    Usually it is the same backup under another path or remote name. Going on would treat it as
+    empty and could store everything a second time.
+    """
+    known = catalog.storage_keys()
+    if known and storage.key not in known:
+        names = ", ".join(repr(key) for key in known)
+        raise ConfigError(
+            f"storage: the catalog has files in {names}, but none in {storage.key!r}. If this is"
+            " the same backup, set storage.id to the recorded name. If you copied the files, run"
+            " `vkbackup verify` first. For a new, empty backup, use another state.dir"
+        )
+
+
 # -- commands ---------------------------------------------------------------------------
 
 
@@ -174,7 +190,7 @@ def cmd_plan(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 
 def cmd_status(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     with _catalog(cfg) as catalog:
-        print(status_text(catalog, cfg.scope, create_backends(cfg)[0].identity))
+        print(status_text(catalog, cfg.scope, create_backends(cfg)[0].key))
     return 0
 
 
@@ -187,6 +203,7 @@ def cmd_fetch(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 
     def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
         storage, enriched = create_backends(cfg)
+        _require_known_storage(catalog, storage)
         storage.check()
         client = PoliteClient(
             Policy.anonymous(cfg.fetch), user_agent=cfg.fetch.user_agent, sleep=sleep
@@ -240,9 +257,9 @@ def cmd_metadata(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
         raise ConfigError("nothing to do: metadata.sidecars and enriched.enabled are both off")
 
     def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
-        stats = Deriver(cfg, catalog, *create_backends(cfg)).process(
-            force=args.force, limit=args.limit
-        )
+        storage, enriched = create_backends(cfg)
+        _require_known_storage(catalog, storage)
+        stats = Deriver(cfg, catalog, storage, enriched).process(force=args.force, limit=args.limit)
         metrics["derived"] = dict(stats)
         log_event(
             log,
@@ -261,7 +278,9 @@ def cmd_organize(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
         raise ConfigError("enriched.enabled: is false, so there is nothing to organize")
 
     def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
-        plan, errors = Deriver(cfg, catalog, *create_backends(cfg)).organize(args.dry_run)
+        storage, enriched = create_backends(cfg)
+        _require_known_storage(catalog, storage)
+        plan, errors = Deriver(cfg, catalog, storage, enriched).organize(args.dry_run)
         if args.dry_run:
             for action in plan.actions:
                 print(f"{action.kind}  {action.src}  ->  {action.dst}")
@@ -276,7 +295,10 @@ def cmd_organize(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 
 def cmd_verify(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     def work(catalog: Catalog, metrics: dict[str, Any]) -> int:
-        counts = verify_storage(cfg, catalog, create_backends(cfg)[0], requeue=args.requeue)
+        storage = create_backends(cfg)[0]
+        if args.requeue:  # without it, `verify` only adopts what it finds
+            _require_known_storage(catalog, storage)
+        counts = verify_storage(cfg, catalog, storage, requeue=args.requeue)
         metrics["verify"] = dict(counts)
         print(json.dumps(counts))
         return 0 if counts.total() == counts["ok"] else 1

@@ -102,6 +102,8 @@ class StorageBackend(ABC):
     """A place to keep files, addressed by relative paths."""
 
     name: ClassVar[str]
+    #: `storage.id` of the config, if set.
+    configured_id: str = ""
 
     # -- to implement -------------------------------------------------------------------
 
@@ -113,7 +115,16 @@ class StorageBackend(ABC):
     @property
     @abstractmethod
     def identity(self) -> str:
-        """Stable, secret-free description of the target; recorded in the catalog."""
+        """Stable, secret-free description of the target; the default for `key`."""
+
+    @property
+    def key(self) -> str:
+        """The name of this storage in the catalog.
+
+        The identity changes when the same files are reached in another way, for example from
+        a container. A configured id does not.
+        """
+        return self.configured_id or self.identity
 
     @abstractmethod
     def _write(self, local: Path, rel: str) -> None:

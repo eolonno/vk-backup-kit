@@ -32,6 +32,7 @@ def create_backend(
 def create_backends(cfg: Config) -> tuple[StorageBackend, StorageBackend]:
     """(backend for originals, backend for enriched copies)."""
     primary = create_backend(cfg.storage.backend, cfg.storage.options, cfg.base_dir, "storage")
+    primary.configured_id = cfg.storage.id
     if not cfg.enriched.backend:
         return primary, primary
     return primary, create_backend(

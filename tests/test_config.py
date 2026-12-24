@@ -55,6 +55,7 @@ INVALID = [
     ({"export": []}, "export: expected a table"),
     ({"storage": {"layout": "{sha8}.{ext}"}}, "storage.layout: must contain {sha256}"),
     ({"storage": {"layout": "../{sha256}.{ext}"}}, "storage.layout: must be a relative path"),
+    ({"storage": {"id": " x"}}, "storage.id: must not start or end"),
     ({"enriched": {"template": "{chat}/{sha256}.{ext}"}}, "enriched.template: unknown variable {chat}"),
     ({"enriched": {"template": "{sha256}"}}, "enriched.template: must end with .{ext}"),
     ({"enriched": {"kinds": ["photos"]}}, "enriched.kinds[0]: 'photos' is not one of"),
@@ -84,6 +85,7 @@ def test_environment_overrides(tmp_path):
         "VKBACKUP_COOKIES": "/run/cookies.txt",
         "VKBACKUP_LOG_LEVEL": "debug",
         "VKBACKUP_RCLONE_CONFIG": "/run/rclone.conf",
+        "VKBACKUP_STORAGE_ID": "rclone:old:VK/",
     }
     storage = {"backend": "rclone", "options": {"remote": "r:x"}}
     cfg = build(tmp_path, env, export={"path": "Archive.zip"}, storage=storage)
@@ -91,6 +93,7 @@ def test_environment_overrides(tmp_path):
     assert cfg.fetch.session.cookies_file == Path("/run/cookies.txt")
     assert cfg.logging.level == "debug"
     assert cfg.storage.options["config"] == "/run/rclone.conf"
+    assert cfg.storage.id == "rclone:old:VK/"
 
 
 @pytest.mark.parametrize(
