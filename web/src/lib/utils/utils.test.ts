@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Message } from '#lib/types/api.ts';
-import { bytes, duration, percent } from '../i18n/format.ts';
+import { bytes, duration, moment, percent } from '../i18n/format.ts';
 import { busiestYear, calendarYear, perMonth, shadeLimits, shadeOf, yearsOf } from './activity.ts';
 import { hue, initials } from './avatar.ts';
 import { toRows } from './conversation.ts';
@@ -159,4 +159,12 @@ test('numbers', () => {
 test('a waveform is scaled to its loudest part', () => {
     expect(peaksOf([0, 0, 0.5, -0.5, 0.25, 0.25], 3)).toEqual([0, 1, 0.5]);
     expect(peaksOf([0, 0], 2)).toEqual([0, 0]);
+});
+
+test('a point in time is shown in the configured zone', () => {
+    const at = '2026-03-04T01:05:00+00:00';
+    expect(moment(at, '-03:30')).toBe('3 Mar 2026, 21:35');
+    expect(moment(at, '+03:00')).toBe('4 Mar 2026, 04:05');
+    expect(moment(at, 'Europe/Berlin')).toBe('4 Mar 2026, 02:05');
+    expect(moment('broken', '+03:00')).toBe('');
 });

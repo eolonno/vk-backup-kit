@@ -146,6 +146,15 @@ describe('the worker', () => {
         expect(performance.now() - started).toBeLessThan(2000);
     });
 
+    test('has a time limit also if the visitor stays', async () => {
+        answer = () => Bun.sleep(3000).then(() => Response.json(STATUS));
+        const started = performance.now();
+        const visitor = new AbortController();
+        const quick = new WorkerClient(socket, 100);
+        await expect(quick.status(visitor.signal)).rejects.toMatchObject({ status: 502 });
+        expect(performance.now() - started).toBeLessThan(2000);
+    });
+
     test('leaves a reason for the log, without the path', async () => {
         const away = new WorkerClient(join(root, 'none'));
         const error = await away.status().catch((e: unknown) => e);

@@ -329,10 +329,18 @@ export const en = {
             title: 'There is no worker here',
             hint: 'Backups can be started from this page if `vkbackup worker` runs next to the site, and `VKBACKUP_WORKER_SOCKET` is set for both.',
         },
-        away: {
-            title: 'The worker does not answer',
-            hint: 'Check that it is running, and look at its log. This page tries again by itself.',
+        troubles: {
+            asking: { title: 'Asking the worker…', hint: '' },
+            away: {
+                title: 'The worker does not answer',
+                hint: 'Check that it is running, and look at its log. This page tries again by itself.',
+            },
+            login: {
+                title: 'The login was not accepted',
+                hint: 'Reload the page to log in again. After many wrong logins you have to wait for a minute.',
+            },
         },
+        soon: { title: 'Starting soon', hint: 'The worker begins the job in a moment.' },
         states: {
             starting: { title: 'The worker is starting', hint: '' },
             idle: { title: 'Nothing is running', hint: 'New archives are imported automatically.' },
@@ -370,7 +378,7 @@ export const en = {
         } as Record<string, { title: string; hint: string }>,
         problem: {
             title: 'The worker has a problem',
-            hint: 'It tries again by itself. Its log has the reason.',
+            hint: 'Its log has the reason. In most cases it tries again by itself.',
         },
         last: 'Last job',
         actions: {
@@ -405,7 +413,8 @@ export const en = {
             import_unfinished: 'The import is not finished. Import a complete archive first.',
             no_job: 'There is no job to stop. It may have just ended.',
         } as Record<string, string>,
-        unsure: 'No clear answer. Check below whether the job is running before you try again.',
+        refusedOther: 'The site refused this. Reload the page and try again.',
+        unsure: 'No clear answer. Check above whether the job is running before you try again.',
         history: 'History',
         command: 'What',
         startedAt: 'Started',
