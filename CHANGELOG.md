@@ -14,7 +14,8 @@ All notable changes are listed here. The format follows
   upgraded; run `index` once to add the texts, or set `export.index_text = false`.
   Version 0.1.0 cannot open an upgraded catalog.
 - `open_range` for storage backends, with a default for existing plugins.
-- Dockerfile and a compose example for the viewer.
+- `compose.yaml` with the web app and the worker, and ready-made images. See
+  [docs/docker.md](docs/docker.md).
 - Environment variables for the storage backend and the viewer.
 - A JSON Schema for `vkbackup.toml`, for completion and checks in editors. See
   [docs/configuration.md](docs/configuration.md#help-in-your-editor).
@@ -23,8 +24,11 @@ All notable changes are listed here. The format follows
   `enriched.id` does the same for a separate backend of enriched copies, and `status` lists the names.
 - `[publish]`: a finished copy of the catalog after every run, for the web app and in the storage.
   `vkbackup publish` makes it at any time, `vkbackup restore-catalog` brings it back.
+- `vkbackup worker`: imports archives that appear in a folder and keeps the published catalog up to
+  date.
+- Commands end cleanly on SIGTERM, and a run that was killed is no longer listed as running.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
-  [docs/web.md](docs/web.md).
+  [docs/web.md](docs/web.md). Without a catalog it shows a setup page that follows the import.
 
 ## [0.1.0] - 2026-12-23
 

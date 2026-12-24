@@ -35,7 +35,9 @@ def _load(cfg: SessionConfig) -> Iterable[http.cookiejar.Cookie]:
             jar.load(ignore_discard=True, ignore_expires=True)
         except FileNotFoundError:
             raise SessionError(f"cookies file not found: {cfg.cookies_file}") from None
-        except (OSError, http.cookiejar.LoadError):
+        except PermissionError:
+            raise SessionError(f"no permission to read {cfg.cookies_file}") from None
+        except (OSError, UnicodeDecodeError):  # LoadError is an OSError
             # The original message may quote a cookie line, so it is not passed on.
             raise SessionError(
                 f"cannot read {cfg.cookies_file}: not a Netscape cookies.txt file"

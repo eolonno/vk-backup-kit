@@ -230,6 +230,14 @@ def test_going_back_to_an_earlier_storage(project, media):
     assert project.run("publish") == 0
 
 
+def test_an_id_that_is_set_later_does_not_stop_uploads(project, media):
+    configure(project, "upload = true")
+    path = project.root / "vkbackup.toml"
+    project.run("index")
+    path.write_text(path.read_text().replace("[storage]", '[storage]\nid = "mine"'))
+    assert project.run("publish") == 0
+
+
 @pytest.mark.parametrize("path", ["backup/catalog/catalog.sqlite", "link/catalog.sqlite"])
 def test_the_path_cannot_be_the_copy_in_the_storage(project, media, path, capsys):
     configure(project, "upload = true")
@@ -496,7 +504,7 @@ def test_damage_is_recognised_by_its_detailed_code():
 
 def test_a_failed_first_import_has_only_its_own_error(project, published, capsys):
     (project.root / "Archive.zip").write_bytes(b"broken")
-    assert project.run("index") == 1
+    assert project.run("index") == 4
     assert "catalog is empty" not in capsys.readouterr().err
 
 
@@ -644,7 +652,7 @@ def test_an_error_shows_no_text_of_the_catalog(project, published, command, monk
 def test_an_empty_catalog_is_not_published(project, capsys):
     configure(project, "upload = true")
     (project.root / "Archive.zip").write_bytes(b"broken")
-    assert project.run("index") == 1
+    assert project.run("index") == 4
     assert project.run("publish") == 1
     assert "empty" in capsys.readouterr().err
     assert not (project.store / REMOTE).exists()

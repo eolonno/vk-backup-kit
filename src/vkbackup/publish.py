@@ -163,6 +163,7 @@ def _copy(cfg: Config, catalog: Catalog, target: Path, upload_id: int) -> Iterat
 
 _UPLOAD_ID = "upload_id:"
 _UPLOAD_PENDING = "upload_pending"
+_UPLOADED = "uploaded"  # which state is in which storage
 _MAGIC = b"SQLite format 3\0"
 _ID_OFFSET = 68  # "application id" in the header of an SQLite file
 _HEADER_BYTES = 100
@@ -212,18 +213,31 @@ def _require_replaceable(catalog: Catalog, storage: StorageBackend, rel: str, pl
         )
 
 
+def _place(cfg: Config, storage: StorageBackend, *more: object) -> str:
+    """Only a hash: the name can hold a password, and SQLite may leave deleted text in the file."""
+    text = "\n".join([storage.identity, cfg.publish.remote_path, *map(str, more)])
+    return hashlib.sha256(text.encode(errors="surrogateescape")).hexdigest()
+
+
+def is_uploaded(cfg: Config, catalog: Catalog) -> bool:
+    """Whether the storage got this state. An upload that was cut off does not count."""
+    place = _place(cfg, create_backends(cfg)[0], *catalog.last_run())
+    return catalog.get_meta(_UPLOADED) == place
+
+
 def _upload(cfg: Config, catalog: Catalog, storage: StorageBackend, copy: Path, size: int) -> None:
     """Upload and read back."""
     rel = cfg.publish.remote_path
-    # Only a hash: the name can hold a password, and SQLite may leave deleted text in the file.
-    place = hashlib.sha256(f"{storage.identity}\n{rel}".encode()).hexdigest()
+    place = _place(cfg, storage)
     _require_replaceable(catalog, storage, rel, place)
     if isinstance(storage, LocalBackend):
         storage.private.add(rel)
     catalog.set_meta(_UPLOAD_PENDING, place)
+    catalog.delete_meta(_UPLOADED)
     catalog.commit()
     storage.put(copy, rel)
     catalog.delete_meta(_UPLOAD_PENDING)
+    catalog.set_meta(_UPLOADED, _place(cfg, storage, *catalog.last_run()))
     catalog.commit()
     log_event(log, "catalog_uploaded", "catalog stored and verified", bytes=size)
 

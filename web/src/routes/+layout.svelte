@@ -15,6 +15,9 @@
 
     let { data, children }: LayoutProps & { children: Snippet } = $props();
 
+    /** Without a catalog there is nothing to navigate to. */
+    const setup = $derived(page.route.id === '/setup');
+
     onMount(() => {
         shell.restore();
         return theme.start();
@@ -25,6 +28,7 @@
     });
 
     function onkeydown(event: KeyboardEvent) {
+        if (setup) return;
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
             event.preventDefault();
             shell.palette = !shell.palette;
@@ -58,7 +62,7 @@
         ></div>
     {/if}
     <div class="flex h-dvh overflow-hidden">
-        {#if !shell.collapsed}
+        {#if !shell.collapsed && !setup}
             <aside class="hidden w-88 shrink-0 border-r lg:block">
                 <Sidebar chats={data.chats} />
             </aside>
@@ -67,17 +71,19 @@
             {@render children()}
         </main>
     </div>
-    <Sheet.Root bind:open={shell.drawer}>
-        <Sheet.Content
-            side="left"
-            showCloseButton={false}
-            class="w-[min(22rem,calc(100vw-3rem))]! max-w-none! gap-0 p-0"
-        >
-            <Sheet.Title class="sr-only">{t.nav.chats}</Sheet.Title>
-            <Sheet.Description class="sr-only">{t.nav.toggleSidebar}</Sheet.Description>
-            <Sidebar chats={data.chats} />
-        </Sheet.Content>
-    </Sheet.Root>
-    <CommandPalette chats={data.chats} />
+    {#if !setup}
+        <Sheet.Root bind:open={shell.drawer}>
+            <Sheet.Content
+                side="left"
+                showCloseButton={false}
+                class="w-[min(22rem,calc(100vw-3rem))]! max-w-none! gap-0 p-0"
+            >
+                <Sheet.Title class="sr-only">{t.nav.chats}</Sheet.Title>
+                <Sheet.Description class="sr-only">{t.nav.toggleSidebar}</Sheet.Description>
+                <Sidebar chats={data.chats} />
+            </Sheet.Content>
+        </Sheet.Root>
+        <CommandPalette chats={data.chats} />
+    {/if}
 </Tooltip.Provider>
 <Toaster theme={theme.current ?? 'system'} position="bottom-center" />

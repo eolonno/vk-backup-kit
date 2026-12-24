@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from vkbackup import __version__
+from vkbackup import __version__, progress
 from vkbackup.catalog import Catalog, describe
 from vkbackup.config import DEFAULT_CONFIG_NAME, Config, config_template, load_config
 from vkbackup.derive import Deriver
@@ -25,6 +25,7 @@ from vkbackup.doctor import guess_timezone, run_checks
 from vkbackup.errors import ConfigError, Interrupted, VkBackupError
 from vkbackup.fetcher import Fetcher
 from vkbackup.indexer import index_export
+from vkbackup.locking import state_lock
 from vkbackup.logs import close_logging, log_event, redact, setup_logging
 from vkbackup.models import CATEGORIES, AttachmentRef
 from vkbackup.publish import damage_message, explain, is_enabled, publish, restore
@@ -50,26 +51,11 @@ exit codes:
   1  error
   2  paused for safety or interrupted; run the same command again later to resume
   3  configuration or usage error
+  4  the VK export is damaged or the wrong one
 """
 
 
 # -- run bookkeeping --------------------------------------------------------------------
-
-
-@contextmanager
-def _lock(state_dir: Path) -> Iterator[None]:
-    """One writer per state directory."""
-    try:
-        import fcntl
-    except ImportError:  # not available on Windows
-        yield
-        return
-    with (state_dir / "lock").open("w") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise VkBackupError(f"another vkbackup command is using {state_dir}") from None
-        yield
 
 
 @contextmanager
@@ -95,8 +81,13 @@ def _tracked(
     work: Callable[[Catalog, dict[str, Any]], int],
 ) -> int:
     """Run a command that changes something: lock, record the run, write metrics."""
-    with _lock(cfg.state.dir), _catalog(cfg, must_exist=command != "index") as catalog:
+    with (
+        _stop_like_ctrl_c(),
+        state_lock(cfg.state.dir),
+        _catalog(cfg, must_exist=command != "index") as catalog,
+    ):
         catalog.start_run(run_id, command, params)
+        progress.start(cfg.state.dir, command, run_id)
         metrics: dict[str, Any] = {
             "run_id": run_id, "command": command, "params": params, "started_at": now_iso(),
         }  # fmt: skip
@@ -129,7 +120,10 @@ def _tracked(
             write_json_atomic(cfg.state.dir / "runs" / f"{run_id}.json", metrics)
             if cfg.logging.metrics_file:
                 write_json_atomic(cfg.logging.metrics_file, metrics)
-            published = _publish_after(cfg, catalog)
+            try:
+                published = _publish_after(cfg, catalog)
+            finally:
+                progress.finish()
         return code if published and recorded else code or 1
 
 
@@ -147,6 +141,20 @@ def _publish_after(cfg: Config, catalog: Catalog) -> bool:
         log.error("%s", explain(cfg, exc))
         return False
     return True
+
+
+@contextmanager
+def _stop_like_ctrl_c() -> Iterator[None]:
+    """SIGTERM, for example from `docker stop`, ends a command as cleanly as Ctrl-C does."""
+
+    def handler(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 @contextmanager
@@ -365,13 +373,13 @@ def cmd_verify(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 def cmd_publish(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     if not is_enabled(cfg):
         raise ConfigError("nothing to do: set publish.path or publish.upload")
-    with _lock(cfg.state.dir), _catalog(cfg) as catalog:
+    with _stop_like_ctrl_c(), state_lock(cfg.state.dir), _catalog(cfg) as catalog:
         publish(cfg, catalog)
     return 0
 
 
 def cmd_restore_catalog(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
-    with _lock(cfg.state.dir):
+    with _stop_like_ctrl_c(), state_lock(cfg.state.dir):
         restore(cfg)
     return 0
 
@@ -420,6 +428,21 @@ def cmd_serve(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
         pass
     finally:
         signal.signal(signal.SIGTERM, previous)
+    return 0
+
+
+def cmd_worker(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
+    from vkbackup.worker import Worker
+
+    stop = threading.Event()
+    worker = Worker(cfg, args.config_path, stop=stop)
+    signals = (signal.SIGINT, signal.SIGTERM)
+    previous = [signal.signal(s, lambda *_: stop.set()) for s in signals]
+    try:
+        worker.run()
+    finally:
+        for signum, old in zip(signals, previous, strict=True):
+            signal.signal(signum, old)
     return 0
 
 
@@ -512,6 +535,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve = add("serve", cmd_serve, "browse the backup in a web browser (read-only)")
     serve.add_argument("--host", help="address to listen on (default: viewer.host)")
     serve.add_argument("--port", type=_port, help="port, 0 for any free one (default: viewer.port)")
+    add("worker", cmd_worker, "import archives from a folder as they arrive (for containers)")
     doctor = add("doctor", cmd_doctor, "check config, export, tools, storage and session")
     doctor.add_argument("--offline", action="store_true", help="skip storage and session checks")
     doctor.add_argument("--infer-tz", action="store_true",
@@ -526,7 +550,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "init":
             return cmd_init(args)
         path = Path(args.config or os.environ.get("VKBACKUP_CONFIG") or DEFAULT_CONFIG_NAME)
-        cfg = load_config(path.expanduser())
+        args.config_path = path.expanduser().absolute()
+        cfg = load_config(args.config_path)
         serving = args.command == "serve"  # works on a read-only state folder
         if not serving:
             # Private, because the catalog lists chats and signed links.

@@ -1,0 +1,143 @@
+# The web app and the worker that imports your archive. Guide: docs/docker.md
+#
+#   docker compose up -d        then put the ZIP file from VK into ./import
+#
+# Anyone who can open the port can read your messages. Keep it on this computer, your own network
+# or a VPN. Never publish it on the internet.
+#
+# Settings are in .env, see .env.example. Needs Docker Compose 2.24 or newer.
+
+name: vk-backup
+
+x-common: &common
+  restart: unless-stopped
+  init: true
+  # Owner of the files in ./import and ./backup.
+  user: "${PUID:-1000}:${PGID:-1000}"
+  # Storage, time zone, login and rclone remote. Every VKBACKUP_* and RCLONE_* variable works.
+  env_file:
+    - path: .env
+      required: false
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+# Places inside the containers. Fixed here, so that a line in .env cannot break them.
+x-paths: &paths
+  HOST: 0.0.0.0
+  PORT: "8080"
+  VKBACKUP_CONFIG: /etc/vkbackup/vkbackup.toml
+  VKBACKUP_STATE_DIR: /data
+  VKBACKUP_IMPORT_DIR: /import
+  VKBACKUP_PUBLISH_PATH: /published/catalog.sqlite
+  VKBACKUP_CATALOG: /published/catalog.sqlite
+  VKBACKUP_CATALOG_REMOTE: ""
+  VKBACKUP_STATUS_FILE: /published/status.json
+  VKBACKUP_STORAGE_PATH: /backup
+  VKBACKUP_LOCAL_ROOT: /backup
+  VKBACKUP_CACHE_DIR: /cache/web
+  VKBACKUP_VIEWER_CACHE_DIR: /cache
+  VKBACKUP_VIEWER_HOST: 0.0.0.0
+  VKBACKUP_VIEWER_PORT: "8080"
+
+services:
+  web:
+    <<: *common
+    image: "ghcr.io/eolonno/vk-backup-kit-web:${VERSION:-edge}"
+    build: ./web
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    environment:
+      <<: *paths
+    volumes:
+      - published:/published:ro
+      - "${BACKUP_DIR:-./backup}:/backup:ro"
+      - cache:/cache
+    depends_on:
+      folders:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  worker:
+    <<: *common
+    image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
+    build: .
+    command: [worker]
+    environment:
+      <<: *paths
+      VKBACKUP_PUBLISH_UPLOAD: "${VKBACKUP_PUBLISH_UPLOAD:-true}"
+      # Only the site needs the login.
+      VKBACKUP_VIEWER_USER: ""
+      VKBACKUP_VIEWER_PASSWORD: ""
+    volumes:
+      - "${IMPORT_DIR:-./import}:/import:ro"
+      - "${STATE_DIR:-worker-state}:/data"
+      - published:/published
+      - "${BACKUP_DIR:-./backup}:/backup"
+    depends_on:
+      folders:
+        condition: service_completed_successfully
+    # Time to finish the current file and to publish the catalog.
+    stop_grace_period: 2m
+    healthcheck:
+      test: [CMD, worker-health]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  # Docker creates missing folders for root. This gives them to PUID, and then ends. Files in the
+  # import and backup folders are yours, so they keep their owner.
+  folders:
+    image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
+    build: .
+    restart: "no"
+    user: "0:0"
+    network_mode: none
+    entrypoint: [sh, -c]
+    command:
+      - |
+        chown "${PUID:-1000}:${PGID:-1000}" /import /backup
+        chown -R "${PUID:-1000}:${PGID:-1000}" /data /published /cache /viewer-cache
+        true
+    volumes:
+      - "${IMPORT_DIR:-./import}:/import"
+      - "${STATE_DIR:-worker-state}:/data"
+      - published:/published
+      - "${BACKUP_DIR:-./backup}:/backup"
+      - cache:/cache
+      - viewer-cache:/viewer-cache
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+    security_opt:
+      - no-new-privileges:true
+
+  # The smaller viewer without statistics: docker compose --profile old-viewer up -d
+  viewer:
+    <<: *common
+    profiles: [old-viewer]
+    image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
+    build: .
+    command: [serve]
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${OLD_VIEWER_PORT:-8081}:8080"
+    environment:
+      <<: *paths
+      VKBACKUP_STATE_DIR: /published
+    volumes:
+      - published:/published:ro
+      - "${BACKUP_DIR:-./backup}:/backup:ro"
+      - viewer-cache:/cache
+
+volumes:
+  # Not "state", so that STATE_DIR=state is an error and not this volume.
+  worker-state:
+  published:
+  cache:
+  viewer-cache:

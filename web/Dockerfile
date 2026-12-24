@@ -35,6 +35,9 @@ RUN bun run build \
 
 FROM oven/bun:1.4.5-slim
 
+LABEL org.opencontainers.image.source="https://github.com/eolonno/vk-backup-kit" \
+    org.opencontainers.image.licenses="MIT"
+
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /usr/local/bin/rclone /usr/local/bin/rclone
 WORKDIR /app

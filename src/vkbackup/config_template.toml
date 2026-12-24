@@ -125,6 +125,14 @@ enabled = false
 # upload = false
 # remote_path = "catalog/catalog.sqlite"
 
+[worker]
+# `vkbackup worker`: imports archives that appear in a folder. Used by the containers.
+# import_dir = ""
+# status_file = ""
+# poll_s = 5.0
+# An archive must be unchanged for this long, so that it is not read while it is copied.
+# settle_s = 30.0
+
 [logging]
 # level = "INFO"
 # "human" (uses rich if installed), "plain" or "json".

@@ -19,6 +19,12 @@ class ExportError(VkBackupError):
     """The VK export cannot be read or is not what we expect."""
 
 
+class BadExportError(ExportError):
+    """The export is damaged or the wrong one. Trying again with the same file is useless."""
+
+    exit_code = 4
+
+
 class StorageError(VkBackupError):
     """A storage operation failed or a read-back did not match."""
 
