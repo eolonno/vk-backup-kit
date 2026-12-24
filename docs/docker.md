@@ -95,8 +95,8 @@ config file over `/etc/vkbackup/vkbackup.toml` in the `worker` service. Start fr
 `index_text = false`: without it, the next import stores the texts of your messages.
 
 Environment variables win over the file. `compose.yaml` sets `VKBACKUP_PUBLISH_UPLOAD`, so change that
-one in `.env`. After an edit of the file, run `docker compose restart worker`: many editors replace the
-file, and the container would keep the old one.
+one in `.env` and run `docker compose up -d`. After an edit of the config file, run
+`docker compose restart worker`: many editors replace the file, and the container would keep the old one.
 
 Do this before the first start:
 

@@ -8,6 +8,7 @@ import pytest
 
 from vkbackup.config import build_config, config_template, load_config, parse_timezone
 from vkbackup.errors import ConfigError
+from vkbackup.storage import create_backends
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -85,6 +86,24 @@ def test_errors_do_not_show_a_password(tmp_path, value):
     with pytest.raises(ConfigError, match="basic_auth_password: expected a string") as error:
         build(tmp_path, viewer={"basic_auth_password": value})
     assert "12345" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        {"viewer": [{"basic_auth_password": "hunter2"}]},
+        {"viewer": "hunter2"},
+        {"storage": [{"options": {"remote": ":webdav,pass=hunter2:"}}]},
+        {"storage": {"options": "hunter2"}},
+        {"storage": {"backend": "rclone", "options": {"remote": "x:", "extra_args": "hunter2"}}},
+        {"storage": {"backend": "rclone", "options": {"remote": "x:", "binary": ["hunter2"]}}},
+        {"storage": {"backend": "rclone", "options": {"remote": ["hunter2"]}}},
+    ],
+)
+def test_errors_do_not_show_what_may_be_a_secret(tmp_path, tables):
+    with pytest.raises(ConfigError, match="expected") as error:
+        create_backends(build(tmp_path, **tables))
+    assert "hunter2" not in str(error.value)
 
 
 @pytest.mark.parametrize(("tables", "message"), INVALID)

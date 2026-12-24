@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from itertools import groupby
 
 from vkbackup import progress
@@ -29,7 +30,8 @@ LAST_EXPORT = "last_export"
 #: And all of them, so that the worker imports each one only once.
 EXPORTS = "exports"
 _REMEMBERED = 1000
-#: Chats that came from a damaged archive, and its date. An older archive only adds to them.
+#: Chats that came from a damaged or unfinished archive, and its date.
+#: An older archive only adds to them.
 PARTIAL = "partial"
 _CLOCK_NS = 300 * 10**9
 
@@ -40,16 +42,26 @@ def index_export(cfg: Config, catalog: Catalog) -> dict[str, int]:
     complete = not catalog.get_meta(IMPORT_RUNNING) and catalog.totals()["conversations"] > 0
     partial = _partial(catalog)
     newer = {peer for peer, date in partial.items() if archive and archive[2] < date}
+    # A date in the future says nothing about which archive is newer.
+    known = archive is not None and archive[2] <= time.time_ns() + _CLOCK_NS
+    date = archive[2] if archive and known else None
     done: set[int] = set()  # chats that were read completely
+
+    def note(peer: int) -> None:
+        """Part of the same commit as the chat, so it is right whenever the import ends."""
+        done.add(peer)
+        if peer in newer:
+            return
+        if date is None:
+            partial.pop(peer, None)
+        else:
+            partial[peer] = date
+        catalog.set_meta(PARTIAL, json.dumps(list(partial.items())))
+
     try:
-        totals = _index(cfg, catalog, newer, done)
+        totals = _index(cfg, catalog, newer, note)
     except BadExportError:
         catalog.db.rollback()
-        # A date in the future says nothing about which archive is newer.
-        if archive and archive[2] <= time.time_ns() + _CLOCK_NS:
-            partial |= dict.fromkeys(done - newer, archive[2])
-            catalog.set_meta(PARTIAL, json.dumps(list(partial.items())))
-            catalog.commit()
         if complete:  # an import only adds, so everything from before is still there
             catalog.delete_meta(IMPORT_RUNNING)
             catalog.commit()
@@ -85,8 +97,10 @@ def _partial(catalog: Catalog) -> dict[int, int]:
         return {}
 
 
-def _index(cfg: Config, catalog: Catalog, newer: set[int], done: set[int]) -> dict[str, int]:
-    """Chats in ``newer`` are only completed. ``done`` gets every chat that is committed."""
+def _index(
+    cfg: Config, catalog: Catalog, newer: set[int], note: Callable[[int], None]
+) -> dict[str, int]:
+    """Chats in ``newer`` are only completed. ``note`` is called before a chat is committed."""
     with open_export(cfg.export_path) as source:
         export = VkExport(source, cfg.tz, cfg.export.owner_name)
         owner = export.owner
@@ -119,8 +133,8 @@ def _index(cfg: Config, catalog: Catalog, newer: set[int], done: set[int]) -> di
                 catalog.add_messages(messages, with_text=cfg.export.index_text, refresh=refresh)
                 pages_done += 1
                 progress.report(pages_done, len(export.pages))
+            note(peer)
             catalog.commit()
-            done.add(peer)
             if number % cfg.logging.progress_every == 0:
                 log.info("indexed %d chats", number)
     totals = catalog.totals()

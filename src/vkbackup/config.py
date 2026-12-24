@@ -209,7 +209,9 @@ def _type_name(value: object) -> str:
 
 def _expect(ok: bool, where: str, wanted: str, value: object) -> None:
     if not ok:
-        shown = "" if "password" in where else f" ({value!r})"
+        # Tables, arrays and what stands in their place can hold a password.
+        secret = "password" in where or wanted == "a table" or isinstance(value, dict | list)
+        shown = "" if secret else f" ({value!r})"
         raise ConfigError(f"{where}: expected {wanted}, got {_type_name(value)}{shown}")
 
 

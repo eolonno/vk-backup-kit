@@ -16,7 +16,7 @@ from vkbackup import catalog as catalog_module
 from vkbackup.catalog import Catalog
 from vkbackup.config import ScopeConfig
 from vkbackup.errors import BadExportError, VkBackupError
-from vkbackup.indexer import index_export
+from vkbackup.indexer import imported_exports, index_export
 from vkbackup.models import Status
 
 ALL = ScopeConfig()
@@ -98,6 +98,44 @@ def test_an_older_export_only_adds_to_a_newer_damaged_one(catalog, make_config, 
     assert tuple(content(catalog)) == newer
     import_dated(catalog, cfg, 50, {FIRST: ("Newest", [one("newest")])})
     assert content(catalog)[0] == "Newest" and content(catalog)[2].endswith("newest.jpg")
+
+
+def test_an_older_export_only_adds_after_a_newer_one_was_stopped(catalog, make_config, monkeypatch):
+    """The note is written with each chat, because nothing runs after a `kill -9`."""
+    cfg = make_config()
+    original = Catalog.upsert_conversation
+
+    def stop(self, peer, *args, **more):
+        if peer == SECOND:
+            raise KeyboardInterrupt
+        original(self, peer, *args, **more)
+
+    both = {FIRST: ("New", [one("new")]), SECOND: ("New", [one("new")])}
+    with monkeypatch.context() as patch:
+        patch.setattr(Catalog, "upsert_conversation", stop)
+        with pytest.raises(KeyboardInterrupt):
+            import_dated(catalog, cfg, 100, both)
+    catalog.db.rollback()
+    import_dated(catalog, cfg, 200, {peer: ("Old", [one("old")]) for peer in both})
+    assert content(catalog)[0] == "New" and content(catalog)[2].endswith("new.jpg")
+    assert content(catalog, SECOND)[0] == "Old"
+    import_dated(catalog, cfg, 100, both)
+    assert content(catalog, SECOND)[0] == "New"
+    assert catalog.get_meta("partial") == "[]"  # complete, so nothing is left to protect
+
+
+def test_a_chat_that_a_later_export_does_not_have_stays_protected(catalog, make_config):
+    cfg = make_config()
+    import_dated(catalog, cfg, 100, {FIRST: ("New", [one("new")])}, broken=True)
+    import_dated(catalog, cfg, 50, {SECOND: ("Other", [one("other")])})
+    import_dated(catalog, cfg, 200, {FIRST: ("Old", [one("old")])})
+    assert content(catalog)[0] == "New"
+
+
+def test_many_exports_are_remembered(catalog, make_config):
+    for age in (500, 400, 300, 200):
+        import_dated(catalog, make_config(), age, {FIRST: ("Chat", [one("x")])})
+    assert len(imported_exports(catalog)) == 4
 
 
 def test_an_older_damaged_export_does_not_claim_newer_chats(catalog, make_config):
