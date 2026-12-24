@@ -548,6 +548,31 @@ def test_a_damaged_catalog_that_is_moved_away_is_restored(box):
     assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 6
 
 
+def test_a_catalog_that_was_locked_for_a_moment_is_looked_at_again(box, monkeypatch):
+    box.drop()
+    box.tick()
+
+    def locked(_path):
+        raise sqlite3.OperationalError("database is locked")
+
+    original = Worker._run
+
+    def run(worker, *args, **more):
+        code = original(worker, *args, **more)
+        monkeypatch.setattr(Catalog, "open_readonly", locked)
+        return code
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Worker, "_run", run)
+        readable = Catalog.open_readonly
+        box.tick(31)
+    monkeypatch.setattr(Catalog, "open_readonly", readable)
+    assert box.status["counts"] is None
+    box.tick(1)
+    assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 6
+    assert box.commands == [["index"]]
+
+
 def mark_unfinished(box):
     with closing(sqlite3.connect(box.root / "state" / "catalog.sqlite")) as db:
         db.execute("INSERT INTO meta VALUES('import_running', '1')")
