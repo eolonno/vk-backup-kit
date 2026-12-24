@@ -14,7 +14,7 @@ export function redact(text: string): string {
         .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1***@')
         .replace(/(https?:\/\/[^\s?"']+)\?[^\s"']*/gi, '$1?***')
         .replace(
-            /\b(pass(?:word)?|token|secret|authorization|user)\b(["']?\s*[=:]\s*)\S+/gi,
+            /([\w-]*(?:pass|token|secret|key|authorization)[\w-]*|\buser)(["']?\s*[=:]\s*)\S+/gi,
             '$1$2***',
         );
 }

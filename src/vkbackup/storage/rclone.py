@@ -75,6 +75,8 @@ class RcloneBackend(StorageBackend):
     name = "rclone"
     #: For `open_range`, where a person is waiting.
     range_timeout_s = 60.0
+    #: For `stat`. The viewer sets it; a backup run rather waits.
+    stat_timeout_s: float | None = None
 
     def __init__(
         self,
@@ -131,14 +133,22 @@ class RcloneBackend(StorageBackend):
         return [*self._base, *args]
 
     def _run(
-        self, *args: str, stdin: IO[bytes] | None = None, ok: Sequence[int] = (0,)
+        self,
+        *args: str,
+        stdin: IO[bytes] | None = None,
+        ok: Sequence[int] = (0,),
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
-        result = subprocess.run(
-            self._command(*args),
-            stdin=stdin if stdin is not None else subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                self._command(*args),
+                stdin=stdin if stdin is not None else subprocess.DEVNULL,
+                capture_output=True,
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise StorageError(f"rclone {args[0]} took more than {timeout:g} seconds") from None
         if result.returncode not in ok:
             raise self._error(args[0], result.returncode, result.stderr)
         return result
@@ -192,7 +202,7 @@ class RcloneBackend(StorageBackend):
     def stat(self, rel: str) -> FileStat | None:
         result = self._run(
             "lsjson", "--stat", "--no-modtime", "--no-mimetype", self._remote(rel),
-            ok=(0, *_NOT_FOUND),
+            ok=(0, *_NOT_FOUND), timeout=self.stat_timeout_s,
         )  # fmt: skip
         if result.returncode != 0:
             return None

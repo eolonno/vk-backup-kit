@@ -47,22 +47,11 @@ export interface ChatFacts {
     preview: ChatPreview | null;
 }
 
-/** Position, chat and sender of every text by its id, so that search can filter and sort. */
-export interface TextIndex {
-    ts: Uint32Array;
-    chat: Int32Array;
-    sender: Float64Array;
-    own: Uint8Array;
-}
-
 export interface Snapshot {
     stamp: string;
-    /** Changes when the catalog is replaced by another file, not when it is written to. */
-    file: string;
     builtMs: number;
     chats: ChatFacts[];
     byId: Map<number, ChatFacts>;
-    texts: TextIndex;
     hasText: boolean;
     /** Unique stored files of the whole archive. */
     files: FileCount[];
@@ -93,7 +82,7 @@ function addFile(target: Map<MediaKind, FileCount>, kind: MediaKind, bytes: numb
     } else target.set(kind, { kind, files: 1, bytes });
 }
 
-async function build(db: Database, clock: Clock, stamp: string, file: string): Promise<Snapshot> {
+async function build(db: Database, clock: Clock, stamp: string): Promise<Snapshot> {
     const started = performance.now();
     const chats = db
         .query<{ peer_id: number; kind: ChatKind; title: string }, []>(
@@ -119,25 +108,15 @@ async function build(db: Database, clock: Clock, stamp: string, file: string): P
         }));
     const byId = new Map(chats.map((chat) => [chat.id, chat]));
 
-    const size =
-        (db.query<{ n: number | null }, []>('SELECT MAX(id) AS n FROM message_text').get()?.n ??
-            0) + 1;
-    const texts: TextIndex = {
-        ts: new Uint32Array(size),
-        chat: new Int32Array(size).fill(-1),
-        sender: new Float64Array(size),
-        own: new Uint8Array(size),
-    };
+    const hasText = !!db.query('SELECT 1 FROM message_text LIMIT 1').get();
     type MessageFacts = {
         ts: number;
         sender_id: number | null;
         sender_name: string | null;
         is_self: number;
-        text_id: number | null;
     };
     const messages = db.query<MessageFacts, [number]>(
-        `SELECT m.ts, m.sender_id, m.sender_name, m.is_self, t.id AS text_id FROM messages m
-         LEFT JOIN message_text t ON t.peer_id = m.peer_id AND t.msg_id = m.msg_id
+        `SELECT m.ts, m.sender_id, m.sender_name, m.is_self FROM messages m
          WHERE m.peer_id = ? ORDER BY m.ts, m.seq, m.msg_id`,
     );
     for (const chat of chats) {
@@ -152,12 +131,6 @@ async function build(db: Database, clock: Clock, stamp: string, file: string): P
             } else {
                 const name = row.sender_name ?? '';
                 chat.senders.set(row.sender_id, { id: row.sender_id, name, own, messages: 1 });
-            }
-            if (row.text_id !== null) {
-                texts.ts[row.text_id] = row.ts;
-                texts.chat[row.text_id] = chat.index;
-                texts.sender[row.text_id] = row.sender_id ?? 0;
-                texts.own[row.text_id] = row.is_self;
             }
             if (!row.ts) return;
             chat.firstTs ||= row.ts;
@@ -227,12 +200,10 @@ async function build(db: Database, clock: Clock, stamp: string, file: string): P
     );
     return {
         stamp,
-        file,
         builtMs: Math.round(performance.now() - started),
         chats,
         byId,
-        texts,
-        hasText: size > 1,
+        hasText,
         files: [...files.values()],
         memo: new Map(),
     };
@@ -273,8 +244,7 @@ function preview(db: Database, chat: ChatFacts): ChatPreview | null {
  * Aggregates over the whole catalog, computed once per version of the file.
  *
  * One pass over everything takes a few seconds, while the result fits in some 50 MB for a million
- * messages. Afterwards the chat list, statistics and the order of search results need no
- * large queries. While `vkbackup fetch` is writing, the numbers may be a minute old.
+ * messages. Afterwards the chat list and statistics need no large queries. While `vkbackup fetch` is writing, the numbers may be a minute old.
  */
 export class SnapshotRepository {
     #current: Snapshot | null = null;
@@ -298,34 +268,24 @@ export class SnapshotRepository {
         return current;
     }
 
-    /** For work with ids of the catalog: another file may have given them to other messages. */
-    async forThisFile(): Promise<Snapshot> {
-        const snapshot = await this.get();
-        if (snapshot.file === this.catalog.file()) return snapshot;
-        await this.#building; // may have started with the old file
-        const next = this.#current;
-        return next && next.file === this.catalog.file() ? next : this.#rebuild();
+    #rebuild(): Promise<Snapshot> {
+        // `finally` runs later even if reading fails at once, so a failure is never kept.
+        this.#building ??= this.#read().finally(() => (this.#building = null));
+        return this.#building;
     }
 
-    #rebuild(): Promise<Snapshot> {
-        this.#building ??= (async () => {
-            const stamp = this.catalog.stamp();
-            const file = this.catalog.file();
-            const db = this.catalog.fork();
-            try {
-                this.#current = await build(db, this.clock, stamp, file);
-                this.#checked = Date.now();
-                log.info('catalog read', {
-                    ms: this.#current.builtMs,
-                    chats: this.#current.chats.length,
-                });
-                return this.#current;
-            } finally {
-                db.close();
-                this.#building = null;
-            }
-        })();
-        return this.#building;
+    async #read(): Promise<Snapshot> {
+        const stamp = this.catalog.stamp();
+        const db = this.catalog.fork();
+        try {
+            const next = await build(db, this.clock, stamp);
+            this.#current = next;
+            this.#checked = Date.now();
+            log.info('catalog read', { ms: next.builtMs, chats: next.chats.length });
+            return next;
+        } finally {
+            db.close();
+        }
     }
 }
 

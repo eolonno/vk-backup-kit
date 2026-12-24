@@ -9,6 +9,8 @@ sharp.concurrency(2);
 const MAX_PIXELS = 100_000_000;
 /** A progressive JPEG is decoded as a whole, which takes about 3 MB per million pixels. */
 const LARGE_PIXELS = 16_000_000;
+/** Interlaced ones are decoded as a whole as well, and take about 10 MB per million pixels. */
+const MAX_PIXELS_16_BIT = 40_000_000;
 const large = new Limit(1);
 
 /** A WebP that fits into `size` pixels, upright, and the size of the original. */
@@ -18,7 +20,8 @@ export async function renderThumbnail(
 ): Promise<{ data: Uint8Array<ArrayBuffer>; original: Dimensions }> {
     try {
         const image = sharp(data, { limitInputPixels: MAX_PIXELS, failOn: 'error' });
-        const { width, height, orientation = 1 } = await image.metadata();
+        const { width, height, depth, orientation = 1 } = await image.metadata();
+        if (depth === 'ushort' && width * height > MAX_PIXELS_16_BIT) throw new Error('too large');
         const render = () =>
             image
                 .rotate()

@@ -154,6 +154,8 @@ describe('http', () => {
         const text = redact('GET https://user:pw@host/x?sig=abc failed, password=abc');
         expect(text).not.toMatch(/pw|abc/);
         expect(text).toContain('host/x');
+        const options = redact('bad remote x,secret_access_key=abc,access_key_id=abc:y');
+        expect(options).not.toContain('abc');
     });
 });
 

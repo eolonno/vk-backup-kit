@@ -48,7 +48,7 @@ export async function createApp(config: Config): Promise<App> {
         mediaList,
         chats: new ChatService(snapshots, clock),
         people: new PeopleService(snapshots),
-        search: new SearchService(new SearchRepository(catalog, clock), snapshots, clock),
+        search: new SearchService(new SearchRepository(clock), catalog, clock),
         media: new MediaService(mediaList, storage, thumbs, config),
     };
 }

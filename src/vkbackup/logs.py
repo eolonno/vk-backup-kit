@@ -23,7 +23,7 @@ ROOT = "vkbackup"
 _URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s\"'<>]+", re.IGNORECASE)
 _HEADER_RE = re.compile(r"\b(set-cookie|cookie|authorization)\b(\s*[:=]\s*)[^\r\n]+", re.IGNORECASE)
 _PARAM_RE = re.compile(
-    r"\b(access_token|token|remix\w*|sign|sig|hash\w*|extra|password|pass|secret|api_key)"
+    r"\b(access_token|token|remix\w*|sign|sig|hash\w*|extra|password|pass|\w*secret\w*|\w*key(?:_id)?)"
     r"(=|\"?\s*:\s*\"?)[^\s&;,\"']+",
     re.IGNORECASE,
 )

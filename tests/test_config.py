@@ -172,6 +172,9 @@ def test_viewer_settings_from_the_environment(tmp_path):
     assert build_config(with_file, tmp_path, env).storage.options == {"remote": "cloud:VK"}
     env = {"VKBACKUP_VIEWER_ALLOWED_HOSTS": "vk.example.org, nas.local"}
     assert build(tmp_path, env).viewer.allowed_hosts == ("vk.example.org", "nas.local")
+    for wrong in ("vk.example.org:8443", "https://vk.example.org"):
+        with pytest.raises(ConfigError, match="allowed_hosts"):
+            build(tmp_path, {"VKBACKUP_VIEWER_ALLOWED_HOSTS": wrong})
     local = build(tmp_path, {"VKBACKUP_STORAGE_PATH": "/backup"})
     assert local.storage.options == {"path": "/backup"}
 

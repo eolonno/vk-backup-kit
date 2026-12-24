@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS runs(
 """
 
 #: From schema version -> statements that lead to the next one. New tables and indexes need
-#: no entry here: ``SCHEMA`` creates them.
+#: a new ``SCHEMA_VERSION`` with an empty entry here: ``SCHEMA`` then creates them.
 MIGRATIONS = {
     1: (
         "ALTER TABLE messages ADD COLUMN ts INTEGER NOT NULL DEFAULT 0",
@@ -184,7 +184,7 @@ class Catalog:
         if version > SCHEMA_VERSION:
             self.db.close()
             raise VkBackupError(f"{path} was created by a newer version of vkbackup")
-        if version < SCHEMA_VERSION:
+        if version < SCHEMA_VERSION or not self._has_all_tables():
             self._upgrade()
 
     @classmethod
@@ -222,6 +222,11 @@ class Catalog:
             return catalog
         raise VkBackupError(f"cannot read {path}: {error}")
 
+    def _has_all_tables(self) -> bool:
+        """An early development version could stop between the migration and the new tables."""
+        query = "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('message_text', 'message_fts')"
+        return bool(self.db.execute(query).fetchone()[0] == 2)
+
     def _use_wal(self) -> None:
         """SQLite does not wait by itself if another process is switching at the same time."""
         deadline = time.monotonic() + 30
@@ -248,10 +253,9 @@ class Catalog:
                 for step in range(version, SCHEMA_VERSION):
                     for statement in MIGRATIONS[step]:
                         self.db.execute(statement)
-            if version < SCHEMA_VERSION:
-                for statement in _statements(SCHEMA):
-                    self.db.execute(statement)
-                self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            for statement in _statements(SCHEMA):
+                self.db.execute(statement)
+            self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self.db.commit()
             self.db.execute("PRAGMA busy_timeout = 5000")
         except BaseException:
@@ -364,6 +368,13 @@ class Catalog:
             self.db.execute("VACUUM")
             self.db.execute("DELETE FROM meta WHERE key = 'vacuum_pending'")
             self.commit()
+            if self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                log.warning(
+                    "another program has the catalog open, so the removed texts are still in"
+                    " the file; stop it and run `vkbackup index` again"
+                )
+                self.set_meta("vacuum_pending", "1")
+                self.commit()
 
     def totals(self) -> dict[str, int]:
         return {

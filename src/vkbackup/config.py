@@ -326,6 +326,12 @@ def _validate(cfg: Config) -> None:
     _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")
     _check(viewer.thumb_cache_mb >= 1, "viewer.thumb_cache_mb", "must be at least 1")
     _check(1 <= viewer.page_size <= 200, "viewer.page_size", "must be between 1 and 200")
+    for i, name in enumerate(viewer.allowed_hosts):
+        _check(
+            re.fullmatch(r"[^\s:/]+", name) is not None,
+            f"viewer.allowed_hosts[{i}]",
+            "must be a name such as vk.example.org, without https:// and port",
+        )
     if viewer.timezone:
         try:
             parse_timezone(viewer.timezone)

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -13,8 +13,9 @@ import {
 } from '../../../tests/fixture/build.ts';
 import { createApp, type App } from './app.ts';
 import { parseConfig } from './config/index.ts';
-import { openCatalog, SCHEMA_VERSION } from './db/catalog.ts';
+import { Catalog, openCatalog, SCHEMA_VERSION } from './db/catalog.ts';
 import { loadFeature } from './features.ts';
+import { SnapshotRepository } from './repositories/snapshot.ts';
 import { MediaService } from './services/media.ts';
 import type { CoverageData } from '../features/coverage/server.ts';
 import type { ChatOverviewData } from '../features/chat-overview/server.ts';
@@ -218,9 +219,11 @@ describe('search', () => {
         copyFileSync(fixture.catalog, path);
         const other = await createApp({ ...app.config, catalog: path });
         const tents = () => other.search.search({ text: 'палатку', chat: TEAM }, 30, null);
-        expect((await tents()).total).toBe(1);
+        expect(tents().total).toBe(1);
+        await other.snapshots.get();
 
-        // The same messages with other ids, as after building the catalog again.
+        // The same messages with other ids, as after building the catalog again. Writing into
+        // the file keeps its inode, which a new file can get as well.
         const next = join(root, 'next.sqlite');
         copyFileSync(fixture.catalog, next);
         const db = new Database(next);
@@ -228,15 +231,33 @@ describe('search', () => {
         db.run('UPDATE message_text SET id = -id');
         db.run('UPDATE message_text SET id = ? + 1 + id', [max]);
         db.run("INSERT INTO message_fts(message_fts) VALUES('rebuild')");
+        db.run(
+            `UPDATE messages SET ts = 0 WHERE peer_id = ? AND msg_id IN
+             (SELECT msg_id FROM message_text WHERE text LIKE '%палатку%')`,
+            [TEAM],
+        );
         db.run('PRAGMA journal_mode = DELETE');
         db.close();
-        rmSync(`${path}-wal`, { force: true });
-        rmSync(`${path}-shm`, { force: true });
-        renameSync(next, path);
-        const { hits, total } = await tents();
+        writeFileSync(path, readFileSync(next));
+        const { hits, total, chats } = tents();
         expect(total).toBe(1);
         expect(hits[0]!.chat.id).toBe(TEAM);
+        expect(chats.map((chat) => [chat.id, chat.count])).toEqual([[TEAM, 1]]);
+
+        // It has no date any more, so it is neither before nor after one.
+        const until = other.search.search({ text: 'палатку', to: '2030-01-01' }, 30, null);
+        expect(until.total).toBe(0);
         other.catalog.close();
+    });
+
+    test('and the chat list work again after the catalog was missing', async () => {
+        const path = join(root, 'missing-for-a-while.sqlite');
+        const catalog = new Catalog(path);
+        const snapshots = new SnapshotRepository(catalog, app.clock);
+        await expect(snapshots.get()).rejects.toThrow('no catalog');
+        copyFileSync(fixture.catalog, path);
+        expect((await snapshots.get()).chats).toHaveLength(5);
+        catalog.close();
     });
 
     test('pages without gaps, newest first', async () => {
@@ -250,7 +271,7 @@ describe('search', () => {
         } while (cursor);
         expect(new Set(seen).size).toBe(100);
         expect(seen).toEqual(seen.toSorted((a, b) => Number(b) - Number(a)));
-        await expect(app.search.search({ text: 'noon' }, 30, '1')).rejects.toThrow('cursor');
+        expect(() => app.search.search({ text: 'noon' }, 30, '1')).toThrow('cursor');
     });
 });
 
@@ -310,6 +331,32 @@ test('a rewritten copy is served with its new size', async () => {
 });
 
 describe('thumbnails', () => {
+    test.skipIf(process.platform !== 'linux')(
+        'of large pictures are made one at a time, to save memory',
+        async () => {
+            const picture = join(root, 'large.jpg');
+            const run = async (code: string) => {
+                const child = Bun.spawn([process.execPath, '-e', code, picture], {
+                    cwd: import.meta.dir,
+                    stdout: 'pipe',
+                });
+                return (await new Response(child.stdout).text()).trim();
+            };
+            await run(`await require('sharp')({
+                create: { width: 9000, height: 9000, channels: 3, background: 'red' },
+            }).jpeg({ progressive: true }).toFile(process.argv.at(-1));`);
+            const peak = await run(`
+                const { renderThumbnail } = await import('./thumbs/render.ts');
+                const data = await Bun.file(process.argv.at(-1)).bytes();
+                await Promise.all([1, 2, 3, 4].map(() => renderThumbnail(data, 320)));
+                const status = await Bun.file('/proc/self/status').text();
+                console.log(status.split('VmHWM:')[1].trim().split(' ')[0]);`);
+            expect(Number(peak)).toBeGreaterThan(0);
+            expect(Number(peak)).toBeLessThan(600 * 1024);
+        },
+        60_000,
+    );
+
     test('are made once, and tell the size of the picture', async () => {
         const [a, b] = await Promise.all([
             app.media.thumbnail(fixture.sha.tall, 320),

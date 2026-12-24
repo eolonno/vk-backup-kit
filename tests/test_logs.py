@@ -19,6 +19,7 @@ def test_redact_urls_cookies_and_tokens():
 
 def test_redact_registered_values():
     register_secrets(["super-secret-cookie", "1"])
+    assert "abc" not in redact("x,secret_access_key=abc,access_key_id=abc:y failed")
     assert redact("value super-secret-cookie 1") == "value [redacted] 1"
 
 

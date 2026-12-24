@@ -63,6 +63,11 @@ const schema = z
             else if (!/^[^-].*:|^\//.test(env.VKBACKUP_RCLONE_REMOTE))
                 need('VKBACKUP_RCLONE_REMOTE', "expected 'name:path', e.g. 'nextcloud:VK'");
         }
+        if (env.VKBACKUP_VIEWER_ALLOWED_HOSTS.some((name) => /[\s:/]/.test(name)))
+            need(
+                'VKBACKUP_VIEWER_ALLOWED_HOSTS',
+                'names such as vk.example.org, without https:// and port',
+            );
         if (!env.VKBACKUP_VIEWER_USER !== !env.VKBACKUP_VIEWER_PASSWORD)
             need('VKBACKUP_VIEWER_USER', 'set both the user and the password, or neither');
     });

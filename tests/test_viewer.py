@@ -25,7 +25,7 @@ from typing import Any
 from urllib.parse import quote
 
 import pytest
-from PIL import Image
+from PIL import EpsImagePlugin, Image
 
 from tests import fake_export as fx
 from tests.conftest import CDN, jpeg
@@ -35,7 +35,7 @@ from vkbackup.errors import ConfigError, VkBackupError
 from vkbackup.indexer import index_export
 from vkbackup.models import Status
 from vkbackup.storage import create_backends
-from vkbackup.viewer import queries
+from vkbackup.viewer import media, queries
 from vkbackup.viewer.media import (
     BusyError,
     MediaStore,
@@ -552,11 +552,17 @@ def test_thumbnails_are_small_and_upright():
         render_thumbnail(b"no image")
 
 
-def test_thumbnails_of_common_formats_only():
+def test_thumbnails_of_common_formats_only(tmp_path, monkeypatch):
     buffer = io.BytesIO()
     Image.new("RGB", (16, 12), "red").save(buffer, "EPS")  # Pillow would start Ghostscript
+    called = tmp_path / "called"
+    (tmp_path / "gs").write_text(f"#!/bin/sh\ntouch '{called}'\n")
+    (tmp_path / "gs").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(EpsImagePlugin, "gs_binary", None)
     with pytest.raises(ValueError, match="not a readable image"):
         render_thumbnail(buffer.getvalue())
+    assert not called.exists()
 
 
 def test_thumbnail_cache_leaves_other_files_alone(tmp_path):
@@ -582,6 +588,18 @@ def test_busy_remote(cfg, make_config, fake_rclone, monkeypatch):
         pass
     with slots.use(store.primary, "a"):
         pass
+
+
+def test_too_many_transfers_are_refused(cfg, make_config, fake_rclone, monkeypatch):
+    monkeypatch.setattr(media, "Slots", lambda _count: Slots(0, wait_s=0.05))
+    options = {"remote": "fake:VK", "binary": fake_rclone.binary}
+    storage = {"backend": "rclone", "options": options}
+    with serving(make_config(storage=storage, enriched={"options": {}})) as client:
+        for path in (f"/media/{sha(VIDEO)}", f"/thumb/{sha(PHOTOS['red'])}"):
+            # The files are not there, but nobody has looked: there is no free place.
+            reply = client.get(path)
+            assert reply.status == 503 and reply.headers["Retry-After"] == "10"
+    assert not [call for call in fake_rclone.calls() if call[0] == "cat"]
 
 
 def test_thumbnail_cache_is_bounded(tmp_path):

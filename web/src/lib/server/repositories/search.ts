@@ -1,6 +1,5 @@
 import { Database } from 'bun:sqlite';
 import type { SearchHit, SnippetPart } from '#lib/types/api.ts';
-import type { Catalog } from '../db/catalog.ts';
 import { MESSAGE_COLUMNS, toMessageHead, type MessageRow } from '../db/rows.ts';
 import type { Clock } from '../time.ts';
 
@@ -50,6 +49,15 @@ export function snippet(text: string, marked: string): SnippetPart[] {
     return parts.filter((part) => part.text);
 }
 
+/** A message that matches, with what the filters and the order need. */
+export interface Match {
+    id: number;
+    chat: number;
+    ts: number;
+    sender: number | null;
+    own: boolean;
+}
+
 export class SearchRepository {
     /**
      * Matches are marked in a small index of its own. On the real one, FTS5 would evaluate the
@@ -57,27 +65,42 @@ export class SearchRepository {
      */
     readonly #marker = new Database(':memory:');
 
-    constructor(
-        private readonly catalog: Catalog,
-        private readonly clock: Clock,
-    ) {
+    constructor(private readonly clock: Clock) {
         this.#marker.run(
             "CREATE VIRTUAL TABLE t USING fts5(text, tokenize='unicode61 remove_diacritics 2')",
         );
     }
 
-    /** Ids of all matching texts, in no useful order. */
-    matches(expression: string): number[] {
-        return this.catalog.db
-            .query<{ rowid: number }, [string]>(
-                'SELECT rowid FROM message_fts WHERE message_fts MATCH ?',
+    /** All matching messages, in no useful order. */
+    matches(db: Database, expression: string): Match[] {
+        return db
+            .query<Match, [string]>(
+                `SELECT t.id, t.peer_id, m.ts, m.sender_id, m.is_self FROM message_fts f
+                 CROSS JOIN message_text t ON t.id = f.rowid
+                 CROSS JOIN messages m ON m.peer_id = t.peer_id AND m.msg_id = t.msg_id
+                 WHERE message_fts MATCH ?`,
             )
             .values(expression)
-            .map((row) => row[0] as number);
+            .map(([id, chat, ts, sender, own]) => ({
+                id: id as number,
+                chat: chat as number,
+                ts: ts as number,
+                sender: sender as number | null,
+                own: own === 1,
+            }));
+    }
+
+    chat(db: Database, id: number): Pick<SearchHit['chat'], 'title' | 'kind'> | null {
+        const row = db
+            .query<Pick<SearchHit['chat'], 'title' | 'kind'>, [number]>(
+                'SELECT title, kind FROM conversations WHERE peer_id = ?',
+            )
+            .get(id);
+        return row && { title: row.title.trim() || `#${id}`, kind: row.kind };
     }
 
     /** The texts with these ids, in the same order. */
-    hits(ids: number[], expression: string): SearchHit[] {
+    hits(db: Database, ids: number[], expression: string): SearchHit[] {
         type Row = MessageRow & {
             id: number;
             peer_id: number;
@@ -86,7 +109,7 @@ export class SearchRepository {
             text: string;
         };
         const rows = new Map(
-            this.catalog.db
+            db
                 .query<Row, [string]>(
                     `SELECT t.id, t.peer_id, c.title, c.kind, t.text, ${MESSAGE_COLUMNS}
                      FROM json_each(?) j CROSS JOIN message_text t ON t.id = j.value

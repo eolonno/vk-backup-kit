@@ -19,7 +19,7 @@ from typing import IO
 from PIL import Image, ImageOps
 
 from vkbackup.errors import StorageError
-from vkbackup.storage import StorageBackend
+from vkbackup.storage import RcloneBackend, StorageBackend
 from vkbackup.viewer.queries import MediaFile
 
 THUMB_PX = 400
@@ -34,7 +34,7 @@ _TYPE_RE = re.compile(r"[a-z0-9.+-]+/[a-z0-9.+-]+")
 _INLINE_RE = re.compile(r"(?:image/(?!svg)|audio/|video/)[a-z0-9.+-]+")
 
 
-#: Pillow knows many more. Some start other programs (EPS), and browsers show none of them.
+#: The usual formats of photos. Pillow knows many more, and starts other programs for some (EPS).
 _FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "BMP")
 
 
@@ -131,6 +131,9 @@ class MediaStore:
         # Apart from each other, so that paused videos do not block the thumbnails.
         self._streams = Slots(8)
         self._short = Slots(4)
+        for backend in (primary, enriched):
+            if isinstance(backend, RcloneBackend):
+                backend.stat_timeout_s = 30.0
         self._lock = threading.Lock()
 
     def source(self, file: MediaFile) -> Source:

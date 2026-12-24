@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests import fake_export as fx
+from vkbackup import catalog as catalog_module
 from vkbackup.catalog import Catalog
 from vkbackup.config import ScopeConfig
 from vkbackup.errors import ExportError, VkBackupError
@@ -218,6 +219,57 @@ def test_several_processes_can_open_a_catalog_first(tmp_path, version):
         for _ in range(4)
     ]
     assert [(p.communicate()[1].decode()[-300:], p.returncode)[1] for p in running] == [0] * 4
+
+
+def test_an_upgrade_that_stops_halfway_changes_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "c.sqlite"
+    old = sqlite3.connect(path)
+    old.executescript(Path(__file__).with_name("schema_v1.sql").read_text())
+    old.close()
+
+    def stop(_script):
+        yield "CREATE TABLE halfway(x)"
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(catalog_module, "_statements", stop)
+    with pytest.raises(KeyboardInterrupt):
+        Catalog(path)
+    db = sqlite3.connect(path)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert "ts" not in [r[1] for r in db.execute("PRAGMA table_info(messages)")]
+    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'halfway'").fetchone()
+    db.close()
+    monkeypatch.undo()
+    Catalog(path).close()
+
+
+def test_missing_tables_are_added(tmp_path):
+    path = tmp_path / "c.sqlite"
+    old = sqlite3.connect(path)
+    old.executescript(Path(__file__).with_name("schema_v1.sql").read_text())
+    for statement in catalog_module.MIGRATIONS[1]:
+        old.execute(statement)
+    old.execute("PRAGMA user_version = 2")
+    old.commit()
+    old.close()
+    catalog = Catalog(path)
+    assert not catalog.has_text
+    catalog.close()
+
+
+def test_removed_texts_wait_for_other_readers(catalog, make_config, tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(logging.getLogger("vkbackup"), "propagate", True)
+    reindex(catalog, make_config, tmp_path, said(1, "Verschwiegenes"))
+    catalog.db.execute("PRAGMA busy_timeout = 100")
+    reader = Catalog.open_readonly(catalog.path)
+    reader.db.execute("BEGIN")
+    assert reader.has_text
+    catalog.clear_text()
+    assert "stop it" in caplog.text and catalog.get_meta("vacuum_pending")
+    reader.close()
+    catalog.clear_text()
+    assert catalog.get_meta("vacuum_pending") is None
+    assert b"erschwiegenes" not in catalog.path.read_bytes()
 
 
 def test_a_failed_migration_changes_nothing(tmp_path):

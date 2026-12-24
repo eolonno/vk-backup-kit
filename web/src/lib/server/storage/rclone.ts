@@ -67,7 +67,9 @@ export class RcloneStorage implements Storage {
 
     async #failure(action: string, process: Reader): Promise<StorageError> {
         const lines = (await new Response(process.stderr).text()).trim().split('\n');
-        const reason = redact(lines.at(-1) ?? '').slice(-300) || 'no error output';
+        // Options within the name of the remote can be secrets.
+        const line = (lines.at(-1) ?? '').replaceAll(this.#remote, `${this.label}:`);
+        const reason = redact(line).slice(-300) || 'no error output';
         return new StorageError(`rclone ${action} failed (exit ${process.exitCode}): ${reason}`);
     }
 

@@ -237,6 +237,16 @@ def test_a_remote_that_stops_sending_is_given_up(tmp_path, monkeypatch):
     assert time.monotonic() - started < 10
 
 
+def test_a_remote_that_does_not_answer_is_given_up(tmp_path):
+    binary = tmp_path / "rclone"
+    binary.write_text("#!/bin/sh\nexec sleep 60\n")
+    binary.chmod(0o755)
+    backend = RcloneBackend("fake:store", binary=str(binary))
+    backend.stat_timeout_s = 0.3
+    with pytest.raises(StorageError, match="lsjson took more than"):
+        backend.stat("x")
+
+
 def test_a_slow_reader_does_not_count_as_a_stalled_remote(fake_rclone, source, monkeypatch):
     monkeypatch.setattr(RcloneBackend, "range_timeout_s", 1.0)
     backend = RcloneBackend("fake:store", binary=fake_rclone.binary)
