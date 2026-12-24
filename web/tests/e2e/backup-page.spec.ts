@@ -1,12 +1,12 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { BACKUP_SOCKET, BACKUP_URL } from '../../playwright.config.ts';
 
 /** A made-up worker, so that the tests decide what happens and nothing is downloaded. */
 test.use({ baseURL: BACKUP_URL, httpCredentials: { username: 'me', password: 'right' } });
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'default' }); // one after another: they share the socket
 
 const IDLE = {
     version: '0.1.0',
@@ -170,6 +170,167 @@ test.describe('on a small phone', () => {
         await expect(links.getByRole('link', { name: 'About' })).toBeInViewport({ ratio: 1 });
         expect(await links.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
     });
+});
+
+const card = (page: Page) => page.getByTestId('backup-status');
+const heading = (page: Page, name: string) => card(page).getByRole('heading', { name });
+const FETCHING = { ...IDLE, state: 'fetching', job: { id: 1, action: 'fetch' } };
+
+test('a new job with an old number can be stopped', async ({ page }) => {
+    status = FETCHING;
+    await page.goto('/backup');
+    await card(page).getByRole('button', { name: 'Stop' }).click();
+    await expect(card(page).getByRole('button', { name: 'Stopping…' })).toBeDisabled();
+    status = IDLE; // the worker was restarted, and counts from 1 again
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    status = FETCHING;
+    await expect(card(page).getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
+});
+
+test('a refused stop can be repeated', async ({ page }) => {
+    status = FETCHING;
+    refuse = 'no_job';
+    await page.goto('/backup');
+    await card(page).getByRole('button', { name: 'Stop' }).click();
+    await expect(page.getByText('There is no job to stop.')).toBeVisible();
+    await expect(card(page).getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
+});
+
+test('the history follows a job with an old number', async ({ page }) => {
+    const ended = (finished_at: string) => ({
+        ...IDLE,
+        last_job: { id: 1, action: 'verify', result: 'done', finished_at },
+    });
+    status = ended('2026-03-04T10:05:00+00:00');
+    await page.goto('/backup');
+    await expect(page.getByText('Nothing has run yet.')).toBeVisible();
+    runs = [
+        {
+            command: 'verify',
+            started_at: '2026-03-04T11:00:00+00:00',
+            finished_at: 'broken',
+            result: 'done',
+        },
+    ];
+    status = ended('2026-03-04T11:05:00+00:00');
+    await expect(page.getByTestId('history')).toContainText('Check stored files');
+    await expect(page.getByTestId('history')).not.toContainText('NaN');
+});
+
+test('a late answer does not replace a newer one', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    const { promise: held, resolve: hold } = Promise.withResolvers<null>();
+    let first = true;
+    await page.route('**/api/v1/backup', async (route) => {
+        if (!first) return route.continue();
+        first = false;
+        const response = await route.fetch();
+        hold(null);
+        await released;
+        await route.fulfill({ response });
+    });
+    await held;
+    await page.getByRole('button', { name: 'Download what is missing' }).click();
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    release(null);
+    await page.waitForTimeout(500); // less than the time to the next look
+    expect(await heading(page, 'Downloading from VK').isVisible()).toBe(true);
+});
+
+test('a job that has not begun yet', async ({ page }) => {
+    status = { ...IDLE, job: { id: 1, action: 'verify' } };
+    await page.goto('/backup');
+    await expect(heading(page, 'Starting soon')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Import now' })).toBeDisabled();
+});
+
+test('a login that is no longer accepted', async ({ page }) => {
+    await page.goto('/backup');
+    await page.route('**/api/v1/backup', (route) =>
+        route.fulfill({ status: 429, json: { error: 'x' } }),
+    );
+    await expect(heading(page, 'The login was not accepted')).toBeVisible();
+});
+
+test('a clear refusal is not called unclear', async ({ page }) => {
+    await page.goto('/backup');
+    await page.route('**/api/v1/backup/jobs', (route) =>
+        route.fulfill({ status: 403, json: { error: 'x' } }),
+    );
+    await page.getByRole('button', { name: 'Import now' }).click();
+    await expect(page.getByText('The site refused this.')).toBeVisible();
+});
+
+test('buttons are off while a request is on its way, and the focus stays', async ({ page }) => {
+    await page.goto('/backup');
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    await page.route('**/api/v1/backup/jobs', async (route) => {
+        await released;
+        await route.continue();
+    });
+    await page.getByRole('button', { name: 'Import now' }).press('Enter');
+    await expect(page.getByRole('button', { name: 'Import now' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Check stored files' })).toBeDisabled();
+    await expect(card(page)).toBeFocused();
+    release(null);
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    await expect(card(page)).toBeFocused();
+    expect(posts).toHaveLength(1);
+});
+
+test('a hidden page and a page that was left do not ask', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    let asked = 0;
+    page.on('request', (request) => {
+        if (request.url().endsWith('/api/v1/backup')) asked++;
+    });
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    const hide = (hidden: boolean) =>
+        page.evaluate((value) => {
+            Object.defineProperty(document, 'hidden', { value, configurable: true });
+        }, hidden);
+    await hide(true);
+    asked = 0;
+    await page.waitForTimeout(2600);
+    expect(asked).toBe(0);
+    await hide(false);
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await page.getByRole('link', { name: 'About' }).click();
+    await expect(page).toHaveURL(/about/);
+    asked = 0;
+    await page.waitForTimeout(2600);
+    expect(asked).toBe(0);
+});
+
+test('a page that was left during a request does not ask again', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    const { promise: held, resolve: hold } = Promise.withResolvers<null>();
+    let asked = 0;
+    await page.route('**/api/v1/backup', async (route) => {
+        asked++;
+        hold(null);
+        await released;
+        await route.continue();
+    });
+    await held;
+    await page.getByRole('link', { name: 'About' }).click();
+    await expect(page).toHaveURL(/about/);
+    release(null);
+    await page.waitForTimeout(2600);
+    expect(asked).toBe(1);
+});
+
+test('a silent worker does not hold up the page', async ({ page }) => {
+    server.removeAllListeners('request');
+    const started = Date.now();
+    await page.goto('/backup');
+    await expect(page.getByRole('button', { name: 'Import now' })).toBeDisabled();
+    expect(Date.now() - started).toBeLessThan(5000);
 });
 
 test('an unclear answer is not repeated', async ({ page }) => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount, untrack } from 'svelte';
+    import { onMount } from 'svelte';
     import Square from '@lucide/svelte/icons/square';
     import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
     import { toast } from 'svelte-sonner';
@@ -25,31 +25,61 @@
     /** Types that can have a file behind their link. */
     const KINDS: Category[] = ['photo', 'video', 'voice', 'audio', 'doc', 'other'];
 
-    let status = $state.raw<BackupStatus | null>(untrack(() => data.status));
-    let runs = $state.raw<BackupRun[]>(untrack(() => data.runs));
+    /** Why there is no status: not asked yet, no answer, or the login was refused. */
+    type Trouble = 'asking' | 'away' | 'login';
+
+    let status = $state.raw<BackupStatus | null>(null);
+    let trouble = $state<Trouble | null>('asking');
+    let runs = $state.raw<BackupRun[] | null>(null);
     let kinds = $state<Category[]>([]);
     let sending = $state(false);
     /** The job that was asked to stop. */
     let stopping = $state<number | null>(null);
+    let card = $state<HTMLElement>();
 
-    async function ask<T>(path: string): Promise<T> {
-        const response = await fetch(`/api/v1/backup${path}`, {
-            signal: AbortSignal.timeout(12_000),
-        });
-        if (!response.ok) throw new Error(String(response.status));
-        return (await response.json()) as T;
+    /** Numbers of the last request for the status, and of the one that is shown. */
+    let asked = 0;
+    let shown = 0;
+    /** What the worker had done when the history was loaded. */
+    let runsOf = '';
+
+    const isLogin = (code: number) => code === 401 || code === 429;
+
+    function ask(path: string): Promise<Response> {
+        return fetch(`/api/v1/backup${path}`, { signal: AbortSignal.timeout(12_000) });
+    }
+
+    async function look(): Promise<[BackupStatus | null, Trouble | null]> {
+        try {
+            const response = await ask('');
+            if (isLogin(response.status)) return [null, 'login'];
+            if (!response.ok) return [null, 'away'];
+            const info = (await response.json()) as BackupInfo;
+            return [info.status, info.status ? null : 'away'];
+        } catch {
+            return [null, 'away'];
+        }
     }
 
     async function refresh() {
-        const before = status;
+        const mine = ++asked;
+        const [next, problem] = await look();
+        if (mine < shown) return; // a newer answer is already there
+        shown = mine;
+        [status, trouble] = [next, problem];
+        if (!next) return;
+        // A restarted worker counts its jobs from 1 again.
+        if (next.job?.id !== stopping) stopping = null;
+        const now = `${next.state} ${next.lastJob?.id} ${next.lastJob?.finishedAt}`;
+        if (now === runsOf) return;
         try {
-            status = (await ask<BackupInfo>('')).status;
+            const response = await ask('/runs');
+            if (!response.ok) return;
+            runs = ((await response.json()) as { runs: BackupRun[] }).runs;
+            runsOf = now;
         } catch {
-            status = null;
-            return;
+            // The next look tries again.
         }
-        if (before?.state !== status?.state || before?.lastJob?.id !== status?.lastJob?.id)
-            runs = (await ask<{ runs: BackupRun[] }>('/runs').catch(() => ({ runs }))).runs;
     }
 
     onMount(() => {
@@ -60,16 +90,24 @@
             if (!document.hidden) await refresh();
             if (!left) timer = setTimeout(poll, POLL_MS);
         }
-        timer = setTimeout(poll, POLL_MS);
+        void poll();
         return () => {
             left = true;
             clearTimeout(timer);
         };
     });
 
+    async function reasonOf(response: Response): Promise<string> {
+        if (isLogin(response.status)) return t.backup.troubles.login.title;
+        const { error } = (await response.json()) as ApiError;
+        const known = t.backup.refused[error];
+        return known ?? (response.status < 500 ? t.backup.refusedOther : t.backup.unsure);
+    }
+
     /** Never repeats a request: without a clear answer, the job may have started. */
     async function send(path: 'jobs' | 'stop', body: object): Promise<boolean> {
         sending = true;
+        card?.focus(); // the pressed button turns off, and would lose the focus
         try {
             const response = await fetch(`/api/v1/backup/${path}`, {
                 method: 'POST',
@@ -78,8 +116,7 @@
                 signal: AbortSignal.timeout(12_000),
             });
             if (response.ok) return true;
-            const { error } = (await response.json()) as ApiError;
-            toast.error(t.backup.refused[error] ?? t.backup.unsure);
+            toast.error(await reasonOf(response));
         } catch {
             toast.error(t.backup.unsure);
         } finally {
@@ -94,19 +131,21 @@
     }
 
     async function stop() {
-        const id = status?.job?.id ?? null;
-        stopping = id;
+        stopping = status?.job?.id ?? null;
         if (!(await send('stop', {}))) stopping = null;
     }
 
+    const resting = $derived(!!status && ['idle', 'waiting', 'failed'].includes(status.state));
     const texts = $derived.by(() => {
-        if (!status) return t.backup.away;
+        if (!status) return t.backup.troubles[trouble ?? 'away'];
+        if (resting && status.job) return t.backup.soon;
         if (status.state === 'failed')
             return t.backup.problems[status.error ?? ''] ?? t.backup.problem;
         return t.backup.states[status.state] ?? t.backup.states.busy!;
     });
-    const problem = $derived(!status || status.state === 'failed');
-    const resting = $derived(!!status && ['idle', 'waiting', 'failed'].includes(status.state));
+    const problem = $derived(
+        status ? status.state === 'failed' && !status.job : trouble !== 'asking',
+    );
     const blocked = $derived(sending || !resting || !!status?.job);
     const share = $derived(
         status?.progress && status.progress.total > 0
@@ -122,8 +161,8 @@
     }
 
     function took({ startedAt, finishedAt }: BackupRun): string {
-        if (!finishedAt) return '';
-        return duration((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000);
+        const seconds = (Date.parse(finishedAt ?? '') - Date.parse(startedAt)) / 1000;
+        return Number.isFinite(seconds) ? duration(seconds) : '';
     }
 </script>
 
@@ -152,7 +191,12 @@
     {:else}
         <div class="flex max-w-2xl flex-col gap-10 px-4 py-6 md:px-8 md:py-8">
             <section
-                class={['rounded-xl border bg-card p-5', problem && 'border-destructive']}
+                bind:this={card}
+                tabindex="-1"
+                class={[
+                    'rounded-xl border bg-card p-5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+                    problem && 'border-destructive',
+                ]}
                 aria-label={t.backup.now}
                 data-testid="backup-status"
             >
@@ -227,7 +271,7 @@
                             {moment(status.lastJob.finishedAt, zone)}
                         </span>
                     </p>
-                {:else if blocked && !sending}
+                {:else if status && blocked && !sending}
                     <p class="mt-3 text-sm text-muted-foreground">{t.backup.wait}</p>
                 {/if}
             </section>
@@ -282,40 +326,44 @@
                 </div>
             </Section>
 
-            <Section title={t.backup.history}>
-                {#if runs.length}
-                    <table class="w-full text-sm" data-testid="history">
-                        <thead class="text-left text-xs text-muted-foreground">
-                            <tr>
-                                <th class="pr-3 pb-1 font-medium">{t.backup.command}</th>
-                                <th class="pr-3 pb-1 font-medium">{t.backup.startedAt}</th>
-                                <th class="hidden pr-3 pb-1 font-medium sm:table-cell">
-                                    {t.backup.took}
-                                </th>
-                                <th class="pb-1 font-medium">{t.backup.result}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {#each runs as run, i (i)}
-                                <tr class="border-t">
-                                    <td class="py-2 pr-3">
-                                        {t.backup.commands[run.command] ?? run.command}
-                                    </td>
-                                    <td class="py-2 pr-3 figures">{moment(run.startedAt, zone)}</td>
-                                    <td class="hidden py-2 pr-3 figures sm:table-cell">
-                                        {took(run)}
-                                    </td>
-                                    <td class={['py-2', tone(run.result)]}>
-                                        {t.backup.results[run.result] ?? run.result}
-                                    </td>
+            {#if runs}
+                <Section title={t.backup.history}>
+                    {#if runs.length}
+                        <table class="w-full text-sm" data-testid="history">
+                            <thead class="text-left text-xs text-muted-foreground">
+                                <tr>
+                                    <th class="pr-3 pb-1 font-medium">{t.backup.command}</th>
+                                    <th class="pr-3 pb-1 font-medium">{t.backup.startedAt}</th>
+                                    <th class="hidden pr-3 pb-1 font-medium sm:table-cell">
+                                        {t.backup.took}
+                                    </th>
+                                    <th class="pb-1 font-medium">{t.backup.result}</th>
                                 </tr>
-                            {/each}
-                        </tbody>
-                    </table>
-                {:else}
-                    <p class="text-muted-foreground">{t.backup.none}</p>
-                {/if}
-            </Section>
+                            </thead>
+                            <tbody>
+                                {#each runs as run, i (i)}
+                                    <tr class="border-t">
+                                        <td class="py-2 pr-3">
+                                            {t.backup.commands[run.command] ?? run.command}
+                                        </td>
+                                        <td class="py-2 pr-3 figures">
+                                            {moment(run.startedAt, zone)}
+                                        </td>
+                                        <td class="hidden py-2 pr-3 figures sm:table-cell">
+                                            {took(run)}
+                                        </td>
+                                        <td class={['py-2', tone(run.result)]}>
+                                            {t.backup.results[run.result] ?? run.result}
+                                        </td>
+                                    </tr>
+                                {/each}
+                            </tbody>
+                        </table>
+                    {:else}
+                        <p class="text-muted-foreground">{t.backup.none}</p>
+                    {/if}
+                </Section>
+            {/if}
         </div>
     {/if}
 </div>
