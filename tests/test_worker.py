@@ -15,13 +15,15 @@ from pathlib import Path
 import pytest
 
 from tests import fake_export as fx
-from tests.conftest import Project
+from tests.conftest import Project, damage
 from tests.fake_export import Msg
 from vkbackup.catalog import Catalog
 from vkbackup.config import load_config
 from vkbackup.errors import StorageError
+from vkbackup.fetcher import Fetcher
 from vkbackup.locking import state_lock
 from vkbackup.storage import LocalBackend
+from vkbackup.util import write_json_atomic
 from vkbackup.worker import Worker
 
 
@@ -436,6 +438,216 @@ def test_publish_ends_cleanly_on_sigterm(box, monkeypatch):
     monkeypatch.setattr("vkbackup.cli.publish", interrupted)
     assert box.project.run("publish") == 2
     assert signal.getsignal(signal.SIGTERM) == before
+
+
+@pytest.mark.parametrize("table", ["runs", "conversations"])
+def test_a_damaged_catalog_is_visible_and_replaces_nothing(box, table):
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    copies = [box.root / "out" / "catalog.sqlite", box.project.store / "catalog" / "catalog.sqlite"]
+    before = [path.read_bytes() for path in copies]
+    damage(box.root / "state" / "catalog.sqlite", table)
+    box.commands.clear()
+    box.worker = box.new_worker()
+    for _ in range(3):
+        box.tick(31)
+        assert (box.status["state"], box.status["error"]) == ("failed", "publish")
+    assert [path.read_bytes() for path in copies] == before
+    assert {c[0] for c in box.commands} == {"publish"}
+
+
+def test_an_empty_catalog_does_not_block_the_import(box):
+    """The upload failed, then the catalog was lost, and the next import was stopped early."""
+    box.worker._remember(publish=True)
+    Catalog(box.root / "state" / "catalog.sqlite").close()
+    box.drop()
+    for _ in range(3):
+        box.tick(31)
+    assert box.status["state"] == "idle" and box.status["counts"]["messages"] == 6
+
+
+def test_a_bad_archive_does_not_block_what_is_there(box):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    bad = box.inbox / "bad.zip"
+    chats = {fx.ALICE: ("Alice", [Msg(n, "7:00:00 am on 4 Apr 2022") for n in range(500, 700)])}
+    fx.build(bad, chats)
+    data = bad.read_bytes()
+    middle = data.rindex(b"7:00:00")
+    bad.write_bytes(data[:middle] + b"9" + data[middle + 1 :])
+    os.utime(bad, (time.time() + 1, time.time() + 1))
+    box.tick()
+    box.tick(31)
+    assert (box.status["state"], box.status["error"]) == ("failed", "archive")
+    bad.unlink()
+    assert box.project.run("publish") == 0
+    box.tick()
+    assert box.status["state"] == "idle"
+
+
+def test_a_lost_catalog_is_imported_again(box):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    for path in (box.root / "state").glob("catalog.sqlite*"):
+        path.unlink()
+    box.tick(1)
+    box.tick(31)
+    assert box.commands == [["index"], ["index"]] and box.status["state"] == "idle"
+
+
+def test_after_an_older_catalog_is_restored_the_newest_archive_is_used(box):
+    use_upload(box)
+    box.drop()
+    box.tick()
+    box.tick(31)
+    stored = box.project.store / "catalog" / "catalog.sqlite"
+    older = stored.read_bytes()
+    newer = box.inbox / "newer.zip"
+    fx.build(newer, {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    os.utime(newer, (time.time() + 1, time.time() + 1))
+    box.tick()
+    box.tick(31)
+    assert box.status["counts"]["messages"] == 7
+    stored.write_bytes(older)
+    for path in (box.root / "state").glob("catalog.sqlite*"):
+        path.unlink()
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(31)
+    assert box.status["counts"]["messages"] == 7
+
+
+def test_an_archive_from_the_future_does_not_block_others(box):
+    future = box.drop("future.zip")
+    os.utime(future, (time.time() + 10**7, time.time() + 10**7))
+    box.tick()
+    box.tick(31)
+    future.unlink()
+    fx.build(box.inbox / "b.zip", {fx.ALICE: ("Alice", [Msg(9, "7:00:00 am on 4 Apr 2022")])})
+    for _ in range(4):
+        box.tick(31)
+    assert box.commands == [["index"], ["index"]]
+    assert box.status["counts"]["messages"] == 7
+
+
+def test_an_import_by_hand_does_not_count_for_the_archive(box, monkeypatch):
+    """`index` of another file ends while the one of the worker is refused."""
+    other = fx.build(
+        box.root / "other.zip", {fx.ALICE: ("Alice", [Msg(1, "7:00:00 am on 4 Apr 2022")])}
+    )
+    os.utime(other, (1, 1))
+    original = Worker._run
+
+    def refused(worker, *args, **more):
+        if args[0] != "index":
+            return original(worker, *args, **more)
+        monkeypatch.setenv("VKBACKUP_EXPORT", str(other))
+        assert box.project.run("index") == 0
+        monkeypatch.delenv("VKBACKUP_EXPORT")
+        return 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Worker, "_run", refused)
+        box.drop()
+        box.tick()
+        box.tick(31)
+        assert box.status["error"] == "import"
+    box.tick(31)
+    assert box.commands[-1] == ["index"] and box.status["state"] == "idle"
+
+
+def test_pauses_grow_to_an_hour(box):
+    pauses = []
+    for _ in range(12):
+        box.worker._pause("x")
+        pauses.append(box.worker._pauses["x"][0] - box.now)
+    assert pauses[:3] == [30, 60, 120] and pauses[-1] == 3600
+
+
+def test_a_command_is_asked_to_stop_first(box, monkeypatch):
+    code = "import signal, sys, time; signal.signal(15, lambda *_: sys.exit(7)); time.sleep(60)"
+    replace_command(monkeypatch, "index", code)
+    monkeypatch.setattr("vkbackup.worker._STATUS_INTERVAL_S", 0.2)
+    threading.Timer(1.5, box.worker.stop.set).start()
+    assert box.worker._run("index", state="importing") == 7
+
+
+def test_the_last_run_does_not_depend_on_the_clock(project):
+    project.run("index")
+    catalog = Catalog(project.root / "state" / "catalog.sqlite")
+    catalog.start_run("20000101T000000Z-aaaaaa", "verify", {})
+    catalog.db.execute("UPDATE runs SET started_at = '2000' WHERE command = 'verify'")
+    assert catalog.last_run()[1] == "verify"
+    catalog.close()
+
+
+def test_a_short_lock_is_waited_for(tmp_path):
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with state_lock(tmp_path):
+            held.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    held.wait(5)
+    threading.Timer(0.3, release.set).start()
+    with state_lock(tmp_path):
+        pass
+    thread.join()
+
+
+@pytest.mark.parametrize("command", ["index", "restore-catalog"])
+def test_sigterm_is_a_clean_end(project, monkeypatch, command):
+    def interrupted(*_args):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+
+    # Without a handler of vkbackup, this one is called instead of ending the tests.
+    missed = []
+    previous = signal.signal(signal.SIGTERM, lambda *_: missed.append(1))
+    monkeypatch.setattr("vkbackup.cli.index_export", interrupted)
+    monkeypatch.setattr("vkbackup.cli.restore", interrupted)
+    try:
+        assert project.run(command) == 2 and not missed
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def test_sigterm_lets_fetch_finish_the_current_file(project, media, monkeypatch):
+    project.run("index")
+    original, started = Fetcher._process, []
+
+    def process(self, *args):
+        started.append(1)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return original(self, *args)
+
+    missed = []
+    previous = signal.signal(signal.SIGTERM, lambda *_: missed.append(1))
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(Fetcher, "_process", process)
+            assert project.run("fetch") == 2 and not missed
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert len(started) == 1 and project.statuses()["verified"] == 1  # finished and stored
+    assert project.run("fetch") == 0 and project.statuses()["verified"] == 4
+
+
+def test_a_failed_write_leaves_no_file(tmp_path, monkeypatch):
+    def full(*_args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("vkbackup.util.os.replace", full)
+    with pytest.raises(OSError, match="No space"):
+        write_json_atomic(tmp_path / "status.json", {})
+    assert not list(tmp_path.iterdir())
 
 
 def test_a_run_that_was_killed_is_not_shown_as_running(project):

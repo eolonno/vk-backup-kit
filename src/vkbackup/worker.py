@@ -12,7 +12,6 @@ The worker never makes a request to VK.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -30,11 +29,13 @@ from typing import Any
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config
 from vkbackup.errors import BadExportError, ConfigError, VkBackupError
+from vkbackup.export import Fingerprint, fingerprint
+from vkbackup.indexer import LAST_EXPORT
 from vkbackup.locking import is_locked
 from vkbackup.logs import log_event
 from vkbackup.progress import progress_path
 from vkbackup.publish import IMPORT_RUNNING
-from vkbackup.storage import create_backends
+from vkbackup.storage import RcloneBackend, create_backends
 from vkbackup.util import now_iso, write_json_atomic
 
 log = logging.getLogger("vkbackup.worker")
@@ -44,8 +45,8 @@ _STATUS_INTERVAL_S = 1.0
 _KILL_AFTER_S = 60.0
 _RETRY_S = 30.0
 _RETRY_MAX_S = 3600.0
+_STAT_TIMEOUT_S = 30.0  # `docker stop` must not wait for a server that hangs
 
-Fingerprint = tuple[str, int, int]  # hash of the name, size, time of the last change
 Outcome = tuple[str, str]  # state and error for the status file
 
 
@@ -85,6 +86,8 @@ class Worker:
         self._checked = False  # whether the catalog and its copy were looked at
         self._pauses: dict[object, tuple[float, int]] = {}  # until when, and failures in a row
         self._counts: dict[str, int] = {}
+        self._imported: Fingerprint | None = None  # as the catalog says
+        self._unreadable = False
         self._status_failed = False
 
     # -- main loop ----------------------------------------------------------------------
@@ -112,14 +115,18 @@ class Worker:
             self._write_status(state, error)
 
     def _work(self) -> Outcome:
+        if self._counts and not self.catalog.exists():
+            self._checked = False
         if not self._checked:
             if not self._restore():  # importing now would begin a second, empty backup
                 return "failed", "restore"
-            self._count()
+            self._look()
             if self._is_outdated():
                 self._remember(publish=True)
             self._checked = True
         published = self._publish()
+        if not published and self._unreadable:
+            return "failed", "publish"  # nothing may be added to a damaged catalog
         state, error = self._import()
         if state in ("idle", "waiting") and not (published and self._publish()):
             return "failed", "publish"
@@ -145,7 +152,10 @@ class Worker:
         if self._paused("restore"):
             return False
         try:
+            self._write_status("restoring")
             storage = create_backends(self.cfg)[0]
+            if isinstance(storage, RcloneBackend):
+                storage.stat_timeout_s = _STAT_TIMEOUT_S
             if storage.stat(self.cfg.publish.remote_path) is None:
                 return True
             done = self._run("restore-catalog", state="restoring") == 0
@@ -166,7 +176,8 @@ class Worker:
                     return False
                 last = catalog.last_run()
         except (VkBackupError, sqlite3.Error):
-            return True  # an older version: publishing upgrades it
+            # An older version, which publishing upgrades. A damaged one is refused there.
+            return True
         return last != _last_run(self.published)
 
     def _publish(self) -> bool:
@@ -175,13 +186,14 @@ class Worker:
             return True
         if self._paused("publish") or self.stop.is_set():
             return False
-        if self._run("publish", state="publishing") != 0:
+        code = self._run("publish", state="publishing")
+        self._look()  # publishing also upgrades an older catalog
+        if code != 0:
             if not self.stop.is_set():
                 self._pause("publish")
             return False
         self._pauses.pop("publish", None)
         self._remember(publish=False)
-        self._count()
         return True
 
     # -- importing ----------------------------------------------------------------------
@@ -194,9 +206,11 @@ class Worker:
             self._seen = None
             return resting
         path, archive = found
-        imported = self._memory.get("imported")
-        if imported and archive[2] <= imported[2]:
-            if list(archive) != imported and self._seen != (archive, 0.0):
+        imported = self._imported
+        # After an archive with a date in the future, every other one would look old.
+        dated = imported is not None and imported[2] <= time.time_ns()
+        if imported and (archive == imported or (dated and archive[2] <= imported[2])):
+            if archive != imported and self._seen != (archive, 0.0):
                 self._seen = (archive, 0.0)
                 log.warning("an archive is older than the one already imported, so it is not used")
             return resting
@@ -210,39 +224,34 @@ class Worker:
             return "failed", "import"
 
         log_event(log, "import_started", "importing an archive", bytes=archive[1])
-        before = _last_run(self.catalog)
         code = self._run("index", state="importing", env={"VKBACKUP_EXPORT": str(path)})
         if self.stop.is_set():  # begin again after the next start
             return resting
+        self._look()
         if code == BadExportError.exit_code:
             self._remember(bad=archive)
             return "failed", "archive"
-        if code != 0 and not self._import_is_done(before):
+        # It may be fine although something after it failed, such as the upload.
+        if code != 0 and self._imported != archive:
             self._pause(archive)
             return "failed", "import"
         self._pauses.clear()
-        self._remember(imported=archive, publish=code != 0)
-        self._count()
+        self._remember(publish=code != 0)
         return "idle", ""
-
-    def _import_is_done(self, before: tuple[object, ...] | None) -> bool:
-        """The import may be fine although something after it failed, such as the upload."""
-        last = _last_run(self.catalog)
-        return last is not None and last != before and last[1:3] == ("index", "done")
 
     def _newest(self) -> tuple[Path, Fingerprint] | None:
         archives = []
         try:
             for path in self.import_dir.iterdir():
                 if path.suffix.lower() == ".zip" and path.name[0] != "." and path.is_file():
-                    info = path.stat()
-                    archives.append((info.st_mtime_ns, path, info.st_size))
+                    archive = fingerprint(path)
+                    archives.append((archive[2], path, archive))
         except FileNotFoundError:
             return None
         if not archives:
             return None
-        changed, path, size = max(archives)
-        return path, (hashlib.sha256(os.fsencode(path.name)).hexdigest()[:16], size, changed)
+        _changed, path, archive = max(archives)
+        return path, archive
 
     def _read_memory(self) -> dict[str, Any]:
         try:
@@ -298,17 +307,21 @@ class Worker:
 
     # -- status -------------------------------------------------------------------------
 
-    def _count(self) -> None:
-        self._counts = {}
+    def _look(self) -> None:
+        """What the catalog has, and which archive it comes from."""
+        self._counts, self._imported, self._unreadable = {}, None, False
         if not self.catalog.exists():
             return
         try:
             with closing(Catalog.open_readonly(self.catalog)) as catalog:
                 totals = catalog.totals()
-        except (VkBackupError, sqlite3.Error):
+                name, size, changed = json.loads(catalog.get_meta(LAST_EXPORT) or "[0, 0, 0]")
+        except (VkBackupError, sqlite3.Error, ValueError, TypeError):
+            self._unreadable = True
             return
         if totals["conversations"]:
             self._counts = totals
+            self._imported = (name, size, changed) if name else None
 
     def _progress(self) -> dict[str, Any] | None:
         try:

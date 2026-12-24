@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
+import os
 import re
 import zipfile
 import zlib
@@ -206,7 +208,8 @@ class ZipSource(ExportSource):
     def read(self, name: str) -> bytes:
         try:
             return self._zip.read(name)
-        except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
+            # RuntimeError: protected with a password, or an unknown compression
             raise BadExportError(f"the export is damaged: {exc}") from exc
 
     def mtime(self, name: str) -> datetime | None:
@@ -231,6 +234,15 @@ class DirectorySource(ExportSource):
             return (self._root / name).read_bytes()
         except FileNotFoundError:
             raise KeyError(name) from None
+
+
+Fingerprint = tuple[str, int, int]  # hash of the name, size, time of the last change
+
+
+def fingerprint(path: Path) -> Fingerprint:
+    """Tells one archive from another without reading it. The name itself may be private."""
+    info = path.stat()
+    return hashlib.sha256(os.fsencode(path.name)).hexdigest()[:16], info.st_size, info.st_mtime_ns
 
 
 def open_export(path: Path) -> ExportSource:
