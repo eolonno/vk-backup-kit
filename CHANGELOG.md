@@ -27,6 +27,8 @@ All notable changes are listed here. The format follows
 - `vkbackup worker`: imports archives that appear in a folder and keeps the published catalog up to
   date.
 - Commands end cleanly on SIGTERM, and a run that was killed is no longer listed as running.
+- A limit on failed logins, in the web app and in `vkbackup serve`: after ten different wrong ones, an
+  address has to wait for a minute.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
   [docs/web.md](docs/web.md). Without a catalog it shows a setup page that follows the import.
 

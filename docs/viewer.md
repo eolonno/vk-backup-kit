@@ -49,7 +49,8 @@ Without a login, the viewer answers only to IP addresses, names without a dot su
 under another name, add that name to `allowed_hosts`.
 
 The login is sent without encryption unless a proxy adds HTTPS. It keeps out other people in your
-network, and is not enough for the internet.
+network, and is not enough for the internet. After ten different wrong logins, an address has to wait
+for a minute, also with the right one. Behind a reverse proxy, all visitors share its address.
 
 If you do not want message texts in the catalog, set `export.index_text = false` and run
 `vkbackup index`. The viewer then shows media without texts, and search finds nothing.

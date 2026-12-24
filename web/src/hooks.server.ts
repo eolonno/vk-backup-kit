@@ -3,7 +3,7 @@ import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks'
 import { getApp } from '#lib/server/app.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { problem } from '#lib/server/http/api.ts';
-import { loginMatches } from '#lib/server/http/auth.ts';
+import { LoginGuard } from '#lib/server/http/auth.ts';
 import { hostAllowed } from '#lib/server/http/host.ts';
 import { log } from '#lib/server/log/index.ts';
 
@@ -44,12 +44,11 @@ export const handle: Handle = async ({ event, resolve }) => {
             'unknown host name; add it to VKBACKUP_VIEWER_ALLOWED_HOSTS',
             event,
         );
-    else if (!(await allowed(event)))
-        response = problem(401, 'login required', event, {
-            'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"',
-        });
     else
-        response = (await notReady(event)) ?? (await compress(event.request, await resolve(event)));
+        response =
+            (await loginProblem(event)) ??
+            (await notReady(event)) ??
+            (await compress(event.request, await resolve(event)));
 
     const { headers } = response;
     for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
@@ -74,10 +73,22 @@ async function knownHost(event: Parameters<Handle>[0]['event']): Promise<boolean
     return !!login || hostAllowed(event.request.headers.get('Host'), allowedHosts);
 }
 
-async function allowed(event: Parameters<Handle>[0]['event']): Promise<boolean> {
-    if (event.route.id === '/healthz') return true;
+const guard = new LoginGuard();
+
+async function loginProblem(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
+    if (event.route.id === '/healthz') return null;
     const { login } = (await getApp()).config;
-    return !login || loginMatches(event.request.headers.get('Authorization'), login);
+    if (!login) return null;
+    const header = event.request.headers.get('Authorization');
+    const result = guard.check(event.getClientAddress(), header, login);
+    if (result === 'ok') return null;
+    if (result === 'wrong')
+        return problem(401, 'login required', event, {
+            'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"',
+        });
+    return problem(429, 'too many failed logins; try again later', event, {
+        'Retry-After': String(result.retryAfter),
+    });
 }
 
 /** Without a catalog, pages lead to the setup page and the API says why it has nothing. */

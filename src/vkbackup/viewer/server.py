@@ -6,9 +6,7 @@ rclone pipes all block.
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 import ipaddress
 import json
 import logging
@@ -34,6 +32,7 @@ from vkbackup.catalog import Catalog, describe
 from vkbackup.config import Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
 from vkbackup.storage import create_backends, enriched_name, storage_name
+from vkbackup.viewer.login import LoginGuard
 from vkbackup.viewer.media import (
     BusyError,
     MediaStore,
@@ -162,7 +161,7 @@ class Viewer:
         }
         self.hosts = frozenset(name.rstrip(".").lower() for name in viewer.allowed_hosts)
         login = f"{viewer.basic_auth_user}:{viewer.basic_auth_password}"
-        self.login = login.encode() if viewer.basic_auth_user else None
+        self.login = LoginGuard(login) if viewer.basic_auth_user else None
         self._cache: dict[str, tuple[tuple[int, ...], float, Any]] = {}
         self._cache_lock = threading.Lock()
 
@@ -181,16 +180,6 @@ class Viewer:
                     entry = (stamp, now, compute(q))
                 self._cache[name] = entry
             return entry[2]
-
-    def allowed(self, header: str | None) -> bool:
-        if self.login is None:
-            return True
-        scheme, _, value = (header or "").partition(" ")
-        try:
-            given = base64.b64decode(value, validate=True)
-        except ValueError:
-            return False
-        return scheme.lower() == "basic" and hmac.compare_digest(given, self.login)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -330,7 +319,20 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return
-        if not self.viewer.allowed(self.headers.get("Authorization")):
+        login = self.viewer.login
+        result = (
+            login.check(self.client_address[0], self.headers.get("Authorization"))
+            if login
+            else "ok"
+        )
+        if isinstance(result, int):
+            self._json(
+                {"error": "too many failed logins; try again later"},
+                HTTPStatus.TOO_MANY_REQUESTS,
+                **{"Retry-After": str(result)},
+            )
+            return
+        if result == "wrong":
             self._json(
                 {"error": "login required"},
                 HTTPStatus.UNAUTHORIZED,

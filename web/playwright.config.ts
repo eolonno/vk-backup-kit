@@ -4,8 +4,10 @@ const PORT = 4174;
 const SETUP_PORT = 4175;
 export const SETUP_URL = `http://127.0.0.1:${SETUP_PORT}`;
 export const SETUP_DATA = 'test-results/.setup';
+const LOGIN_PORT = 4176;
+export const LOGIN_URL = `http://127.0.0.1:${LOGIN_PORT}`;
 
-const server = (port: number, data: string, catalog: string) => ({
+const server = (port: number, data: string, catalog: string, env = {}) => ({
     command: `bun run fixture ${data} && exec bun build/index.js`,
     url: `http://127.0.0.1:${port}/healthz`,
     env: {
@@ -17,6 +19,7 @@ const server = (port: number, data: string, catalog: string) => ({
         VKBACKUP_LOCAL_ROOT: `${data}/backup`,
         VKBACKUP_CACHE_DIR: `${data}/cache`,
         LOG_LEVEL: 'warn',
+        ...env,
     },
     reuseExistingServer: false,
 });
@@ -39,5 +42,9 @@ export default defineConfig({
         server(PORT, 'test-results/.data', 'catalog.sqlite'),
         // The catalog appears only during the test.
         server(SETUP_PORT, SETUP_DATA, 'published.sqlite'),
+        server(LOGIN_PORT, 'test-results/.login', 'catalog.sqlite', {
+            VKBACKUP_VIEWER_USER: 'me',
+            VKBACKUP_VIEWER_PASSWORD: 'right',
+        }),
     ],
 });

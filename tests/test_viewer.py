@@ -36,6 +36,7 @@ from vkbackup.indexer import index_export
 from vkbackup.models import Status
 from vkbackup.storage import create_backends
 from vkbackup.viewer import media, queries
+from vkbackup.viewer.login import LoginGuard, client_key
 from vkbackup.viewer.media import (
     BusyError,
     MediaStore,
@@ -715,6 +716,67 @@ def test_login(make_config, cfg):
             assert client.get(path, Authorization=basic("me:wrong")).status == 401
             assert client.get(path, Authorization="Basic %%%").status == 401
             assert client.get(path, Authorization=basic("me:пароль")).status == 200
+
+
+def test_failed_logins_block_an_address_for_a_while(make_config, cfg):
+    viewer = {"basic_auth_user": "me", "basic_auth_password": "right"}
+    basic = lambda text: "Basic " + base64.b64encode(text.encode()).decode()  # noqa: E731
+    with serving(make_config(viewer=viewer)) as client:
+        for n in range(10):
+            assert client.get("/", Authorization=basic(f"me:{n}")).status == 401
+        reply = client.get("/", Authorization=basic("me:right"))
+        assert reply.status == 429 and 0 < int(reply.headers["Retry-After"]) <= 60
+        assert client.get("/healthz").status == 200
+
+
+def test_login_guard():
+    now = [0.0]
+    guard = LoginGuard("me:right", limit=3, block_s=60, clients=2, clock=lambda: now[0])
+
+    def attempt(client, password):
+        text = base64.b64encode(f"me:{password}".encode()).decode()
+        return guard.check(client, f"Basic {text}")
+
+    for _ in range(9):  # neither of these is guessing
+        assert guard.check("a", None) == "wrong"
+        assert attempt("a", "old") == "wrong"
+    attempt("a", "2")
+    assert attempt("a", "right") == "ok"  # and does not reset the count
+    attempt("a", "3")
+    assert attempt("a", "right") == 60
+    assert attempt("b", "right") == "ok"
+    now[0] = 59.5
+    assert attempt("a", "4") == 1
+    now[0] = 60
+    assert attempt("a", "right") == "ok"
+    attempt("d", "1")
+    now[0] = 100
+    attempt("d", "2")
+    now[0] = 130  # a minute after the first, but not after the last
+    attempt("d", "3")
+    assert attempt("d", "right") == 60
+    now[0] = 200
+    for password in "123":
+        attempt("a", password)
+    attempt("b", "1")
+    attempt("c", "1")  # only two addresses are kept
+    assert attempt("a", "right") == "ok"
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ("::ffff:10.0.0.1", "10.0.0.1", True),
+        ("fd00:1:2:3::5", "fd00:1:2:3:aaaa::6", True),
+        ("fe80::1%eth0", "fe80::2", True),
+        ("fd00::1:2:3:4:5", "fd00:0:0:1::9", True),
+        ("fd00::1:2:3:4:5", "fd00::2:2:3:4:5", False),
+        ("fd00:1:2:3::5", "fd00:1:2:4::5", False),
+        ("10.0.0.1", "10.0.0.2", False),
+    ],
+)
+def test_one_client_can_have_many_ipv6_addresses(one, other, same):
+    assert (client_key(one) == client_key(other)) == same
 
 
 @pytest.mark.parametrize(
