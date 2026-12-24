@@ -9,7 +9,13 @@ from pathlib import Path
 import pytest
 
 from vkbackup.errors import ConfigError, StorageError
-from vkbackup.storage import LocalBackend, RcloneBackend, StorageBackend, create_backend
+from vkbackup.storage import (
+    LocalBackend,
+    RcloneBackend,
+    StorageBackend,
+    create_backend,
+    public_name,
+)
 from vkbackup.storage import rclone as rclone_module
 
 
@@ -178,6 +184,21 @@ def test_rclone_size_only_copy_reads_nothing_back(fake_rclone, source):
     before = len(fake_rclone.calls())
     backend.copy("a", "b")
     assert "cat" not in [c[0] for c in fake_rclone.calls()[before:]]
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("rclone:nc,pass=HUNTER2:vk/", "rclone:nc,[options hidden]:vk/"),
+        ('rclone:nc,url="https://u:HUNTER2@x/",vendor=other:vk/', "rclone:nc,[options hidden]:vk/"),
+        ('rclone:nc,pass="a:HUNTER2,b":', "rclone:nc,[options hidden]:"),
+        ("rclone:secret:VK, old/", "rclone:secret:VK, old/"),
+        ("local:/srv/a,b=c:d", "local:/srv/a,b=c:d"),
+        ("mine", "mine"),
+    ],
+)
+def test_names_are_shown_without_inline_options(name, shown):
+    assert public_name(name) == shown
 
 
 def test_rclone_identity_hides_inline_credentials():

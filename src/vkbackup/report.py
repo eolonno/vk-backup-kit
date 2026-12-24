@@ -13,6 +13,7 @@ from vkbackup.catalog import Catalog
 from vkbackup.config import ScopeConfig
 from vkbackup.models import AttachmentRef, Status
 from vkbackup.resolvers import Registry
+from vkbackup.storage import public_name
 from vkbackup.util import human_bytes, human_duration
 
 
@@ -35,7 +36,7 @@ def _shorten(text: str, limit: int = 40) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def status_text(catalog: Catalog, scope: ScopeConfig, backend: str) -> str:
+def status_text(catalog: Catalog, scope: ScopeConfig, backend: str, enriched: str) -> str:
     counts: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     totals: Counter[str] = Counter()
     for kind, category, status, count in catalog.status_counts(scope):
@@ -56,9 +57,18 @@ def status_text(catalog: Catalog, scope: ScopeConfig, backend: str) -> str:
         lines.append(
             f"note: {elsewhere} files are stored in a different backend than the configured one"
         )
-    if names := {**dict.fromkeys(catalog.enriched_storages(), 0), **catalog.storages()}:
-        places = [(n, count, "(configured)" if n == backend else "") for n, count in names.items()]
-        lines += ["", table(["storage", "originals", ""], places)]
+    originals, copies = catalog.storages(), catalog.enriched_storages()
+    if names := sorted({*originals, *copies}):
+        places = [
+            (
+                public_name(name),
+                originals.get(name, 0),
+                copies.get(name, 0),
+                "(configured)" if name in (backend, enriched) else "",
+            )
+            for name in names
+        ]
+        lines += ["", table(["storage", "originals", "copies", ""], places)]
     if runs := catalog.recent_runs():
         lines += ["", table(["run", "command", "started", "status"], [
             (r["run_id"], r["command"], r["started_at"], _shorten(r["status"], 60)) for r in runs

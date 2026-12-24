@@ -581,9 +581,12 @@ class Catalog:
         rows = self.db.execute("SELECT backend, COUNT(*) FROM stored GROUP BY backend")
         return dict(sorted((counts | {r[0]: r[1] for r in rows}).items()))
 
-    def enriched_storages(self) -> list[str]:
-        rows = self.db.execute("SELECT DISTINCT backend FROM enriched ORDER BY backend")
-        return [r[0] for r in rows]
+    def enriched_storages(self) -> dict[str, int]:
+        """The storages with enriched copies, and how many each has."""
+        rows = self.db.execute(
+            "SELECT backend, COUNT(*) FROM enriched GROUP BY backend ORDER BY backend"
+        )
+        return {r[0]: r[1] for r in rows}
 
     def count_only_elsewhere(self, backend: str) -> int:
         """Files stored in some other backend but not in this one."""

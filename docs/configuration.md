@@ -118,6 +118,10 @@ With an `id`, `vkbackup` trusts you that this is the same storage. Run `vkbackup
 set it. Do not use `verify --requeue` before that: with a wrong path, all files would count as lost and
 be fetched again.
 
+If a storage lost its files, run `vkbackup verify`, `vkbackup verify --requeue` and `vkbackup fetch`, in
+this order. The options inside a remote name such as `nc,pass=...:VK` are not shown by `status`, because
+they can hold a password. Put them into the rclone configuration instead.
+
 ### Options for `local`
 
 | Option | Default | Meaning |
