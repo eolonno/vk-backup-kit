@@ -70,6 +70,14 @@ test('a slow first page is loaded once', async ({ page }) => {
     expect(loads).toBe(1);
 });
 
+test('the chats are there after an unknown address', async ({ page }) => {
+    await page.goto('/nothing-here');
+    copyFileSync(join(SETUP_DATA, 'catalog.sqlite'), `${published}.part`);
+    renameSync(`${published}.part`, published);
+    await page.getByRole('link', { name: 'Go to the start page' }).click();
+    await expect(page.getByTestId('chat-list').getByRole('link')).toHaveCount(5);
+});
+
 test('other pages do not bring the chat list again', async ({ page }) => {
     copyFileSync(join(SETUP_DATA, 'catalog.sqlite'), `${published}.part`);
     renameSync(`${published}.part`, published);
