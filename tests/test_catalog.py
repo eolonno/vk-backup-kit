@@ -14,7 +14,7 @@ from tests import fake_export as fx
 from vkbackup import catalog as catalog_module
 from vkbackup.catalog import Catalog
 from vkbackup.config import ScopeConfig
-from vkbackup.errors import ExportError, VkBackupError
+from vkbackup.errors import BadExportError, VkBackupError
 from vkbackup.indexer import index_export
 from vkbackup.models import Status
 
@@ -50,7 +50,7 @@ def test_a_newer_export_refreshes_links_and_keeps_results(indexed, make_config, 
 
 def test_another_account_is_refused(indexed, make_config):
     indexed.set_meta("owner_id", "5")
-    with pytest.raises(ExportError, match="different VK account"):
+    with pytest.raises(BadExportError, match="different VK account"):
         index_export(make_config(), indexed)
 
 
