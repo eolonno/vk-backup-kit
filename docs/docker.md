@@ -19,7 +19,8 @@ docker compose up -d
 3. Wait. The page shows the progress and opens your chats when the import is finished. A million messages
    take a few minutes.
 
-If your user id is not 1000 (`id -u` prints it), set `PUID` and `PGID` first, see below.
+If your user id is not 1000 (`id -u` prints it), set `PUID` and `PGID` first, see below. If the ready-made
+images are not available, Docker builds them, which takes a few minutes.
 
 ## Download the media
 
@@ -33,8 +34,19 @@ docker compose exec -d worker vkbackup fetch
 ```
 
 The last command runs in the background; `docker compose exec worker vkbackup status` shows how far it
-is. The files are in the `backup` folder. The site shows the new ones after the run. All other commands work in
-the same way.
+is. The files are in the `backup` folder, and the site shows them after the run. A restart or an update
+of the containers ends the download. Start it again, and it continues.
+
+Documents, videos and some photos need your logged-in VK session. Read
+[what that means](../README.md#documents-videos-and-older-photos) first. Then put `cookies.txt`
+into the `import` folder, set `VKBACKUP_COOKIES=/import/cookies.txt` in `.env`, and run:
+
+```bash
+docker compose up -d
+docker compose exec worker vkbackup fetch --session
+```
+
+`verify`, `metadata`, `organize` and `report` work in the same way. `index` is what the worker does.
 
 A newer archive goes into the same folder. The newest ZIP file is imported, and what you already have
 stays.
@@ -52,8 +64,10 @@ explains each setting. The most useful ones:
 | `VKBACKUP_ENRICHED` | Copies with embedded dates, one folder per chat |
 | `VKBACKUP_STORAGE_BACKEND` and the lines below it | Store the files on a server |
 
-Every [environment variable](configuration.md#environment-variables) of `vkbackup` and of the
-[web app](web.md#settings) can go into this file. It can contain passwords, so keep it private.
+Other [environment variables](configuration.md#environment-variables) of `vkbackup` and of the
+[web app](web.md#settings) can go into this file as well, except for paths and ports inside the
+containers, which `compose.yaml` sets. Put values with `$` or `#` between single quotes. The file can
+contain passwords, so keep it private.
 
 ## Where the data is
 
@@ -61,7 +75,7 @@ Every [environment variable](configuration.md#environment-variables) of `vkbacku
 | --- | --- |
 | `import/` | Your archives; they are only read |
 | `backup/` | The downloaded files, and a copy of the catalog |
-| volume `state` | The catalog, logs and unfinished downloads |
+| volume `worker-state` | The catalog, logs and unfinished downloads |
 | volume `published` | The copy of the catalog that the site reads |
 | volumes `cache`, `viewer-cache` | Thumbnails |
 
@@ -73,11 +87,14 @@ The copy of the catalog has all your messages. If you do not want them in the st
 
 ## Use a backup you already have
 
-- **Files:** set `BACKUP_DIR` to the folder, or configure the rclone remote.
-- **State:** set `STATE_DIR` to the state folder. Otherwise the worker would begin a new, empty catalog.
-- **Name of the storage:** it is recorded in the catalog, and the container sees another path. Run
-  `docker compose exec worker vkbackup status` and set `VKBACKUP_STORAGE_ID` to the name listed under
-  "storage". See [the reference](configuration.md#storage).
+Do this before the first start:
+
+1. **Files:** set `BACKUP_DIR` to the folder, or configure the rclone remote.
+2. **State:** set `STATE_DIR` to the state folder. Otherwise the worker would begin a new, empty catalog.
+   Both must start with `/` or `./`.
+3. **Name of the storage:** the catalog remembers it, and the container sees another path. Run
+   `docker compose run --rm worker status` and set `VKBACKUP_STORAGE_ID` to the name listed under
+   "storage". See [the reference](configuration.md#storage).
 
 ## Update
 
@@ -87,17 +104,20 @@ docker compose pull
 docker compose up -d
 ```
 
+A download that runs in the background ends here. Start it again afterwards.
+
 To build the images yourself, run `docker compose up -d --build`.
 
 ## If something is wrong
 
 - `docker compose ps` shows whether both services are healthy.
 - `docker compose logs worker` has the reason why an import failed.
-- **"Permission denied":** `PUID` and `PGID` must be the owner of the folders.
+- **"Permission denied":** `PUID` and `PGID` must own the files in the `backup` folder. If you changed
+  them later, run `sudo chown -R "$(id -u):$(id -g)" backup`.
 - **"Unknown host name":** you open the site under a name with a dot. Add it to
   `VKBACKUP_VIEWER_ALLOWED_HOSTS`, or set a login.
 
 ## The small viewer
 
 `docker compose --profile old-viewer up -d` also starts the [viewer](viewer.md) without statistics, on
-port 8081.
+port 8081. It starts after the first import.

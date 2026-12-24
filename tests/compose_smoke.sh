@@ -1,11 +1,18 @@
 #!/bin/sh
 # Starts compose.yaml on made-up data: from an empty folder to a chat list in the web app, then a
 # lost state folder. Needs Docker. Run it from the root of the repository.
+#
+# It works on a copy of the tracked files and ignores your own .env and variables, so it can never
+# touch a real backup.
 set -eu
 
-root="$(pwd)"
 work="$(mktemp -d)"
-export COMPOSE_PROJECT_NAME=vkbackup-smoke COMPOSE_FILE="$root/compose.yaml"
+mkdir "$work/src"
+git ls-files -z | xargs -0 cp --parents -t "$work/src"
+cd "$work/src"
+for name in $(env | grep -oE '^(COMPOSE|VKBACKUP|RCLONE)_[A-Z0-9_]*'); do unset "$name"; done
+unset STATE_DIR WEB_BIND
+export COMPOSE_PROJECT_NAME=vkbackup-smoke VERSION=smoke
 export IMPORT_DIR="$work/import" BACKUP_DIR="$work/backup" WEB_PORT=18080 OLD_VIEWER_PORT=18081
 PUID="$(id -u)" PGID="$(id -g)"
 export PUID PGID
@@ -16,7 +23,7 @@ finish() {
     code=$?
     [ "$code" = 0 ] || compose logs --no-color
     compose down -v --remove-orphans >/dev/null 2>&1
-    rm -rf "$work"
+    rm -rf "$work" || true
     exit "$code"
 }
 trap finish EXIT
@@ -52,8 +59,19 @@ echo "== commands work in the worker, and the catalog is in the storage"
 docker compose exec -T worker vkbackup status | grep -q "index"
 docker compose exec -T worker sh -c 'ffprobe -version && rclone version && python -c "import yt_dlp"' >/dev/null
 test -s "$work/backup/catalog/catalog.sqlite"
-test "$(stat -c %u "$work/backup/catalog/catalog.sqlite")" = "$PUID"
+test "$(stat -c "%u %a" "$work/backup/catalog/catalog.sqlite")" = "$PUID 600"
 wait_for "docker compose ps worker" "(healthy)"
+
+echo "== the site can change nothing and does not see the state"
+docker compose exec -T web sh -c '! touch /published/x && ! touch /backup/x && ! ls /data/catalog.sqlite' 2>/dev/null
+
+echo "== another user can take over"
+PUID=1234 docker compose up -d web worker
+wait_for "docker compose exec -T worker id -u" "1234"
+docker compose exec -T worker vkbackup status | grep -q "index"
+wait_for "curl -fsS $site/healthz" '"ok"'
+docker compose up -d web worker
+wait_for "docker compose exec -T worker id -u" "^$PUID$"
 
 echo "== the old viewer reads the same catalog"
 compose up -d viewer

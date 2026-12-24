@@ -26,6 +26,24 @@ x-common: &common
   security_opt:
     - no-new-privileges:true
 
+# Places inside the containers. Fixed here, so that a line in .env cannot break them.
+x-paths: &paths
+  HOST: 0.0.0.0
+  PORT: "8080"
+  VKBACKUP_CONFIG: /etc/vkbackup/vkbackup.toml
+  VKBACKUP_STATE_DIR: /data
+  VKBACKUP_IMPORT_DIR: /import
+  VKBACKUP_PUBLISH_PATH: /published/catalog.sqlite
+  VKBACKUP_CATALOG: /published/catalog.sqlite
+  VKBACKUP_CATALOG_REMOTE: ""
+  VKBACKUP_STATUS_FILE: /published/status.json
+  VKBACKUP_STORAGE_PATH: /backup
+  VKBACKUP_LOCAL_ROOT: /backup
+  VKBACKUP_CACHE_DIR: /cache/web
+  VKBACKUP_VIEWER_CACHE_DIR: /cache
+  VKBACKUP_VIEWER_HOST: 0.0.0.0
+  VKBACKUP_VIEWER_PORT: "8080"
+
 services:
   web:
     <<: *common
@@ -34,8 +52,7 @@ services:
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
     environment:
-      VKBACKUP_CATALOG: /published/catalog.sqlite
-      VKBACKUP_STATUS_FILE: /published/status.json
+      <<: *paths
     volumes:
       - published:/published:ro
       - "${BACKUP_DIR:-./backup}:/backup:ro"
@@ -51,10 +68,14 @@ services:
     build: .
     command: [worker]
     environment:
+      <<: *paths
       VKBACKUP_PUBLISH_UPLOAD: "${VKBACKUP_PUBLISH_UPLOAD:-true}"
+      # Only the site needs the login.
+      VKBACKUP_VIEWER_USER: ""
+      VKBACKUP_VIEWER_PASSWORD: ""
     volumes:
       - "${IMPORT_DIR:-./import}:/import:ro"
-      - "${STATE_DIR:-state}:/data"
+      - "${STATE_DIR:-worker-state}:/data"
       - published:/published
       - "${BACKUP_DIR:-./backup}:/backup"
     depends_on:
@@ -68,7 +89,8 @@ services:
       timeout: 10s
       start_period: 60s
 
-  # Docker creates missing folders for root. This gives them to PUID, and then ends.
+  # Docker creates missing folders for root. This gives them to PUID, and then ends. Files in the
+  # import and backup folders are yours, so they keep their owner.
   folders:
     image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
     build: .
@@ -77,16 +99,22 @@ services:
     network_mode: none
     entrypoint: [sh, -c]
     command:
-      - chown "${PUID:-1000}:${PGID:-1000}" /import /data /published /backup || true
+      - |
+        chown "${PUID:-1000}:${PGID:-1000}" /import /backup
+        chown -R "${PUID:-1000}:${PGID:-1000}" /data /published /cache /viewer-cache
+        true
     volumes:
       - "${IMPORT_DIR:-./import}:/import"
-      - "${STATE_DIR:-state}:/data"
+      - "${STATE_DIR:-worker-state}:/data"
       - published:/published
       - "${BACKUP_DIR:-./backup}:/backup"
+      - cache:/cache
+      - viewer-cache:/viewer-cache
     cap_drop:
       - ALL
     cap_add:
       - CHOWN
+      - DAC_READ_SEARCH
     security_opt:
       - no-new-privileges:true
 
@@ -100,6 +128,7 @@ services:
     ports:
       - "${WEB_BIND:-127.0.0.1}:${OLD_VIEWER_PORT:-8081}:8080"
     environment:
+      <<: *paths
       VKBACKUP_STATE_DIR: /published
     volumes:
       - published:/published:ro
@@ -107,7 +136,8 @@ services:
       - viewer-cache:/cache
 
 volumes:
-  state:
+  # Not "state", so that STATE_DIR=state is an error and not this volume.
+  worker-state:
   published:
   cache:
   viewer-cache:

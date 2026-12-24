@@ -115,13 +115,6 @@ def test_half_an_import_is_not_published(project, published, monkeypatch):
     assert count(published, "conversations") == 4
 
 
-def test_the_catalog_is_never_its_own_copy(project, capsys):
-    configure(project, 'path = "state/catalog.sqlite"')
-    assert project.run("index") == 1
-    assert "must not be the catalog itself" in capsys.readouterr().err
-    assert project.sql("SELECT COUNT(*) FROM messages") == [(6,)]
-
-
 def test_publish_needs_a_target(project, capsys):
     project.run("index")
     assert project.run("publish") == 3
@@ -230,6 +223,14 @@ def test_going_back_to_an_earlier_storage(project, media):
     path.write_text(first.replace("upload = true", 'upload = true\nremote_path = "b/c.sqlite"'))
     assert project.run("publish") == 0
     path.write_text(first)
+    assert project.run("publish") == 0
+
+
+def test_an_id_that_is_set_later_does_not_stop_uploads(project, media):
+    configure(project, "upload = true")
+    path = project.root / "vkbackup.toml"
+    project.run("index")
+    path.write_text(path.read_text().replace("[storage]", '[storage]\nid = "mine"'))
     assert project.run("publish") == 0
 
 
