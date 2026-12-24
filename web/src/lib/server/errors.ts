@@ -28,6 +28,13 @@ export class StorageError extends AppError {
     }
 }
 
+/** `vkbackup worker` is not running, or answers something unexpected. */
+export class WorkerError extends AppError {
+    constructor(cause: unknown) {
+        super(502, 'the worker does not answer', { cause });
+    }
+}
+
 /** Too many transfers at once. */
 export class Busy extends AppError {
     constructor() {

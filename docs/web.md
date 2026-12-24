@@ -40,6 +40,7 @@ All settings are environment variables. Empty ones count as not set.
 | -------------------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
 | `VKBACKUP_CATALOG`                                 | `../state/catalog.sqlite`               | The catalog                                           |
 | `VKBACKUP_STATUS_FILE`                             |                                         | Written by `vkbackup worker`; the setup page shows it |
+| `VKBACKUP_WORKER_SOCKET`                           |                                         | Where `vkbackup worker` takes jobs. Needs a login     |
 | `VKBACKUP_STORAGE_BACKEND`                         | `local`                                 | `local` or `rclone`                                   |
 | `VKBACKUP_LOCAL_ROOT`                              |                                         | Backup folder, for `local`                            |
 | `VKBACKUP_RCLONE_REMOTE`                           |                                         | For `rclone`, such as `store:Backups/VK`              |
@@ -79,6 +80,9 @@ reading your messages through your browser.
 - `GET /healthz` answers without a login, for health checks: `ok`, or `setup` until the
   first import is finished. A catalog that is lost or cannot be read later is an error.
 - The JSON API under `/api/v1/` has the same data as the pages, and the same login.
+- With `VKBACKUP_WORKER_SOCKET` and a login, `POST /api/v1/backup/jobs` and `/api/v1/backup/stop` start
+  and stop jobs of the worker, see [configuration.md](configuration.md#worker). They accept JSON, and
+  only from pages of this site. Without a login they are refused. Everything else is read-only.
 
 ## Keyboard
 

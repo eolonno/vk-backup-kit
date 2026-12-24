@@ -10,6 +10,7 @@ import { MediaService } from './services/media.ts';
 import { PeopleService } from './services/people.ts';
 import { SearchService } from './services/search.ts';
 import { SetupService } from './services/setup.ts';
+import { WorkerClient } from './services/worker.ts';
 import { createStorage, type Storage } from './storage/index.ts';
 import { ThumbCache } from './thumbs/cache.ts';
 import { Clock } from './time.ts';
@@ -28,6 +29,8 @@ export interface App {
     search: SearchService;
     media: MediaService;
     setup: SetupService;
+    /** Null if the site runs without a worker that takes jobs. */
+    worker: WorkerClient | null;
 }
 
 export async function createApp(config: Config): Promise<App> {
@@ -52,6 +55,7 @@ export async function createApp(config: Config): Promise<App> {
         search: new SearchService(new SearchRepository(clock), catalog, clock),
         media: new MediaService(mediaList, storage, thumbs, config),
         setup: new SetupService(catalog, config.statusFile),
+        worker: config.workerSocket ? new WorkerClient(config.workerSocket) : null,
     };
 }
 

@@ -55,6 +55,7 @@
         if (offline) return { title: t.errors.network, hint: t.setup.offlineHint };
         if (info.catalog === 'broken' && !working) return t.setup.broken;
         if (!worker) return info.catalog === 'importing' ? t.setup.partial : t.setup.manual;
+        if (worker.state === 'failed' && worker.stopped) return t.setup.stopped;
         if (worker.state === 'failed' && !worker.badArchive) return t.setup.retrying;
         return t.setup.worker[worker.state];
     });

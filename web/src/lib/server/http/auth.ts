@@ -19,7 +19,8 @@ export function loginMatches(header: string | null, login: Login): boolean {
 export function clientKey(address: string): string {
     const plain = address.replace(/%.*$/, '').replace(/^::ffff:(?=\d+\.)/i, '');
     if (isIP(plain) !== 6) return plain;
-    // `URL` writes every spelling of an address in the same way.
+    // `URL` writes every spelling of an address in the same way. Bun refuses a few valid ones.
+    if (!URL.canParse(`http://[${plain}]`)) return plain;
     const [head = [], tail = []] = new URL(`http://[${plain}]`).hostname
         .slice(1, -1)
         .split('::')

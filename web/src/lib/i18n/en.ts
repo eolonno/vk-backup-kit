@@ -342,6 +342,10 @@ export const en = {
             title: 'The worker has a problem',
             hint: 'It tries again by itself. Check the log of the worker for the reason.',
         },
+        stopped: {
+            title: 'The import was stopped',
+            hint: 'Restart the `worker` container to begin again. A new archive is imported by itself.',
+        },
         worker: {
             waiting: {
                 title: 'Waiting for your archive',

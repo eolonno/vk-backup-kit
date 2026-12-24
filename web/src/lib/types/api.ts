@@ -191,6 +191,38 @@ export interface WorkerStatus {
     progress: number | null;
     /** Only another file helps. Other failures are tried again by the worker. */
     badArchive: boolean;
+    /** The user stopped the import, so it does not begin again by itself. */
+    stopped: boolean;
+}
+
+export const JOB_ACTIONS = ['import', 'fetch', 'retry', 'verify', 'metadata'] as const;
+export type JobAction = (typeof JOB_ACTIONS)[number];
+
+export interface BackupStatus {
+    version: string;
+    /** As in the status file of the worker, for example `idle`, `fetching` or `failed`. */
+    state: string;
+    /** `archive`, `stopped`, or something that the worker tries again. */
+    error: string | null;
+    startedAt: string | null;
+    progress: { done: number; total: number } | null;
+    job: { id: number; action: string } | null;
+    /** `done`, `errors`, `paused`, `stopped`, `failed` or `nothing`. */
+    lastJob: { id: number; action: string; result: string; finishedAt: string } | null;
+}
+
+export interface BackupRun {
+    command: string;
+    startedAt: string;
+    finishedAt: string | null;
+    result: string;
+}
+
+export interface BackupInfo {
+    /** Whether jobs can be started here. Without a login nobody can. */
+    access: 'ready' | 'no_worker' | 'no_login';
+    /** Null unless `access` is `ready`. */
+    status: BackupStatus | null;
 }
 
 export interface SetupInfo {

@@ -21,6 +21,7 @@ const schema = z
     .object({
         VKBACKUP_CATALOG: text.default('../state/catalog.sqlite'),
         VKBACKUP_STATUS_FILE: text,
+        VKBACKUP_WORKER_SOCKET: text,
         VKBACKUP_STORAGE_BACKEND: z.preprocess(unset, z.enum(['local', 'rclone']).default('local')),
         VKBACKUP_LOCAL_ROOT: text,
         VKBACKUP_RCLONE_REMOTE: text,
@@ -80,6 +81,8 @@ export interface Config {
     catalog: string;
     /** Written by `vkbackup worker`, if there is one. */
     statusFile: string | null;
+    /** Where the worker takes jobs. They also need a login. */
+    workerSocket: string | null;
     storage: StorageConfig;
     cacheDir: string;
     thumbCacheBytes: number;
@@ -102,6 +105,7 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
     return {
         catalog: v.VKBACKUP_CATALOG,
         statusFile: v.VKBACKUP_STATUS_FILE ?? null,
+        workerSocket: v.VKBACKUP_WORKER_SOCKET ?? null,
         storage:
             v.VKBACKUP_STORAGE_BACKEND === 'local'
                 ? { backend: 'local', root: v.VKBACKUP_LOCAL_ROOT! }

@@ -212,6 +212,7 @@ describe('http', () => {
         });
 
         test('know an IPv6 address in every spelling', () => {
+            expect(() => clientKey('fd00:1:2:3::1.2.3.4')).not.toThrow();
             expect(clientKey('FD00:0001:0:0::5')).toBe(clientKey('fd00:1::6'));
             expect(clientKey('::ffff:10.0.0.1%eth0')).toBe(clientKey('10.0.0.1'));
         });
