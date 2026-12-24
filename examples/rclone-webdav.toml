@@ -1,3 +1,4 @@
+#:schema https://raw.githubusercontent.com/eolonno/vk-backup-kit/main/src/vkbackup/config.schema.json
 # A WebDAV server (Nextcloud, ownCloud, Cloudreve and others) through rclone.
 #
 # Create the remote once; rclone asks for the password and stores it obscured:

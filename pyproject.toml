@@ -32,6 +32,7 @@ video = ["yt-dlp>=2025.1.15"]
 browser = ["yt-dlp>=2025.1.15"]
 rich = ["rich>=13.7"]
 dev = [
+  "jsonschema>=4.23",
   "mypy>=1.13",
   "pytest>=8.3",
   "pytest-cov>=6.0",

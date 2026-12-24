@@ -37,41 +37,41 @@ def test_values_are_converted(tmp_path):
     assert cfg.fetch.interval_s == 2.0
 
 
-@pytest.mark.parametrize(
-    ("tables", "message"),
-    [
-        ({"fetch": {"jiter_s": 1}}, "fetch.jiter_s: unknown key; did you mean 'jitter_s'?"),
-        ({"fetsh": {}}, "fetsh: unknown key; did you mean 'fetch'?"),
-        ({"base_dir": "x"}, "base_dir: unknown key"),
-        ({"fetch": {"interval_s": "1"}}, "fetch.interval_s: expected a number, got string"),
-        ({"fetch": {"interval_s": -1}}, "fetch.interval_s: must not be negative"),
-        ({"fetch": {"session": {"jitter_s": -1}}}, "fetch.session.jitter_s: must not be negative"),
-        ({"fetch": {"max_attempts": 0}}, "fetch.max_attempts: must be at least 1"),
-        ({"fetch": {"max_attempts": True}}, "fetch.max_attempts: expected an integer"),
-        ({"scope": {"chat_kinds": ["dm", "chat"]}}, "scope.chat_kinds[1]: 'chat' is not one of"),
-        ({"scope": {"include_chats": [1.5]}}, "scope.include_chats[0]: expected integer or string"),
-        ({"scope": {"own_uploads_only": 1}}, "scope.own_uploads_only: expected true or false"),
-        ({"scope": {"date_from": "soon"}}, "scope.date_from: expected a YYYY-MM-DD date"),
-        ({"scope": {"date_from": "2021-01-01", "date_to": "2020-01-01"}}, "scope.date_from: is after"),
-        ({"export": {"timezone": "Mars/Base"}}, "export.timezone: unknown timezone 'Mars/Base'"),
-        ({"export": []}, "export: expected a table"),
-        ({"storage": {"layout": "{sha8}.{ext}"}}, "storage.layout: must contain {sha256}"),
-        ({"storage": {"layout": "../{sha256}.{ext}"}}, "storage.layout: must be a relative path"),
-        ({"enriched": {"template": "{chat}/{sha256}.{ext}"}}, "enriched.template: unknown variable {chat}"),
-        ({"enriched": {"template": "{sha256}"}}, "enriched.template: must end with .{ext}"),
-        ({"enriched": {"kinds": ["photos"]}}, "enriched.kinds[0]: 'photos' is not one of"),
-        ({"enriched": {"prefix": "../up"}}, "enriched.prefix: must be a plain relative folder"),
-        ({"enriched": {"enabled": True, "prefix": ""}}, "enriched.prefix: must not be empty"),
-        ({"enriched": {"enabled": True, "prefix": "objects"}}, "enriched.prefix: overlaps"),
-        ({"enriched": {"enabled": True, "options": {"path": "x"}}}, "enriched.options: needs"),
-        ({"viewer": {"port": 70000}}, "viewer.port: must be between"),
-        ({"viewer": {"page_size": 0}}, "viewer.page_size: must be between"),
-        ({"viewer": {"timezone": "Mars/Base"}}, "viewer.timezone: unknown timezone"),
-        ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
-        ({"logging": {"console": "pretty"}}, "logging.console: must be"),
-        ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),
-    ],
-)  # fmt: skip
+INVALID = [
+    ({"fetch": {"jiter_s": 1}}, "fetch.jiter_s: unknown key; did you mean 'jitter_s'?"),
+    ({"fetsh": {}}, "fetsh: unknown key; did you mean 'fetch'?"),
+    ({"base_dir": "x"}, "base_dir: unknown key"),
+    ({"fetch": {"interval_s": "1"}}, "fetch.interval_s: expected a number, got string"),
+    ({"fetch": {"interval_s": -1}}, "fetch.interval_s: must not be negative"),
+    ({"fetch": {"session": {"jitter_s": -1}}}, "fetch.session.jitter_s: must not be negative"),
+    ({"fetch": {"max_attempts": 0}}, "fetch.max_attempts: must be at least 1"),
+    ({"fetch": {"max_attempts": True}}, "fetch.max_attempts: expected an integer"),
+    ({"scope": {"chat_kinds": ["dm", "chat"]}}, "scope.chat_kinds[1]: 'chat' is not one of"),
+    ({"scope": {"include_chats": [1.5]}}, "scope.include_chats[0]: expected integer or string"),
+    ({"scope": {"own_uploads_only": 1}}, "scope.own_uploads_only: expected true or false"),
+    ({"scope": {"date_from": "soon"}}, "scope.date_from: expected a YYYY-MM-DD date"),
+    ({"scope": {"date_from": "2021-01-01", "date_to": "2020-01-01"}}, "scope.date_from: is after"),
+    ({"export": {"timezone": "Mars/Base"}}, "export.timezone: unknown timezone 'Mars/Base'"),
+    ({"export": []}, "export: expected a table"),
+    ({"storage": {"layout": "{sha8}.{ext}"}}, "storage.layout: must contain {sha256}"),
+    ({"storage": {"layout": "../{sha256}.{ext}"}}, "storage.layout: must be a relative path"),
+    ({"enriched": {"template": "{chat}/{sha256}.{ext}"}}, "enriched.template: unknown variable {chat}"),
+    ({"enriched": {"template": "{sha256}"}}, "enriched.template: must end with .{ext}"),
+    ({"enriched": {"kinds": ["photos"]}}, "enriched.kinds[0]: 'photos' is not one of"),
+    ({"enriched": {"prefix": "../up"}}, "enriched.prefix: must be a plain relative folder"),
+    ({"enriched": {"enabled": True, "prefix": ""}}, "enriched.prefix: must not be empty"),
+    ({"enriched": {"enabled": True, "prefix": "objects"}}, "enriched.prefix: overlaps"),
+    ({"enriched": {"enabled": True, "options": {"path": "x"}}}, "enriched.options: needs"),
+    ({"viewer": {"port": 70000}}, "viewer.port: must be between"),
+    ({"viewer": {"page_size": 0}}, "viewer.page_size: must be between"),
+    ({"viewer": {"timezone": "Mars/Base"}}, "viewer.timezone: unknown timezone"),
+    ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
+    ({"logging": {"console": "pretty"}}, "logging.console: must be"),
+    ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("tables", "message"), INVALID)
 def test_errors_name_the_key(tmp_path, tables, message):
     with pytest.raises(ConfigError) as error:
         build(tmp_path, **tables)

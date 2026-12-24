@@ -1,3 +1,4 @@
+#:schema https://raw.githubusercontent.com/eolonno/vk-backup-kit/main/src/vkbackup/config.schema.json
 # Everything on a local or external disk, with browsable copies sorted by chat and year.
 
 [export]

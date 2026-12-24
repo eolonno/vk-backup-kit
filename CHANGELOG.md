@@ -16,6 +16,8 @@ All notable changes are listed here. The format follows
 - `open_range` for storage backends, with a default for existing plugins.
 - Dockerfile and a compose example for the viewer.
 - Environment variables for the storage backend and the viewer.
+- A JSON Schema for `vkbackup.toml`, for completion and checks in editors. See
+  [docs/configuration.md](docs/configuration.md#help-in-your-editor).
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
   [docs/web.md](docs/web.md).
 
