@@ -778,6 +778,18 @@ def test_catalog_updates_are_picked_up(cfg, client):
     assert len(search(client, "елк завтра")["results"]) == 1
 
 
+def test_a_text_that_cannot_be_read_is_not_logged(cfg, caplog, capfd):
+    db = sqlite3.connect(cfg.state.dir / "catalog.sqlite")
+    db.execute("UPDATE conversations SET title = CAST(X'536563726574FF' AS TEXT)")
+    db.commit()
+    db.close()
+    with serving(cfg) as client:
+        reply = client.get("/api/chats")
+    assert reply.status == 503 and b"Secret" not in reply.body
+    assert "cannot read the catalog" in caplog.text
+    assert "Secret" not in caplog.text + "".join(capfd.readouterr())
+
+
 def test_needs_a_catalog(make_config):
     with pytest.raises(VkBackupError, match="vkbackup index"):
         ViewerServer(make_config())

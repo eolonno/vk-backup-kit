@@ -16,6 +16,7 @@ import queue
 import re
 import socket
 import socketserver
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -29,7 +30,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from vkbackup import __version__
-from vkbackup.catalog import Catalog
+from vkbackup.catalog import Catalog, describe
 from vkbackup.config import Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
 from vkbackup.storage import create_backends, enriched_name, storage_name
@@ -228,6 +229,9 @@ class Handler(BaseHTTPRequestHandler):
             self._problem(HTTPStatus.BAD_GATEWAY, "the storage cannot deliver this file")
         except VkBackupError as exc:
             log.error("%s", exc)
+            self._problem(HTTPStatus.SERVICE_UNAVAILABLE, "the catalog cannot be read")
+        except sqlite3.Error as exc:  # without a traceback, which could quote a message
+            log.error("cannot read the catalog: %s", describe(exc))
             self._problem(HTTPStatus.SERVICE_UNAVAILABLE, "the catalog cannot be read")
         except Exception:
             log.exception("request failed")
