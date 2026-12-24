@@ -1,3 +1,4 @@
+#:schema https://raw.githubusercontent.com/eolonno/vk-backup-kit/main/src/vkbackup/config.schema.json
 # vk-backup-kit configuration. Lines that start with "# " and a key show the default.
 # Relative paths are resolved against the folder of this file.
 # Full reference: https://github.com/eolonno/vk-backup-kit/blob/main/docs/configuration.md

@@ -1,0 +1,718 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/eolonno/vk-backup-kit/main/src/vkbackup/config.schema.json",
+  "title": "vk-backup-kit configuration",
+  "description": "The file vkbackup.toml. Reference: https://github.com/eolonno/vk-backup-kit/blob/main/docs/configuration.md",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "local_options": {
+      "description": "Options of the backend \"local\".",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Target folder; created if necessary.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "rclone_options": {
+      "description": "Options of the backend \"rclone\".",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remote": {
+          "description": "Remote and folder.",
+          "type": "string",
+          "pattern": ":|^/",
+          "examples": [
+            "myremote:Backups/VK"
+          ]
+        },
+        "config": {
+          "description": "Path of the rclone config file. Default: the one that rclone uses.",
+          "type": "string"
+        },
+        "binary": {
+          "description": "Name or path of the program.",
+          "type": "string",
+          "default": "rclone"
+        },
+        "extra_args": {
+          "description": "More arguments for every call.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "examples": [
+            [
+              "--bwlimit",
+              "2M"
+            ]
+          ]
+        },
+        "transfers": {
+          "description": "Parallel uploads of small files; large files go one at a time.",
+          "type": "integer",
+          "default": 4
+        },
+        "verify_server_copy": {
+          "description": "How to check copies made on the server. \"hash\" downloads the copy to compare it, \"size\" compares only the size.",
+          "type": "string",
+          "default": "hash",
+          "enum": [
+            "hash",
+            "size"
+          ]
+        }
+      }
+    }
+  },
+  "properties": {
+    "export": {
+      "description": "The data export from VK.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "The archive from VK: the ZIP file or an unpacked folder. Required, here or in VKBACKUP_EXPORT.",
+          "type": "string",
+          "examples": [
+            "Archive.zip"
+          ]
+        },
+        "timezone": {
+          "description": "Time zone of the message times: an offset or a name. `vkbackup doctor --infer-tz` can guess it.",
+          "type": "string",
+          "default": "UTC+03:00",
+          "examples": [
+            "UTC+03:00",
+            "Europe/Berlin"
+          ]
+        },
+        "owner_name": {
+          "description": "Your name for messages that the export shows as \"You\". Default: taken from the export.",
+          "type": "string"
+        },
+        "index_text": {
+          "description": "Keep the message texts in the catalog, for the viewer and its search. If false, the next `index` removes them.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "state": {
+      "description": "The tool's own files.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "Folder for the catalog, logs, run metrics and the spool. Keep it private.",
+          "type": "string",
+          "default": "state",
+          "minLength": 1
+        }
+      }
+    },
+    "scope": {
+      "description": "Limits what `plan`, `fetch`, `status` and `report` consider. All conditions must match.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chat_kinds": {
+          "description": "Kinds of chats. \"self\" is Saved Messages.",
+          "type": "array",
+          "default": [
+            "dm",
+            "self",
+            "group",
+            "community"
+          ],
+          "items": {
+            "enum": [
+              "dm",
+              "self",
+              "group",
+              "community"
+            ]
+          }
+        },
+        "include_chats": {
+          "description": "Only these chats: ids, or title patterns with * and ?. Empty means all.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "examples": [
+            [
+              "Family*",
+              2000000001
+            ]
+          ]
+        },
+        "exclude_chats": {
+          "description": "Skip these chats: ids, or title patterns with * and ?.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "attachment_types": {
+          "description": "Types of attachments. Empty means all.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "enum": [
+              "photo",
+              "video",
+              "doc",
+              "voice",
+              "audio",
+              "sticker",
+              "wall",
+              "link",
+              "forward",
+              "call",
+              "gift",
+              "poll",
+              "other"
+            ]
+          }
+        },
+        "own_uploads_only": {
+          "description": "Only attachments from messages you sent.",
+          "type": "boolean",
+          "default": false
+        },
+        "date_from": {
+          "description": "First day, such as 2020-01-31.",
+          "type": "string",
+          "format": "date"
+        },
+        "date_to": {
+          "description": "Last day, such as 2020-12-31.",
+          "type": "string",
+          "format": "date"
+        }
+      }
+    },
+    "fetch": {
+      "description": "Pace and limits of downloads. There is only one request at a time. Times are in seconds.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval_s": {
+          "description": "Pause between requests.",
+          "type": "number",
+          "default": 1.0,
+          "minimum": 0
+        },
+        "jitter_s": {
+          "description": "Extra random pause, from 0 up to this value.",
+          "type": "number",
+          "default": 1.0,
+          "minimum": 0
+        },
+        "per_host_interval_s": {
+          "description": "Pause between requests to the same host.",
+          "type": "number",
+          "default": 3.0,
+          "minimum": 0
+        },
+        "max_attempts": {
+          "description": "Attempts per file within a run.",
+          "type": "integer",
+          "default": 4,
+          "minimum": 1
+        },
+        "base_backoff_s": {
+          "description": "First pause after an error; doubles with every attempt.",
+          "type": "number",
+          "default": 10.0,
+          "minimum": 0
+        },
+        "max_backoff_s": {
+          "description": "Longest pause after an error.",
+          "type": "number",
+          "default": 300.0,
+          "minimum": 0
+        },
+        "max_retry_after_s": {
+          "description": "If the server asks to wait longer than this, the run pauses.",
+          "type": "number",
+          "default": 900.0,
+          "minimum": 0
+        },
+        "breaker_throttles": {
+          "description": "Pause the run after this many \"too many requests\" replies in a row.",
+          "type": "integer",
+          "default": 3,
+          "minimum": 1
+        },
+        "breaker_errors": {
+          "description": "Pause the run after this many server and connection errors in a row.",
+          "type": "integer",
+          "default": 15,
+          "minimum": 1
+        },
+        "breaker_denied": {
+          "description": "Pause the run after this many \"access denied\" replies in a row.",
+          "type": "integer",
+          "default": 15,
+          "minimum": 1
+        },
+        "timeout_s": {
+          "description": "Network timeout.",
+          "type": "number",
+          "default": 30.0,
+          "exclusiveMinimum": 0
+        },
+        "max_file_mb": {
+          "description": "Skip larger files. 0 means no limit.",
+          "type": "integer",
+          "default": 0,
+          "minimum": 0
+        },
+        "user_agent": {
+          "description": "User agent of requests without a login.",
+          "type": "string",
+          "default": "Mozilla/5.0 (compatible; vk-backup-kit; +https://github.com/eolonno/vk-backup-kit)"
+        },
+        "session": {
+          "description": "For `fetch --session` only. Set either cookies_file or browser.",
+          "type": "object",
+          "additionalProperties": false,
+          "not": {
+            "required": [
+              "cookies_file",
+              "browser"
+            ],
+            "properties": {
+              "cookies_file": {
+                "minLength": 1
+              },
+              "browser": {
+                "minLength": 1
+              }
+            }
+          },
+          "properties": {
+            "cookies_file": {
+              "description": "Cookies in Netscape format (cookies.txt).",
+              "type": "string",
+              "examples": [
+                "cookies.txt"
+              ]
+            },
+            "browser": {
+              "description": "Read cookies from this browser instead; needs the \"browser\" extra.",
+              "type": "string",
+              "examples": [
+                "firefox",
+                "chrome"
+              ]
+            },
+            "profile": {
+              "description": "Browser profile name or path. Default: the default profile.",
+              "type": "string"
+            },
+            "interval_s": {
+              "description": "Pause between requests with your session.",
+              "type": "number",
+              "default": 5.0,
+              "minimum": 0
+            },
+            "jitter_s": {
+              "description": "Extra random pause, from 0 up to this value.",
+              "type": "number",
+              "default": 5.0,
+              "minimum": 0
+            },
+            "user_agent": {
+              "description": "Best set to the user agent of the browser the cookies come from.",
+              "type": "string",
+              "default": "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+            }
+          }
+        }
+      }
+    },
+    "storage": {
+      "description": "Where the originals go.",
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "backend": {
+                "const": "local"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "$ref": "#/definitions/local_options"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "backend"
+            ],
+            "properties": {
+              "backend": {
+                "const": "rclone"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "$ref": "#/definitions/rclone_options"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "backend": {
+          "description": "\"local\", \"rclone\" or the name of a plugin.",
+          "type": "string",
+          "default": "local",
+          "examples": [
+            "local",
+            "rclone"
+          ]
+        },
+        "layout": {
+          "description": "Path of originals. Variables: {sha256} {sha2} {sha8} {ext}. Must contain {sha256} and end with .{ext}. Choose it before the first run.",
+          "type": "string",
+          "default": "objects/sha256/{sha2}/{sha256}.{ext}",
+          "allOf": [
+            {
+              "pattern": "^(?:[^{}\\\\]|\\{\\{|\\}\\}|\\{(?:sha256|sha2|sha8|ext)\\})+$"
+            },
+            {
+              "pattern": "\\.\\{ext\\}$"
+            },
+            {
+              "not": {
+                "pattern": "(?:^|/)\\.{0,2}(?:/|$)"
+              }
+            },
+            {
+              "pattern": "\\{sha256\\}"
+            }
+          ]
+        },
+        "spool_mb": {
+          "description": "Upload whenever this much has been downloaded.",
+          "type": "integer",
+          "default": 200,
+          "minimum": 1
+        },
+        "options": {
+          "description": "Options of the backend.",
+          "type": "object"
+        }
+      }
+    },
+    "metadata": {
+      "description": "Metadata files.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sidecars": {
+          "description": "Write <file>.xmp next to each original: chat, sender, message id, time.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "enriched": {
+      "description": "Extra copies with the date and a description embedded. Originals are never changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "backend"
+            ],
+            "properties": {
+              "backend": {
+                "const": "local"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "$ref": "#/definitions/local_options"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "backend"
+            ],
+            "properties": {
+              "backend": {
+                "const": "rclone"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "$ref": "#/definitions/rclone_options"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "const": true
+              },
+              "backend": {
+                "const": ""
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "prefix": {
+                "minLength": 1
+              },
+              "options": {
+                "maxProperties": 0
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "enabled": {
+          "description": "Create enriched copies.",
+          "type": "boolean",
+          "default": false
+        },
+        "backend": {
+          "description": "Store them in a different backend. Default: the same as [storage].",
+          "type": "string",
+          "examples": [
+            "local",
+            "rclone"
+          ]
+        },
+        "prefix": {
+          "description": "Folder for all enriched copies. Must not overlap storage.layout.",
+          "type": "string",
+          "default": "enriched",
+          "allOf": [
+            {
+              "not": {
+                "pattern": "^/|/$|\\\\"
+              }
+            },
+            {
+              "not": {
+                "pattern": "(?:^|/)\\.\\.(?:/|$)"
+              }
+            }
+          ]
+        },
+        "template": {
+          "description": "Path below the prefix. Must end with .{ext}. Variables: {chat_group} {chat_kind} {chat_title} {chat_id} {year} {month} {date} {sender_name} {msg_id} {ord} {sha256} {sha2} {sha8} {ext}.",
+          "type": "string",
+          "default": "{chat_group}/{sha256}.{ext}",
+          "allOf": [
+            {
+              "pattern": "^(?:[^{}\\\\]|\\{\\{|\\}\\}|\\{(?:sha256|sha2|sha8|ext|chat_group|chat_kind|chat_title|chat_id|year|month|date|sender_name|msg_id|ord)\\})+$"
+            },
+            {
+              "pattern": "\\.\\{ext\\}$"
+            },
+            {
+              "not": {
+                "pattern": "(?:^|/)\\.{0,2}(?:/|$)"
+              }
+            }
+          ]
+        },
+        "kinds": {
+          "description": "What to copy.",
+          "type": "array",
+          "default": [
+            "photo",
+            "video"
+          ],
+          "items": {
+            "enum": [
+              "photo",
+              "video",
+              "audio",
+              "other"
+            ]
+          }
+        },
+        "max_mb": {
+          "description": "Skip larger files. 0 means no limit.",
+          "type": "integer",
+          "default": 2048,
+          "minimum": 0
+        },
+        "options": {
+          "description": "Options for that backend; only used together with backend.",
+          "type": "object"
+        }
+      }
+    },
+    "viewer": {
+      "description": "The viewer, `vkbackup serve`. For your own network only, never for the open internet.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "description": "Address to listen on. \"0.0.0.0\" makes the viewer reachable from your network.",
+          "type": "string",
+          "default": "127.0.0.1",
+          "examples": [
+            "127.0.0.1",
+            "0.0.0.0"
+          ]
+        },
+        "port": {
+          "description": "Port. 0 picks a free one.",
+          "type": "integer",
+          "default": 8080,
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "cache_dir": {
+          "description": "Folder for thumbnails. Default: viewer-cache in the state folder.",
+          "type": "string"
+        },
+        "thumb_cache_mb": {
+          "description": "Size limit of that folder; the least recently used thumbnails go first.",
+          "type": "integer",
+          "default": 500,
+          "minimum": 1
+        },
+        "page_size": {
+          "description": "Messages per request.",
+          "type": "integer",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "prefer_enriched": {
+          "description": "Show the enriched copy of a file if there is one.",
+          "type": "boolean",
+          "default": true
+        },
+        "timezone": {
+          "description": "Time zone for display. Default: export.timezone.",
+          "type": "string",
+          "examples": [
+            "UTC+03:00",
+            "Europe/Berlin"
+          ]
+        },
+        "allowed_hosts": {
+          "description": "Names under which you open the viewer. IP addresses, names without a dot and localhost always work, and with a login every name does.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s:/]+$"
+          },
+          "examples": [
+            [
+              "vk.example.org"
+            ]
+          ]
+        },
+        "basic_auth_user": {
+          "description": "Ask for this user name; needs a password as well.",
+          "type": "string"
+        },
+        "basic_auth_password": {
+          "description": "Better set through VKBACKUP_VIEWER_PASSWORD.",
+          "type": "string"
+        }
+      }
+    },
+    "logging": {
+      "description": "Console output, log file and metrics.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "description": "Console level.",
+          "type": "string",
+          "default": "INFO",
+          "anyOf": [
+            {
+              "enum": [
+                "DEBUG",
+                "INFO",
+                "WARNING",
+                "ERROR"
+              ]
+            },
+            {
+              "pattern": "^(?:[Dd][Ee][Bb][Uu][Gg]|[Ii][Nn][Ff][Oo]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg]|[Ee][Rr][Rr][Oo][Rr])$"
+            }
+          ]
+        },
+        "console": {
+          "description": "\"human\" uses rich if it is installed.",
+          "type": "string",
+          "default": "human",
+          "enum": [
+            "human",
+            "plain",
+            "json"
+          ]
+        },
+        "json_file": {
+          "description": "Log with one JSON object per line. Default: logs/events.jsonl in the state folder.",
+          "type": "string"
+        },
+        "metrics_file": {
+          "description": "Also write the metrics of the latest run here, for monitoring.",
+          "type": "string"
+        },
+        "progress_every": {
+          "description": "Items between two progress lines.",
+          "type": "integer",
+          "default": 50,
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

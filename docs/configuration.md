@@ -7,6 +7,20 @@ current folder.
 Relative paths are resolved against the folder of the config file, and `~` works. Unknown keys are
 errors, and every message names the key. `vkbackup doctor` checks the rest.
 
+## Help in your editor
+
+A [JSON Schema](../src/vkbackup/config.schema.json) describes the file. Editors with TOML support by
+[Taplo](https://taplo.tamasfe.dev), such as VS Code with the extension Even Better TOML, then
+complete keys, show their meaning and mark mistakes. Files from `vkbackup init` are set up for it. In
+an older file, add this as the first line:
+
+```toml
+#:schema https://raw.githubusercontent.com/eolonno/vk-backup-kit/main/src/vkbackup/config.schema.json
+```
+
+A few rules need the tool itself, such as whether a time zone exists or a required option is
+missing. `vkbackup doctor` checks them.
+
 ## `[export]`
 
 | Key | Default | Meaning |

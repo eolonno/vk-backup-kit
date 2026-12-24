@@ -1,3 +1,4 @@
+#:schema https://raw.githubusercontent.com/eolonno/vk-backup-kit/main/src/vkbackup/config.schema.json
 # The least you need: everything else uses the defaults.
 
 [export]
