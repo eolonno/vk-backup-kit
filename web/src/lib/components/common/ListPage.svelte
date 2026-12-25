@@ -33,7 +33,10 @@
 
     let box = $state<HTMLElement>();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let searching = false;
+    /** Where the newest search leads while it runs. An older one that ends must not touch it. */
+    let own: string | undefined;
+
+    const isOwn = (url: URL | undefined) => own !== undefined && url?.href === own;
 
     function stop() {
         clearTimeout(timer);
@@ -43,10 +46,11 @@
     async function search() {
         stop();
         // Another filter is on its way, and this address would still have the one before.
-        if (navigating.to && !searching) return typed();
-        searching = true;
-        await goto(address(text), { replace: true, reset: false });
-        searching = false;
+        if (navigating.to && !isOwn(navigating.to.url)) return typed();
+        const mine = new URL(address(text), location.href).href;
+        own = mine;
+        await goto(mine, { replace: true, reset: false });
+        if (own === mine) own = undefined;
     }
 
     function typed() {
@@ -54,21 +58,27 @@
         timer = setTimeout(search, 250);
     }
 
-    beforeNavigate(() => {
-        if (!searching) stop();
+    beforeNavigate(({ to }) => {
+        if (isOwn(to?.url)) return;
+        own = undefined;
+        stop();
     });
 
     afterNavigate(({ from, to, type }) => {
-        if (searching || type === 'enter') return;
-        if (timer === undefined) text = shown;
+        if (isOwn(to?.url) || type === 'enter') return;
+        const typing = timer !== undefined;
+        if (!typing) text = shown;
         box?.scrollTo(0, 0);
         const turned =
             from?.url.pathname === to?.url.pathname &&
             from?.url.searchParams.get('page') !== to?.url.searchParams.get('page');
-        if (turned) box?.focus();
+        if (turned && !typing) box?.focus();
     });
 
     $effect(() => stop);
+
+    /** Another page of what is shown, or the first one of a search that has not begun yet. */
+    const turn = (to: number) => address(text, text === shown ? to : 1);
 
     const STEP = 'flex h-11 items-center rounded-lg px-3 font-medium text-primary hover:underline';
 </script>
@@ -107,11 +117,11 @@
         {#if pages > 1}
             <nav aria-label={t.people.pages} class="flex items-center gap-2 pt-3 text-sm">
                 {#if page > 1}
-                    <a href={address(shown, page - 1)} class={STEP}>{t.media.previous}</a>
+                    <a href={turn(page - 1)} class={STEP}>{t.media.previous}</a>
                 {/if}
                 <span class="text-muted-foreground">{t.people.pageOf(page, pages)}</span>
                 {#if page < pages}
-                    <a href={address(shown, page + 1)} class={STEP}>{t.media.next}</a>
+                    <a href={turn(page + 1)} class={STEP}>{t.media.next}</a>
                 {/if}
             </nav>
         {/if}

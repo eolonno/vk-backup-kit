@@ -34,6 +34,25 @@ function webPage(url: string): string | null {
     return parsed && /^https?:$/.test(parsed.protocol) ? parsed.href : null;
 }
 
+/** [title, address] pairs. Whatever else is there is left out. */
+function pairs(json: string): [string, string][] {
+    let value: unknown;
+    try {
+        value = JSON.parse(json);
+    } catch {
+        return [];
+    }
+    if (!Array.isArray(value)) return [];
+    return value.filter(
+        (one): one is [string, string] =>
+            Array.isArray(one) && typeof one[0] === 'string' && typeof one[1] === 'string',
+    );
+}
+
+/** Of contact data, only the name of the field is for the pages. */
+const withoutContacts = (row: Row): Row =>
+    row.hidden ? { ...row, text: '', extra: '', url: '', attachments: '[]' } : row;
+
 export class ArchiveService {
     constructor(
         private readonly catalog: Catalog,
@@ -54,14 +73,14 @@ export class ArchiveService {
                     .all()
                     .map(({ section, entries, old }) => [section, { entries, old }]),
             );
-            const files: Record<string, number> = {};
+            const files = new Map<string, number>();
             const unread: string[] = [];
             for (const { name, state } of db
                 .query<{ name: string; state: string }, []>(
                     'SELECT name, state FROM coverage ORDER BY name',
                 )
                 .all()) {
-                files[state] = (files[state] ?? 0) + 1;
+                files.set(state, (files.get(state) ?? 0) + 1);
                 if (state === 'unknown' || state === 'damaged') unread.push(name);
             }
             return {
@@ -69,7 +88,7 @@ export class ArchiveService {
                     const found = counts.get(id);
                     return found ? [{ id, ...found }] : [];
                 }),
-                files,
+                files: Object.fromEntries(files),
                 unread,
             };
         });
@@ -85,7 +104,8 @@ export class ArchiveService {
                      FROM entries WHERE section = ?
                      ORDER BY ts DESC, position, id`,
                 )
-                .all(section),
+                .all(section)
+                .map(withoutContacts),
         );
     }
 
@@ -128,7 +148,6 @@ export class ArchiveService {
     }
 
     async #shape(row: Row): Promise<ArchiveEntry> {
-        const attachments = JSON.parse(row.attachments) as [string, string][];
         const known = row.person_id !== null && (await this.people.has(row.person_id));
         return {
             id: row.id,
@@ -138,8 +157,11 @@ export class ArchiveService {
             album: row.album,
             link: webPage(row.url),
             person: known ? row.person_id : null,
-            date: row.ts ? this.clock.date(row.ts) : null,
-            attachments: attachments.map(([title, url]) => ({ title, link: webPage(url) })),
+            date: this.clock.dateOrNull(row.ts),
+            attachments: pairs(row.attachments).map(([title, url]) => ({
+                title,
+                link: webPage(url),
+            })),
             current: row.current === 1,
             hidden: row.hidden === 1,
         };

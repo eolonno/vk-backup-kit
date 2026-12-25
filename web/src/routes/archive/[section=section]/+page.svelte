@@ -18,8 +18,8 @@
         `/archive/${section}${query({ q: text, group, old: old ? 1 : null, page: page > 1 ? page : null })}`;
 
     /** Albums have a title, the others a word of VK. */
-    const groupTitle = (group: { id: string; title: string }) =>
-        group.title === group.id ? (t.archive.groups[group.id] ?? group.id) : group.title;
+    const groupTitle = ({ id, title }: { id: string; title: string }) =>
+        title === id && Object.hasOwn(t.archive.groups, id) ? t.archive.groups[id] : title;
 
     function heading(entry: ArchiveEntry): string {
         if (entry.title) return entry.title;
@@ -55,7 +55,10 @@
     pages={list.pages}
 >
     {#if list.groups.length > 1}
-        <nav aria-label={t.archive.kinds} class="-mx-2 flex flex-wrap pt-2">
+        <nav
+            aria-label={t.archive.kinds}
+            class="-mx-2 mt-2 flex max-h-48 scrollbar-slim flex-wrap overflow-y-auto"
+        >
             <a
                 href={address(text)}
                 aria-current={filter.group === undefined ? 'page' : undefined}

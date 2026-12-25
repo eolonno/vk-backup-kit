@@ -24,6 +24,8 @@ for (const [address, name, link, expected] of [
         await page.waitForTimeout(500); // longer than a search waits
         await expect(page).toHaveURL(expected);
         await expect(page.getByRole('searchbox', { name })).toHaveValue('alice');
+        // Only another page of the list takes the focus.
+        await expect(page.getByTestId('list')).not.toBeFocused();
     });
 }
 
@@ -73,6 +75,64 @@ test('typing while a filter loads keeps both', async ({ page }) => {
     await expect(page.getByTestId('entries').getByRole('listitem')).toHaveCount(1);
 });
 
+test.describe('with slow answers', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.route(/__data\.json/, async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            await route.continue().catch(() => {}); // a newer search cancelled it
+        });
+    });
+
+    test('typing on a later page keeps the focus and every letter', async ({ page }) => {
+        await page.goto('/archive/likes?page=2');
+        const field = page.getByRole('searchbox', { name: 'Search in this section' });
+        await field.pressSequentially('photo1_12', { delay: 280 });
+        await expect(page).toHaveURL('/archive/likes?q=photo1_12');
+        await expect(field).toHaveValue('photo1_12');
+        await expect(field).toBeFocused();
+    });
+
+    test('a filter clicked between two searches keeps both', async ({ page }) => {
+        await page.goto('/archive/likes');
+        const field = page.getByRole('searchbox', { name: 'Search in this section' });
+        await field.fill('photo1');
+        await page.waitForTimeout(300); // the first search is on its way
+        await field.fill('photo1_10'); // the second one waits
+        await page.locator('main').getByRole('link', { name: /Posts/ }).click();
+        await expect(page).toHaveURL('/archive/likes?q=photo1_10&group=post');
+        await page.waitForTimeout(1000);
+        await expect(page).toHaveURL('/archive/likes?q=photo1_10&group=post');
+        await expect(field).toHaveValue('photo1_10');
+    });
+});
+
+test('an older search that ends first leaves the newer one alone', async ({ page }) => {
+    let answers = 0;
+    await page.route(/__data\.json/, async (route) => {
+        const wait = [400, 1200][answers++] ?? 0;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        await route.continue().catch(() => {}); // a newer search cancelled it
+    });
+    await page.goto('/archive/likes?page=2');
+    const field = page.getByRole('searchbox', { name: 'Search in this section' });
+    await field.fill('photo1');
+    await expect.poll(() => answers).toBe(1);
+    await field.fill('photo1_12');
+    await expect.poll(() => answers).toBe(2);
+    await expect(page).toHaveURL('/archive/likes?q=photo1_12');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('photo1_12');
+});
+
+test('"Next" right after typing begins with the new search', async ({ page }) => {
+    await page.goto('/archive/likes');
+    const field = page.getByRole('searchbox', { name: 'Search in this section' });
+    await field.fill('photo1_1');
+    await page.getByRole('link', { name: 'Next' }).click();
+    await expect(page).toHaveURL('/archive/likes?q=photo1_1');
+    await expect(field).toHaveValue('photo1_1');
+});
+
 test.describe('without JavaScript', () => {
     test.use({ javaScriptEnabled: false });
 
@@ -87,6 +147,16 @@ test.describe('without JavaScript', () => {
         await page.keyboard.press('Enter');
         await expect(page).toHaveURL('/people?q=alice&kind=friends');
     });
+});
+
+test('a section with nothing but old entries opens with them', async ({ page }) => {
+    await page.goto('/archive');
+    await page
+        .getByTestId('sections')
+        .getByRole('link', { name: /Stories/ })
+        .click();
+    await expect(page).toHaveURL('/archive/stories?old=1');
+    await expect(page.getByTestId('entries').getByRole('listitem')).toHaveCount(1);
 });
 
 test('large text does not push the theme buttons away', async ({ page }) => {
