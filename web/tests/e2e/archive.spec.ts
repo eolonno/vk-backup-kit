@@ -93,6 +93,24 @@ test('a picture opens beside the list, under a name of its own', async ({ page }
     await expect(page).toHaveURL(/\/archive\/gifts$/);
 });
 
+test('the box of a picture is white only behind the picture', async ({ page }) => {
+    let answer = () => {};
+    const wait = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(/\/thumb/, async (route) => {
+        await wait;
+        await route.continue();
+    });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/archive/gifts');
+    const picture = page.getByRole('link', { name: 'Open the picture' });
+    const image = picture.locator('img');
+    await expect(image).toHaveCSS('opacity', '0');
+    await expect(picture).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    answer();
+    await expect(image).toHaveCSS('opacity', '1');
+    await expect(image).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
 test('large text fits next to a picture on a small screen', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto('/archive/gifts');

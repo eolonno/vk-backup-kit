@@ -118,7 +118,7 @@
                                     .filter(Boolean)
                                     .join(', '),
                             )}
-                            class="relative size-[80px] shrink-0 overflow-hidden rounded-lg bg-white"
+                            class="relative size-[80px] shrink-0 overflow-hidden rounded-lg [&_img]:bg-white"
                         >
                             <Thumb file={{ sha256: entry.picture, kind: 'photo' }} />
                         </a>
