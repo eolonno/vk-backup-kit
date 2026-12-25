@@ -29,16 +29,17 @@ All notable changes are listed here. The format follows
 - The worker can start `retry` and `verify` at planned times, see `/schedule` in
   [docs/configuration.md](docs/configuration.md#worker). Nothing is planned by default.
 - `worker.socket`: other programs can start and stop imports, downloads and checks in the worker. Off
-  by default. `compose.yaml` turns it on, and the web app has a Backup page for it, which
-  needs a login.
+  by default. `compose.yaml` turns it on, and the web app has a Backup page for it.
 - `--chats` for `plan` and `fetch`: only the chats with these numbers. Jobs of the worker can have them
   too, and `/plan` on its socket says how large a download would be.
 - `/upload` on the socket of the worker puts an archive into the import folder, up to
   `worker.max_upload_mb`. In `compose.yaml` the worker can now write to that folder. The Backup page
   has a button for it.
 - Commands end cleanly on SIGTERM, and a run that was killed is no longer listed as running.
-- A limit on failed logins, in the web app and in `vkbackup serve`: after ten different wrong ones, an
-  address has to wait for a minute.
+- The web app and `vkbackup serve` have no login. They are for private networks only, and refuse
+  requests from other websites and under unknown host names. If `VKBACKUP_VIEWER_USER`,
+  `VKBACKUP_VIEWER_PASSWORD` or `viewer.basic_auth_*` of an earlier build is still set, they do not
+  start and say so.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
   [docs/web.md](docs/web.md). Without a catalog it shows a setup page that follows the import.
 

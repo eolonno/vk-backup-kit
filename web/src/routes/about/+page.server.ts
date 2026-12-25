@@ -11,7 +11,7 @@ interface Run {
 }
 
 export const load: PageServerLoad = async () => {
-    const { catalog, clock, config, media, storage } = await getApp();
+    const { catalog, clock, media, storage } = await getApp();
     const file = statSync(catalog.path);
     const changed = Math.floor(file.mtimeMs / 1000);
     const runs = catalog.db
@@ -39,7 +39,6 @@ export const load: PageServerLoad = async () => {
         },
         storage: storage.label,
         cache: media.thumbs.usage,
-        login: config.login !== null,
         runs,
     };
 };

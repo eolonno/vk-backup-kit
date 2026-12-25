@@ -1,7 +1,7 @@
 /**
  * Whether a request that changes something was sent by a page of this site.
  *
- * Browsers add the saved login to requests from other websites too, so the login is not enough.
+ * Any website can make the browser of a visitor send requests to a private network.
  */
 export function sameOrigin(headers: Headers): boolean {
     // Browsers send this over HTTPS and on localhost only. It is also right behind a proxy.

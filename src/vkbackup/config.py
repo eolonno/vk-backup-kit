@@ -121,8 +121,6 @@ class ViewerConfig:
     prefer_enriched: bool = True
     timezone: str = ""
     allowed_hosts: tuple[str, ...] = ()
-    basic_auth_user: str = ""
-    basic_auth_password: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +258,13 @@ def _convert(tp: Any, value: Any, where: str, base: Path) -> Any:
     return value
 
 
+LOGIN_REMOVED = "the login was removed; delete this setting, and keep the site in a private network"
+_REMOVED = {
+    "viewer.basic_auth_user": LOGIN_REMOVED,
+    "viewer.basic_auth_password": LOGIN_REMOVED,
+}
+
+
 def _build(cls: type[T], data: Any, where: str, base: Path) -> T:
     _expect(isinstance(data, dict), where or "config", "a table", data)
     hints = get_type_hints(cls)
@@ -267,6 +272,8 @@ def _build(cls: type[T], data: Any, where: str, base: Path) -> T:
     kwargs: dict[str, Any] = {}
     for key, value in data.items():
         path = f"{where}.{key}" if where else key
+        if path in _REMOVED:
+            raise ConfigError(f"{path}: {_REMOVED[path]}")
         if key not in known:
             close = difflib.get_close_matches(key, known, n=1)
             hint = f"; did you mean {close[0]!r}?" if close else ""
@@ -417,8 +424,6 @@ ENV_KEYS = {
     "VKBACKUP_VIEWER_PREFER_ENRICHED": ("viewer", "prefer_enriched"),
     "VKBACKUP_VIEWER_TIMEZONE": ("viewer", "timezone"),
     "VKBACKUP_VIEWER_ALLOWED_HOSTS": ("viewer", "allowed_hosts"),
-    "VKBACKUP_VIEWER_USER": ("viewer", "basic_auth_user"),
-    "VKBACKUP_VIEWER_PASSWORD": ("viewer", "basic_auth_password"),
 }
 
 

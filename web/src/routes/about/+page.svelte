@@ -44,7 +44,6 @@
                     ),
                 ],
                 [t.about.timezone, zoneName(data.info.timezone)],
-                [t.about.login, data.login ? t.about.loginOn : t.about.loginOff],
             ])}
             <p class="mt-3 text-sm text-muted-foreground">{t.about.privacy}</p>
         </Section>

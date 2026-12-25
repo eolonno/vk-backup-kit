@@ -247,8 +247,8 @@ export interface BackupSchedule {
 }
 
 export interface BackupInfo {
-    /** Whether jobs can be started here. Without a login nobody can. */
-    access: 'ready' | 'no_worker' | 'no_login';
+    /** Whether jobs can be started here. */
+    access: 'ready' | 'no_worker';
     /** Null unless `access` is `ready`. */
     status: BackupStatus | null;
 }

@@ -3,7 +3,6 @@ import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks'
 import { getApp } from '#lib/server/app.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { problem } from '#lib/server/http/api.ts';
-import { LoginGuard } from '#lib/server/http/auth.ts';
 import { hostAllowed } from '#lib/server/http/host.ts';
 import { sameOrigin } from '#lib/server/http/origin.ts';
 import { log } from '#lib/server/log/index.ts';
@@ -35,7 +34,7 @@ const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 const SCHEDULE = '/api/v1/backup/schedule';
 const COMPRESSIBLE = /^(?:text\/html|application\/json|text\/plain)/;
 
-/** The only addresses that take a POST. They need a login. */
+/** The only addresses that take a POST, and only from pages of this site. */
 const CHANGING = new Set([
     '/api/v1/backup/jobs',
     '/api/v1/backup/plan',
@@ -67,8 +66,9 @@ export const handle: Handle = async ({ event, resolve }) => {
         );
     else
         response =
-            (await loginProblem(event)) ??
-            (changes ? await changeProblem(event) : null) ??
+            (changes && !sameOrigin(event.request.headers)
+                ? problem(403, 'the request comes from another website', event)
+                : null) ??
             (await notReady(event)) ??
             (await compress(event.request, await resolve(event)));
 
@@ -88,54 +88,11 @@ export const handle: Handle = async ({ event, resolve }) => {
     return response;
 };
 
-/** With a login, a foreign name gets nothing: the browser keeps the password per name. */
+/** Otherwise another website could read and start everything through the browser of a visitor. */
 async function knownHost(event: Parameters<Handle>[0]['event']): Promise<boolean> {
     if (event.route.id === '/healthz') return true;
-    const { login, allowedHosts } = (await getApp()).config;
-    return !!login || hostAllowed(event.request.headers.get('Host'), allowedHosts);
-}
-
-const guard = new LoginGuard();
-
-let warned = false;
-
-/** Visitors without a known address share one limit. An error here would lock everybody out. */
-function clientAddress(event: Parameters<Handle>[0]['event']): string {
-    try {
-        return event.getClientAddress() ?? '';
-    } catch {
-        if (!warned) log.warn('no address of the visitor; check ADDRESS_HEADER and the proxy');
-        warned = true;
-        return '';
-    }
-}
-
-/** Runs after the check of the login. */
-async function changeProblem(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
-    if (!(await getApp()).config.login)
-        return problem(403, 'set VKBACKUP_VIEWER_USER and VKBACKUP_VIEWER_PASSWORD first', event);
-    if (!sameOrigin(event.request.headers))
-        return problem(403, 'the request comes from another website', event);
-    return null;
-}
-
-async function loginProblem(event: Parameters<Handle>[0]['event']): Promise<Response | null> {
-    if (event.route.id === '/healthz') return null;
-    const { login } = (await getApp()).config;
-    if (!login) return null;
-    const header = event.request.headers.get('Authorization');
-    const result = guard.check(clientAddress(event), header, login);
-    if (result === 'ok') return null;
-    if (result === 'wrong') {
-        // The Backup page asks every few seconds. Each answer with this header would open the login
-        // window of the browser again, so the page shows a button instead.
-        const quiet = event.request.headers.has('X-No-Login-Window');
-        const ask = { 'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"' };
-        return problem(401, 'login required', event, quiet ? {} : ask);
-    }
-    return problem(429, 'too many failed logins; try again later', event, {
-        'Retry-After': String(result.retryAfter),
-    });
+    const { allowedHosts } = (await getApp()).config;
+    return hostAllowed(event.request.headers.get('Host'), allowedHosts);
 }
 
 /** Without a catalog, pages lead to the setup page and the API says why it has nothing. */
