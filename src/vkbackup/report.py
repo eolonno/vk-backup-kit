@@ -10,10 +10,11 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from vkbackup.catalog import Catalog
-from vkbackup.config import ScopeConfig
+from vkbackup.config import Config, ScopeConfig
 from vkbackup.models import AttachmentRef, Status
-from vkbackup.resolvers import Registry
+from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.storage import public_name
+from vkbackup.throttle import Policy, PoliteClient
 from vkbackup.util import human_bytes, human_duration
 
 
@@ -74,6 +75,17 @@ def status_text(catalog: Catalog, scope: ScopeConfig, backend: str, enriched: st
             (r["run_id"], r["command"], r["started_at"], _shorten(r["status"], 60)) for r in runs
         ])]  # fmt: skip
     return "\n".join(lines)
+
+
+def estimate(
+    cfg: Config, catalog: Catalog, retry: bool, kinds: Sequence[str], chats: Sequence[int]
+) -> dict[str, int]:
+    """Files that `fetch` would ask for without a session, and the least seconds for it."""
+    registry = Registry(ResolverContext(cfg, PoliteClient(Policy.anonymous(cfg.fetch)), None))
+    queue = catalog.queue(cfg.scope, retry_failed=retry, kinds=kinds, chats=chats)
+    files = sum(registry.find(ref) is not None for ref in queue)
+    pace = cfg.fetch.interval_s + cfg.fetch.jitter_s / 2
+    return {"files": files, "seconds": round(files * pace)}
 
 
 def plan_text(

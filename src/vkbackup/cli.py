@@ -249,8 +249,9 @@ def cmd_index(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 
 def _queue(cfg: Config, catalog: Catalog, args: argparse.Namespace) -> list[AttachmentRef]:
     return catalog.queue(
-        cfg.scope, session=args.session, retry_failed=args.retry_failed, kinds=args.kinds
-    )
+        cfg.scope, session=args.session, retry_failed=args.retry_failed, kinds=args.kinds,
+        chats=args.chats,
+    )  # fmt: skip
 
 
 def cmd_plan(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
@@ -310,7 +311,10 @@ def cmd_fetch(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
             requests = sum(h["requests"] for h in http.values())
             remaining: int | None = None
             try:
-                remaining = len(catalog.queue(cfg.scope, session=args.session, kinds=args.kinds))
+                left_over = catalog.queue(
+                    cfg.scope, session=args.session, kinds=args.kinds, chats=args.chats
+                )
+                remaining = len(left_over)
             except sqlite3.Error as exc:  # must not hide how the run ended
                 log.error("%s", explain(cfg, exc))
             metrics.update(
@@ -331,7 +335,7 @@ def cmd_fetch(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 
     params = {
         "limit": args.limit, "max_minutes": args.max_minutes, "session": args.session,
-        "retry_failed": args.retry_failed, "kinds": args.kinds,
+        "retry_failed": args.retry_failed, "kinds": args.kinds, "chats": args.chats,
     }  # fmt: skip
     return _tracked(cfg, run_id, "fetch", params, work)
 
@@ -493,6 +497,13 @@ def _kinds(text: str) -> list[str]:
     return kinds
 
 
+def _chats(text: str) -> list[int]:
+    try:
+        return [int(number) for number in text.split(",") if number.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of chat numbers") from None
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> Any:
         self.print_usage(sys.stderr)
@@ -531,6 +542,9 @@ def build_parser() -> argparse.ArgumentParser:
         )
         command.add_argument("--kinds", type=_kinds, default=[], metavar="A,B",
                              help=f"only these types: {', '.join(CATEGORIES)}")  # fmt: skip
+        command.add_argument("--chats", type=_chats, default=[], metavar="N,N",
+                             help="only the chats with these numbers, see `report --format csv`;"
+                             " write --chats=-5 if the first one is negative")  # fmt: skip
 
     init = add("init", cmd_init, "write a commented example config")
     init.add_argument("--force", action="store_true", help="replace an existing file")

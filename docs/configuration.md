@@ -260,11 +260,14 @@ job deletes files. Only one job runs at a time, and a stopped one keeps what is 
 ```sh
 curl --unix-socket worker.sock http://worker/status
 curl --unix-socket worker.sock http://worker/runs
+curl --unix-socket worker.sock http://worker/plan --json '{"action": "fetch", "kinds": ["photo"]}'
 curl --unix-socket worker.sock http://worker/jobs --json '{"action": "fetch", "kinds": ["photo"]}'
 curl --unix-socket worker.sock http://worker/stop -X POST
 ```
 
-`kinds` is possible for `fetch` and `retry`, with the names that `vkbackup fetch --help` lists. If a job
+`kinds` and `chats` are possible for `fetch` and `retry`: the names that `vkbackup fetch --help` lists,
+and the numbers of up to 2000 chats. They only narrow what `[scope]` allows. `/plan` answers with the
+number of `files` and the least `seconds` for them, and asks VK for nothing. If a job
 is not possible now, the answer has status 409 and one of these errors: `busy`, `no_catalog`,
 `import_unfinished` (run `import` first; if the archive is damaged, add a good one) or `no_job`. After
 you stop an import, the archives that are in the folder at that moment wait until the next `import` job

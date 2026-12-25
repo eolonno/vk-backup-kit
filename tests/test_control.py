@@ -170,6 +170,13 @@ def test_commands_are_built_from_fixed_parts(control):
         {"action": "fetch", "kinds": ["--session"]},
         {"action": "fetch", "kinds": [["photo"]]},
         {"action": "verify", "kinds": ["photo"]},
+        {"action": "verify", "chats": [1]},
+        {"action": "fetch", "chats": 1},
+        {"action": "fetch", "chats": ["1"]},
+        {"action": "fetch", "chats": [True]},
+        {"action": "fetch", "chats": [1.0]},
+        {"action": "fetch", "chats": [2**63]},
+        {"action": "fetch", "chats": [1] * 2001},
     ],
 )
 def test_anything_else_is_refused(control, body):
@@ -184,7 +191,7 @@ def test_anything_else_is_refused(control, body):
 
 def test_a_request_that_is_too_large_is_refused(control):
     with control:
-        body = b'{"action": "import"}' + b" " * 10_000  # correct, except for its size
+        body = b'{"action": "import"}' + b" " * 40_000  # correct, except for its size
         assert control.call("POST", "/jobs", body) == (413, {"error": "too_large"})
         assert control.status()["last_job"] is None
 
@@ -438,7 +445,7 @@ def test_import_without_a_new_archive_after_a_restart(control):
     with control:
         control.imported()
     worker = Worker(control.worker.cfg, control.worker.config_path)
-    worker.submit("import", [])
+    worker.submit("import", [], [])
     worker.tick()
     assert worker.status()["last_job"]["result"] == "nothing"
 
@@ -484,7 +491,7 @@ def test_after_a_stop_only_new_archives_are_imported(control):
             time.sleep(0.02)
         control.until(lambda: control.status()["error"] == "archive")
         with control.worker._lock:  # stopped before it begins
-            control.worker.submit("import", [])
+            control.worker.submit("import", [], [])
             control.worker.stop_job()
         control.until(lambda: control.status()["error"] == "stopped")
         control.box.commands.clear()
@@ -699,3 +706,64 @@ def test_a_file_that_disappears_hides_no_other(control, monkeypatch):
 
     monkeypatch.setattr(worker_module, "fingerprint", fingerprint)
     assert [path.name for path, _archive in control.worker._archives()] == ["here.zip"]
+
+
+def test_only_the_chosen_chats_are_downloaded(control):
+    with control:
+        control.imported()
+        control.box.commands.clear()
+        assert control.job(action="fetch", chats=[-5, 7])["result"] == "done"
+        assert not control.requests.exists()  # there are no such chats
+        control.job(action="retry", kinds=["photo"], chats=[7])
+    assert control.box.commands[:2] == [
+        ["fetch", "--chats=-5,7"],
+        ["fetch", "--retry-failed", "--kinds=photo", "--chats=7"],
+    ]
+
+
+def test_a_plan_says_what_a_download_would_do(control):
+    def plan(**body: object) -> dict:
+        status, answer = control.call("POST", "/plan", body)
+        assert status == 200, answer
+        return answer
+
+    with control:
+        assert control.call("POST", "/plan", {"action": "fetch"}) == (409, {"error": "no_catalog"})
+        control.imported()
+        everything = plan(action="fetch")
+        assert everything == {"files": 4, "seconds": 0}  # the tests have no pauses
+        assert plan(action="fetch", kinds=["voice"])["files"] == 1
+        assert plan(action="fetch", chats=[7]) == {"files": 0, "seconds": 0}
+        peers = [peer for (peer,) in control.box.project.sql("SELECT peer_id FROM conversations")]
+        each = [plan(action="fetch", chats=[peer])["files"] for peer in peers]
+        assert sum(each) == 4 and max(each) <= 4
+        assert plan(action="fetch", chats=peers) == everything
+        assert not control.requests.exists()  # a plan asks nobody
+        assert control.status()["last_job"] is None
+        control.job(action="fetch")
+        assert plan(action="fetch")["files"] == 0
+
+
+@pytest.mark.parametrize("body", [{}, {"action": "verify"}, {"action": "fetch", "chats": ["x"]}])
+def test_a_wrong_plan_is_refused(control, body):
+    with control:
+        control.imported()
+        assert control.call("POST", "/plan", body) == (400, {"error": "bad_request"})
+
+
+def test_the_plan_of_a_retry_counts_failed_files(control):
+    with control:
+        control.imported()
+        control.job(action="fetch")
+        assert control.box.project.statuses()["not_a_file"] == 1  # the voice message is no audio
+        assert control.call("POST", "/plan", {"action": "fetch"})[1]["files"] == 0
+        assert control.call("POST", "/plan", {"action": "retry"})[1]["files"] == 1
+
+
+def test_no_plan_during_a_half_import(control):
+    with control:
+        control.imported()
+        control.worker._unfinished = True
+        answer = control.call("POST", "/plan", {"action": "fetch"})
+        control.worker._unfinished = False
+    assert answer == (409, {"error": "import_unfinished"})
