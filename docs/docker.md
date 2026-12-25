@@ -24,8 +24,8 @@ images are not available, Docker builds them, which takes a few minutes.
 
 ## Download the media
 
-The import reads the archive, which has only links to photos, voice messages and files. The worker never
-contacts VK by itself. To download them, set a login in `.env`, run `docker compose up -d` again, and use
+The import reads the archive, which has only links to photos, voice messages and files. The worker
+contacts VK only for jobs that you start or plan. To download them, set a login in `.env`, run `docker compose up -d` again, and use
 the Backup page of the site. Or use the terminal:
 
 ```bash

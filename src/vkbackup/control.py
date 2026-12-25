@@ -8,6 +8,8 @@ parameters, never a command line, and answers have no names, paths or links.
     POST /plan     {"action": "fetch", "kinds": ["photo"], "chats": [1]}: files and seconds
     POST /jobs     the same fields; begins the job
     POST /stop     ends the running job; what is done so far is kept. {"id": 1} ends only that one
+    GET  /schedule jobs that begin by themselves, and when they do next
+    POST /schedule {"retry": {"every": "week", "on": 1, "time": "03:00"}} replaces them; {} is none
     POST /upload   an archive (application/zip), for the import folder
 """
 
@@ -48,6 +50,8 @@ class Jobs(Protocol):
     def submit(self, action: str, kinds: list[str], chats: list[int]) -> None: ...
     def plan(self, action: str, kinds: list[str], chats: list[int]) -> dict[str, int]: ...
     def stop_job(self, number: int | None = None) -> None: ...
+    def schedule(self) -> dict[str, Any]: ...
+    def set_schedule(self, data: object) -> None: ...
     def upload_limit(self) -> int: ...
     def upload(self, body: upload.Body) -> None: ...
 
@@ -110,6 +114,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._answer(200, self.server.jobs.status())
         elif self.path == "/runs":
             self._answer(200, {"runs": self.server.jobs.runs()})
+        elif self.path == "/schedule":
+            self._answer(200, self.server.jobs.schedule())
         else:
             self._answer(404, {"error": "not_found"})
 
@@ -156,7 +162,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         size = self._length(9)
         body = self.rfile.read(min(size, 64 << 10)) if size > 0 else b""
-        if self.path not in ("/jobs", "/plan", "/stop"):
+        if self.path not in ("/jobs", "/plan", "/schedule", "/stop"):
             self._answer(404, {"error": "not_found"})
             return
         if size < 0 and len(self.headers.get_all("Content-Length", [])) > 1:
@@ -176,6 +182,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif self.headers.get_content_type() != "application/json":
                 self._answer(415, {"error": "not_json"})
                 return
+            elif self.path == "/schedule":
+                self.server.jobs.set_schedule(json.loads(body))
             elif self.path == "/jobs":
                 self.server.jobs.submit(*parse_job(body))
             else:

@@ -8,7 +8,8 @@ Only an archive that is damaged or does not belong here is given up. Every other
 storage that is offline, is tried again with growing pauses.
 
 With `worker.socket`, the web app can start and stop jobs, see `control.py`. Only the jobs `fetch`
-and `retry` make requests to VK, and never with a VK session. By itself the worker makes none.
+and `retry` make requests to VK, and never with a VK session. The worker starts none of them by
+itself, unless the user sets a schedule, see `schedule.py`.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, closing, nullcontext, suppress
+from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +42,7 @@ from vkbackup.logs import log_event
 from vkbackup.progress import progress_path
 from vkbackup.publish import IMPORT_RUNNING, is_uploaded
 from vkbackup.report import estimate
+from vkbackup.schedule import ACTIONS, Rule, last_due, next_due, parse_schedule
 from vkbackup.storage import RcloneBackend, create_backends
 from vkbackup.upload import Body, Uploads
 from vkbackup.util import StopFlag, now_iso, write_json_atomic
@@ -55,6 +59,8 @@ _CHECK_S = 300.0  # a command by hand can begin and die between two looks
 _STAT_TIMEOUT_S = 30.0  # `docker stop` must not wait for a server that hangs
 
 _JOB_WAIT_S = 0.5  # how soon a job begins
+_SCHEDULE_S = 60.0  # how late a planned job may begin
+_CLOCK_S = 86400  # a saved time that is further ahead comes from a wrong clock
 
 Outcome = tuple[str, str]  # state and error for the status file
 
@@ -116,6 +122,7 @@ class Worker:
         self.config_path = config_path
         self.catalog = cfg.state.dir / "catalog.sqlite"
         self.clock = clock
+        self.wall = time.time  # for the schedule
         self.stop = stop or StopFlag()
         self._memory_path = cfg.state.dir / "worker.json"
         self._memory = self._read_memory()
@@ -141,6 +148,7 @@ class Worker:
             self._job_number = max(self._job_number, last)
         self._job_begun = False
         self._planning = threading.Lock()
+        self._schedule_changed = False
         self._uploads = Uploads()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
         self._imports = 0
@@ -183,7 +191,7 @@ class Worker:
                     self._end_job("failed")
                     self._write_status("failed", "worker")
                     self._rest(_RETRY_S)
-                self._rest(self.cfg.worker.poll_s)
+                self._rest(self._pause_between_looks())
         self._uploads.close()
         log_event(log, "worker_stopped", "worker stopped")
 
@@ -201,12 +209,13 @@ class Worker:
         """Wait, but not if there is a new job or a stop."""
         end = time.monotonic() + seconds
         while (left := end - time.monotonic()) > 0:
-            new = self._job and not self._job_begun
+            new = self._schedule_changed or (self._job and not self._job_begun)
             if new or self._stop_job.is_set() or self.stop.wait(min(left, _JOB_WAIT_S)):
                 return
 
     def tick(self) -> None:
         """One look at everything. Returns when there is nothing left to do."""
+        self._schedule_changed = False
         self._reload()
         if is_locked(self.cfg.state.dir):  # somebody runs a command by hand
             self._checked = False  # it may change or publish the catalog
@@ -214,6 +223,7 @@ class Worker:
             if self._stop_job.is_set():  # an import that waited for its archive
                 self._end_job("stopped")
             return
+        self._start_planned()
         if (job := self._begin_job()) and not self._do_job(job):
             self._write_status("copying")
             return
@@ -318,6 +328,95 @@ class Worker:
                 self._stop_job.set()
             else:
                 self._end_job("stopped")
+
+    # -- jobs at planned times ----------------------------------------------------------
+
+    def _rules(self) -> dict[str, Rule]:
+        try:
+            return parse_schedule(self._memory.get("schedule", {}))
+        except ValueError:
+            return {}  # better no job than one at a wrong time
+
+    def _used_times(self) -> dict[str, int]:
+        """Until when the planned times of each job are done with."""
+        used = self._memory.get("planned")
+        if not isinstance(used, dict):
+            return {}
+        return {action: at for action, at in used.items() if type(at) is int}
+
+    def _save_schedule(self, **values: Any) -> None:
+        """Unlike `_remember`, nothing changes if it cannot be saved. Needs `_memory_lock`."""
+        write_json_atomic(self._memory_path, {**self._memory, **values})
+        self._memory.update(values)
+
+    def schedule(self) -> dict[str, Any]:
+        cfg, now, rules = self.cfg, self.wall(), self._rules()
+        due = {action: next_due(rule, now, cfg.viewer_tz) for action, rule in rules.items()}
+        return {
+            "schedule": {action: asdict(rule) for action, rule in rules.items()},
+            "next": {
+                action: datetime.fromtimestamp(at, cfg.viewer_tz).isoformat()
+                for action, at in due.items()
+            },
+            "timezone": cfg.viewer.timezone or cfg.export.timezone,
+        }
+
+    def set_schedule(self, data: object) -> None:
+        """Replace all rules. ValueError if they are wrong."""
+        rules = parse_schedule(data)
+        with self._memory_lock:
+            before, used = self._rules(), self._used_times()
+            now = int(self.wall())  # a new rule must not run for a time before it was set
+            kept = {
+                action: used.get(action, now) if rule == before.get(action) else now
+                for action, rule in rules.items()
+            }
+            saved = {action: asdict(rule) for action, rule in rules.items()}
+            try:
+                self._save_schedule(schedule=saved, planned=kept)
+            except OSError:
+                raise RefusedError("not_saved") from None
+        self._schedule_changed = True
+        log_event(log, "schedule_changed", f"schedule changed: {', '.join(rules) or 'empty'}")
+
+    def _pause_between_looks(self) -> float:
+        poll = self.cfg.worker.poll_s
+        return min(poll, _SCHEDULE_S) if self.cfg.worker.socket and self._rules() else poll
+
+    def _start_planned(self) -> None:
+        """Begin the job whose time has come. Several missed times count as one."""
+        if self.cfg.worker.socket is None:  # then nobody could turn it off either
+            return
+        # Not before the first look, which finds out whether an import was cut off.
+        ready = self._exists and not self._unfinished and not self._unreadable
+        if self._job or not ready or self._paused("schedule"):
+            return
+        with self._memory_lock:
+            action = self._take_planned()
+        if action:
+            with suppress(RefusedError):  # the user was faster; the next time comes
+                self.submit(action, [], [])
+
+    def _take_planned(self) -> str | None:
+        """The time is used up before the job begins, or a crash would repeat it for ever."""
+        rules, used, now = self._rules(), self._used_times(), self.wall()
+        times = {}
+        for action in rules:
+            at = used.get(action)
+            times[action] = int(now) if at is None or at > now + _CLOCK_S else at
+        due = {action: last_due(rule, now, self.cfg.viewer_tz) for action, rule in rules.items()}
+        ready = [action for action in ACTIONS if action in rules and due[action] > times[action]]
+        first = min(ready, key=due.__getitem__, default=None)
+        if first:
+            times[first] = int(due[first])
+        if times != used:
+            try:
+                self._save_schedule(planned=times)
+            except OSError as exc:
+                log.warning("cannot save the time of a planned job: %s", type(exc).__name__)
+                self._pause("schedule")
+                return None
+        return first
 
     def upload_limit(self) -> int:
         return self.cfg.worker.max_upload_mb * 1_000_000

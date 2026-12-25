@@ -239,7 +239,8 @@ The copy has the same private data as the catalog: messages, names and links.
 
 `vkbackup worker` is a service for containers. It watches a folder and imports every new archive that
 appears there, publishes the catalog, and restores it from the storage if the state folder is empty
-and `publish.upload` is on. It needs `publish.path`. By itself it never makes a request to VK.
+and `publish.upload` is on. It needs `publish.path`. It makes a request to VK
+only for a job that you start or plan.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -264,6 +265,7 @@ curl --unix-socket worker.sock http://worker/runs
 curl --unix-socket worker.sock http://worker/plan --json '{"action": "fetch", "kinds": ["photo"]}'
 curl --unix-socket worker.sock http://worker/jobs --json '{"action": "fetch", "kinds": ["photo"]}'
 curl --unix-socket worker.sock http://worker/stop -X POST
+curl --unix-socket worker.sock http://worker/schedule --json '{"retry": {"every": "week", "on": 1, "time": "03:00"}}'
 curl --unix-socket worker.sock http://worker/upload -T Archive.zip -X POST -H 'Content-Type: application/zip'
 ```
 
@@ -286,6 +288,15 @@ is not possible now, the answer has status 409 and one of these errors: `busy`, 
 `plan_failed` (the log of the worker has the kind of error). After
 you stop an import, the archives that are in the folder at that moment wait until the next `import` job
 or a restart of the worker. Later ones are imported as usual.
+
+`/schedule` plans the jobs `retry` and `verify`. Nothing is planned unless you do it. `every` is `day`,
+`week` with `on` from 1 (Monday) to 7, or `month` with `on` from 1 to 28; `time` is in
+`viewer.timezone`. A request replaces all rules, and `{}` removes them. Without a body (GET) it answers
+with the rules and the `next` times. If a rule cannot be stored, the error is `not_saved`.
+
+A planned job waits until the running one has ended. If the worker was off at that time, or for several
+of them, the job runs once after the start. `retry` downloads from VK everything that is not stored
+yet, with your `[fetch]` limits. The rules are in the state folder and need `worker.socket`.
 
 A damaged archive is reported and left alone until you replace it. Chats that could be read before the
 damaged page are kept, and an older archive only adds to them. An archive with a date in the future is
