@@ -114,6 +114,34 @@ def test_unpacked_folder_works_like_the_zip(archive, tmp_path):
         assert infer_timezone(export) is None
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads all")
+@pytest.mark.parametrize("name", ["messages", "messages/2002", "photos"])
+def test_a_folder_without_permission_is_not_left_out(archive, tmp_path, name):
+    folder = tmp_path / "unpacked"
+    zipfile.ZipFile(archive).extractall(folder)
+    closed = folder / name
+    closed.mkdir(parents=True, exist_ok=True)
+    closed.chmod(0)
+    try:
+        with (
+            open_export(folder) as source,
+            pytest.raises(ExportError, match="a folder of the export cannot be read") as error,
+        ):
+            VkExport(source, TZ)
+    finally:
+        closed.chmod(0o700)
+    assert not isinstance(error.value, BadExportError)  # it can work the next time
+    assert "2002" not in str(error.value)  # the number of a chat
+
+
+def test_an_unpacked_folder_has_the_same_names_as_the_zip(archive, tmp_path):
+    folder = tmp_path / "unpacked"
+    zipfile.ZipFile(archive).extractall(folder)
+    (folder / "empty").mkdir()
+    with open_export(folder) as unpacked, open_export(archive) as packed:
+        assert sorted(unpacked.names()) == sorted(packed.names())
+
+
 def test_infers_the_timezone(archive):
     with open_export(archive) as source:
         assert infer_timezone(VkExport(source, TZ)) == "UTC+03:00"
