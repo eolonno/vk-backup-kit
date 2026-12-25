@@ -20,10 +20,14 @@
         fixed: Option[];
         find: (text: string, signal: AbortSignal) => T[] | Promise<T[]>;
         onchoose: (value: string) => void;
+        /** The list was closed, but its button is off and cannot take the focus. */
+        onlost?: () => void;
     }
-    let { label, placeholder, none, current, value, fixed, find, onchoose }: Props = $props();
+    let { label, placeholder, none, current, value, fixed, find, onchoose, onlost }: Props =
+        $props();
 
     let open = $state(false);
+    let trigger = $state<HTMLElement | null>(null);
     let text = $state('');
     let found = $state.raw<T[]>([]);
 
@@ -57,6 +61,7 @@
 
 <Popover.Root bind:open>
     <Popover.Trigger
+        bind:ref={trigger}
         aria-label="{label}: {current}"
         class={[
             'flex h-11 max-w-60 items-center gap-1.5 rounded-lg border border-input bg-background px-3 text-sm md:h-9',
@@ -72,6 +77,11 @@
             align="start"
             sideOffset={4}
             collisionPadding={8}
+            onCloseAutoFocus={(event) => {
+                if (!trigger?.matches(':disabled')) return;
+                event.preventDefault();
+                onlost?.();
+            }}
             class="z-40 w-76 overflow-hidden rounded-lg border bg-popover shadow-lg"
         >
             <Command.Root shouldFilter={false} {label}>

@@ -126,7 +126,8 @@
         if (next?.job?.id !== stopping) stopping = null;
         await show(next, problem);
         if (!next) return;
-        const now = `${next.state} ${next.lastJob?.id} ${next.lastJob?.finishedAt}`;
+        const { state, job, lastJob, imports } = next;
+        const now = `${state} ${job?.id} ${lastJob?.id} ${lastJob?.finishedAt} ${imports}`;
         if (doing && doing !== now) dropPlan(); // there may be other files now
         doing = now;
         if (now !== scheduleOf && (await schedule?.load())) scheduleOf = now;
@@ -249,9 +250,14 @@
             .map((chat) => ({ id: chat.id, name: chat.title }));
     }
 
-    function removeChat(id: number) {
+    /** The pressed button is gone, so the focus goes to the one that takes its place. */
+    async function removeChat(id: number, index: number) {
         chats = chats.filter((chat) => chat !== id);
-        chatBox?.focus({ preventScroll: true }); // the pressed button is gone
+        await tick();
+        const buttons = chatBox?.querySelectorAll<HTMLElement>('[data-remove]') ?? [];
+        const next = buttons[Math.min(index, buttons.length - 1)];
+        if (next) next.focus();
+        else chatBox?.focus({ preventScroll: true });
     }
 
     const resting = $derived(!!status && ['idle', 'waiting', 'failed'].includes(status.state));
@@ -440,13 +446,14 @@
                             value={chats.length ? 'some' : ''}
                             fixed={[{ value: '', label: t.backup.allChats }]}
                             find={findChats}
+                            onlost={focusCard}
                             onchoose={(id) => (chats = id ? [...chats, Number(id)] : [])}
                         />
                         {#if chats.length}
                             <div
-                                class="flex max-h-58 w-full scrollbar-slim flex-wrap gap-2 overflow-y-auto"
+                                class="-m-1 flex max-h-58 w-[calc(100%+0.5rem)] scrollbar-slim flex-wrap gap-2 overflow-y-auto p-1"
                             >
-                                {#each data.chats.filter( ({ id }) => chats.includes(id) ) as chat (chat.id)}
+                                {#each data.chats.filter( ({ id }) => chats.includes(id) ) as chat, i (chat.id)}
                                     <span
                                         class="flex h-11 max-w-full items-center gap-1 rounded-lg bg-muted pl-3 text-sm md:h-9"
                                     >
@@ -457,7 +464,8 @@
                                             type="button"
                                             class="grid h-full w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
                                             aria-label={t.backup.remove(chat.title)}
-                                            onclick={() => removeChat(chat.id)}
+                                            data-remove
+                                            onclick={() => removeChat(chat.id, i)}
                                         >
                                             <X class="size-4" />
                                         </button>

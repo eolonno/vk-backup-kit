@@ -1,6 +1,7 @@
 <!-- Sends an archive to the worker, which imports it like one from the import folder. -->
 <script lang="ts">
     import { onDestroy } from 'svelte';
+    import { beforeNavigate } from '$app/navigation';
     import { toast } from 'svelte-sonner';
     import { Button } from '#lib/components/ui/button/index.ts';
     import { percent, t } from '#lib/i18n/index.ts';
@@ -17,9 +18,24 @@
     let input = $state<HTMLInputElement>();
     let box = $state<HTMLElement>();
     let share = $state<number | null>(null);
+    /** Everything has left the browser, so cancelling might come too late. */
+    let sent = $state(false);
     let running: XMLHttpRequest | null = null;
 
     onDestroy(() => running?.abort());
+    beforeNavigate(({ willUnload, cancel }) => {
+        // The browser itself asks before the site is left, see below.
+        if (share !== null && !willUnload && !confirm(t.backup.uploadLeave)) cancel();
+    });
+
+    function focusBox() {
+        box?.focus({ preventScroll: true });
+    }
+
+    function cancelUpload() {
+        focusBox(); // the pressed button goes away
+        running?.abort();
+    }
 
     /** Not `fetch`: only this tells how much has been sent. */
     function send(file: File): Promise<XMLHttpRequest> {
@@ -27,6 +43,10 @@
             const request = new XMLHttpRequest();
             running = request;
             request.upload.onprogress = ({ loaded }) => (share = Math.min(1, loaded / file.size));
+            request.upload.onload = () => {
+                if (box?.contains(document.activeElement)) focusBox(); // Cancel goes away
+                sent = true;
+            };
             request.onload = () => resolve(request);
             request.onerror = () => reject(new Error('network'));
             request.onabort = () => reject(new DOMException('cancelled', 'AbortError'));
@@ -46,11 +66,12 @@
         } catch {
             // A proxy in front of the site answers in its own way.
         }
-        return status === 413 ? t.backup.refused.too_large! : t.backup.uploadFailed;
+        if (status === 413) return t.backup.refused.too_large!;
+        return status < 500 ? t.backup.refusedOther : t.backup.uploadFailed;
     }
 
     async function upload(file: File) {
-        share = 0;
+        [share, sent] = [0, false];
         try {
             const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
             if (String.fromCharCode(...head) !== 'PK\x03\x04') {
@@ -79,7 +100,7 @@
         const file = input?.files?.[0];
         if (input) input.value = ''; // the same file can be chosen again
         if (!file || share !== null) return;
-        box?.focus({ preventScroll: true }); // the pressed button goes away
+        focusBox(); // the pressed button goes away
         void upload(file);
     }
 </script>
@@ -98,7 +119,8 @@
     class="-mx-3 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg px-3 py-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
 >
     <p class="min-w-56 flex-1 text-sm text-muted-foreground">
-        {share === null ? t.backup.uploadHint : t.backup.uploadOpen}
+        {#if share === null}{t.backup.uploadHint}
+        {:else}{sent ? t.backup.uploadChecking : t.backup.uploadOpen}{/if}
     </p>
     <input
         bind:this={input}
@@ -125,14 +147,16 @@
                 <div class="h-full rounded-full bg-primary" style:width={`${share * 100}%`}></div>
             </div>
             <span class="figures text-sm">{percent(share, 1)}</span>
-            <Button
-                variant="outline"
-                class="h-11 md:h-9"
-                aria-label={t.backup.uploadCancel}
-                onclick={() => running?.abort()}
-            >
-                {t.backup.cancel}
-            </Button>
+            {#if !sent}
+                <Button
+                    variant="outline"
+                    class="h-11 md:h-9"
+                    aria-label={t.backup.uploadCancel}
+                    onclick={cancelUpload}
+                >
+                    {t.backup.cancel}
+                </Button>
+            {/if}
         </div>
     {/if}
 </div>

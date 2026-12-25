@@ -27,6 +27,7 @@ const statusSchema = z
                 finished_at: z.string(),
             })
             .nullable(),
+        imports: z.number().nullish(),
     })
     .transform((v): BackupStatus => ({
         version: v.version,
@@ -41,6 +42,7 @@ const statusSchema = z
             result: v.last_job.result,
             finishedAt: v.last_job.finished_at,
         },
+        imports: v.imports ?? null,
     }));
 const runsSchema = z.object({
     runs: z.array(

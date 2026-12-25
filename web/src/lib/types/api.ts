@@ -209,6 +209,8 @@ export interface BackupStatus {
     job: { id: number; action: string } | null;
     /** `done`, `errors`, `paused`, `stopped`, `failed` or `nothing`. */
     lastJob: { id: number; action: string; result: string; finishedAt: string } | null;
+    /** Since the worker started, also those without a job. Null if the worker is older. */
+    imports: number | null;
 }
 
 export interface BackupRun {
