@@ -8,6 +8,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any
+from urllib.parse import urlsplit
 
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config, ScopeConfig
@@ -80,12 +81,26 @@ def status_text(catalog: Catalog, scope: ScopeConfig, backend: str, enriched: st
 def estimate(
     cfg: Config, catalog: Catalog, retry: bool, kinds: Sequence[str], chats: Sequence[int]
 ) -> dict[str, int]:
-    """Files that `fetch` would ask for without a session, and the least seconds for it."""
+    """Files that `fetch` would ask for without a session, and about how long the pauses take.
+
+    `fetch` asks for a link only once, also if it is in many messages. Reads row by row, because
+    this runs in the worker, next to everything else.
+    """
     registry = Registry(ResolverContext(cfg, PoliteClient(Policy.anonymous(cfg.fetch)), None))
-    queue = catalog.queue(cfg.scope, retry_failed=retry, kinds=kinds, chats=chats)
-    files = sum(registry.find(ref) is not None for ref in queue)
+    seen: set[int] = set()
+    hosts: Counter[str] = Counter()
+    for ref in catalog.iter_queue(cfg.scope, retry_failed=retry, kinds=kinds, chats=chats):
+        link = hash(ref.url or ref.att_id)
+        if link in seen or registry.find(ref) is None:
+            continue
+        seen.add(link)
+        if ref.url and catalog.verified_sha_for_url(ref.url):
+            continue
+        hosts[urlsplit(ref.url or "").hostname or ""] += 1
+    files, busiest = hosts.total(), max(hosts.values(), default=0)
     pace = cfg.fetch.interval_s + cfg.fetch.jitter_s / 2
-    return {"files": files, "seconds": round(files * pace)}
+    seconds = max(files * pace, busiest * cfg.fetch.per_host_interval_s)
+    return {"files": files, "seconds": round(seconds)}
 
 
 def plan_text(
@@ -114,7 +129,7 @@ def plan_text(
     lines.append(f"to fetch: {network} items")
     if network:
         pace = human_duration(network * seconds_per_item)
-        lines.append(f"minimum time at the configured pace: {pace}, plus the downloads themselves")
+        lines.append(f"about {pace} at the configured pace, plus the downloads themselves")
     for status, count in sorted(offline.items()):
         lines.append(f"no request needed: {count} x {status}")
     return "\n".join(lines)

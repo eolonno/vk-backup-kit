@@ -8,12 +8,14 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -22,7 +24,7 @@ from tests.conftest import VOICE, A, B, C, jpeg
 from tests.test_worker import Box
 from vkbackup import worker as worker_module
 from vkbackup.config import load_config
-from vkbackup.errors import ConfigError
+from vkbackup.errors import ConfigError, VkBackupError
 from vkbackup.locking import state_lock
 from vkbackup.worker import Worker
 
@@ -172,6 +174,7 @@ def test_commands_are_built_from_fixed_parts(control):
         {"action": "verify", "kinds": ["photo"]},
         {"action": "verify", "chats": [1]},
         {"action": "fetch", "chats": 1},
+        {"action": "fetch", "chats": []},
         {"action": "fetch", "chats": ["1"]},
         {"action": "fetch", "chats": [True]},
         {"action": "fetch", "chats": [1.0]},
@@ -767,3 +770,53 @@ def test_no_plan_during_a_half_import(control):
         answer = control.call("POST", "/plan", {"action": "fetch"})
         control.worker._unfinished = False
     assert answer == (409, {"error": "import_unfinished"})
+
+
+def test_a_plan_during_the_first_import_is_refused(control):
+    with control:
+        control.imported()
+        with closing(sqlite3.connect(control.worker.catalog)) as db, db:
+            db.execute("INSERT INTO meta VALUES('import_running', '1')")
+        assert not control.worker._unfinished  # the worker looks only after the command
+        answer = control.call("POST", "/plan", {"action": "fetch"})
+        with closing(sqlite3.connect(control.worker.catalog)) as db, db:
+            db.execute("DELETE FROM meta WHERE key = 'import_running'")
+    assert answer == (409, {"error": "import_unfinished"})
+
+
+@pytest.mark.parametrize("error", [sqlite3.DatabaseError("x"), VkBackupError("x"), OSError("x")])
+def test_a_plan_that_is_not_possible_has_its_own_error(control, monkeypatch, error):
+    def fail(*_args):
+        raise error
+
+    with control:
+        control.imported()
+        monkeypatch.setattr(worker_module, "estimate", fail)
+        assert control.call("POST", "/plan", {"action": "fetch"}) == (
+            409,
+            {"error": "plan_failed"},
+        )
+
+
+def test_one_plan_at_a_time(control, monkeypatch):
+    running, most = [], []
+
+    def count(*_args):
+        running.append(1)
+        most.append(len(running))
+        time.sleep(0.2)
+        running.pop()
+        return {"files": 0, "seconds": 0}
+
+    with control:
+        control.imported()
+        monkeypatch.setattr(worker_module, "estimate", count)
+        body = {"action": "fetch"}
+        threads = [
+            threading.Thread(target=control.call, args=("POST", "/plan", body)) for _ in range(4)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert most == [1, 1, 1, 1]

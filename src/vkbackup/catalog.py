@@ -479,6 +479,22 @@ class Catalog:
         kinds: Sequence[str] = (),
         chats: Sequence[int] = (),
     ) -> list[AttachmentRef]:
+        """All of ``iter_queue`` at once, for work that changes the catalog meanwhile."""
+        return list(
+            self.iter_queue(
+                scope, session=session, retry_failed=retry_failed, kinds=kinds, chats=chats
+            )
+        )
+
+    def iter_queue(
+        self,
+        scope: ScopeConfig,
+        *,
+        session: bool = False,
+        retry_failed: bool = False,
+        kinds: Sequence[str] = (),
+        chats: Sequence[int] = (),
+    ) -> Iterator[AttachmentRef]:
         """Attachments that still need work, in a safe order.
 
         Known-bad items come last, least-tried first, so that a resumed run neither trips
@@ -502,7 +518,8 @@ class Catalog:
             " COALESCE(r.attempt, 0), m.is_self DESC, a.att_id",
             (*params, *skip),
         )
-        return [AttachmentRef(*r) for r in rows]
+        for row in rows:
+            yield AttachmentRef(*row)
 
     def record(
         self,

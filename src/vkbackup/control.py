@@ -53,6 +53,8 @@ def parse_job(body: bytes) -> tuple[str, list[str], list[int]]:
         raise ValueError("unknown action")
     if not isinstance(kinds, list) or any(kind not in CATEGORIES for kind in kinds):
         raise ValueError("unknown kinds")
+    if "chats" in data and not chats:  # "none" must not become "all"
+        raise ValueError("no chats")
     if not isinstance(chats, list) or len(chats) > _MAX_CHATS:
         raise ValueError("unknown chats")
     if any(type(chat) is not int or abs(chat) >= 2**63 for chat in chats):  # True is an int too

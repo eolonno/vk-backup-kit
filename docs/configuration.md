@@ -266,10 +266,12 @@ curl --unix-socket worker.sock http://worker/stop -X POST
 ```
 
 `kinds` and `chats` are possible for `fetch` and `retry`: the names that `vkbackup fetch --help` lists,
-and the numbers of up to 2000 chats. They only narrow what `[scope]` allows. `/plan` answers with the
-number of `files` and the least `seconds` for them, and asks VK for nothing. If a job
+and the numbers of up to 2000 chats. They only narrow what `[scope]` allows. Leave `chats` out for
+all of them; an empty list is refused. `/plan` answers with the number of `files` to request and about
+how many `seconds` the pauses between them take, and asks VK for nothing. If a job or a plan
 is not possible now, the answer has status 409 and one of these errors: `busy`, `no_catalog`,
-`import_unfinished` (run `import` first; if the archive is damaged, add a good one) or `no_job`. After
+`import_unfinished` (run `import` first; if the archive is damaged, add a good one), `no_job` or
+`plan_failed` (the log of the worker has the kind of error). After
 you stop an import, the archives that are in the folder at that moment wait until the next `import` job
 or a restart of the worker. Later ones are imported as usual.
 
