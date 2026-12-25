@@ -124,7 +124,7 @@ export class PeopleService {
     }
 
     #date(ts: number): string | null {
-        return ts ? this.clock.date(ts) : null;
+        return this.clock.dateOrNull(ts);
     }
 
     /** The most active first. */

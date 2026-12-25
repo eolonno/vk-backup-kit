@@ -78,6 +78,11 @@ test('a community chat without a word from it belongs to the community', async (
     expect([shop.name, shop.chats.length]).toEqual(['Shop', 1]);
 });
 
+test('an impossible date costs only itself', async () => {
+    const service = people([], [entry('friends', 'Ann', { ts: 1e15 })]);
+    expect((await service.profile(ANN)).name).toBe('Ann');
+});
+
 test('who you follow counts as subscribed', async () => {
     expect((await people([], [entry('idols', 'Ann')]).profile(ANN)).subscribed).toBe(true);
 });

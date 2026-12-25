@@ -1,9 +1,10 @@
 # The web app
 
 A site for browsing your backup: chats with their photos, voice messages and videos, a gallery per
-chat, search in all messages, people, the rest of the archive, and statistics. It lives in [`web/`](../web) and runs on
-[Bun](https://bun.sh). The pages only read. Only the Backup page can also start and stop jobs
-of the worker and take a new archive, see [below](#start-backups-from-the-site).
+chat, search in all messages, people, the rest of the archive, and statistics. It lives in
+[`web/`](../web) and runs on [Bun](https://bun.sh). The pages only read. Only the Backup page can
+also start and stop jobs of the worker and take a new archive, see
+[below](#start-backups-from-the-site).
 
 [`vkbackup serve`](viewer.md) is the smaller alternative that needs nothing but Python.
 

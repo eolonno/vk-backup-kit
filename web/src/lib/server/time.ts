@@ -101,6 +101,11 @@ export class Clock {
         return dayToIso(Math.floor((ts + this.offset(ts)) / DAY));
     }
 
+    /** Null without a date, or with one that no calendar has. */
+    dateOrNull(ts: number): string | null {
+        return ts && Math.abs(ts) < 62_000_000_000 ? this.date(ts) : null;
+    }
+
     time(ts: number): string {
         const local = ts + this.offset(ts);
         const minutes = Math.floor((((local % DAY) + DAY) % DAY) / 60);
