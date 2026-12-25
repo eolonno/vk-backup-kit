@@ -374,6 +374,8 @@ test('the filter of an archive section', () => {
         old: true,
         page: 2,
     });
-    for (const wrong of ['page=0', 'page=x', `q=${'a'.repeat(201)}`, `group=${'a'.repeat(201)}`])
+    for (const wrong of ['page=0', 'page=x', `q=${'a'.repeat(201)}`, `group=${'a'.repeat(301)}`])
         expect(() => filter(wrong)).toThrow();
+    // A group is part of a file name, which can have 255 characters.
+    expect(filter(`group=${'a'.repeat(255)}`).group).toHaveLength(255);
 });

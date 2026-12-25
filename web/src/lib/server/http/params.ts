@@ -65,9 +65,9 @@ export function searchFilter(query: Query): SearchFilter {
     };
 }
 
-function short(query: Query, name: string): string {
+function short(query: Query, name: string, longest = 200): string {
     const value = query.get(name) ?? '';
-    if (value.length > 200) throw new BadRequest(`${name}: too long`);
+    if (value.length > longest) throw new BadRequest(`${name}: too long`);
     return value;
 }
 
@@ -93,7 +93,7 @@ export function archiveFilter(query: Query): {
 } {
     return {
         text: short(query, 'q'),
-        group: short(query, 'group') || undefined,
+        group: short(query, 'group', 300) || undefined, // part of a file name
         old: query.get('old') === '1',
         page: pageNumber(query),
     };

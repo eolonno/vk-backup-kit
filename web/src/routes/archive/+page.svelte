@@ -40,7 +40,11 @@
                 <dl class="divide-y text-sm">
                     {#each Object.entries(overview.files) as [state, count] (state)}
                         <div class="flex justify-between gap-4 py-2">
-                            <dt>{t.archive.states[state] ?? state}</dt>
+                            <dt>
+                                {Object.hasOwn(t.archive.states, state)
+                                    ? t.archive.states[state]
+                                    : state}
+                            </dt>
                             <dd class="figures text-muted-foreground">{number(count)}</dd>
                         </div>
                     {/each}
