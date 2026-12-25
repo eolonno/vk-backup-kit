@@ -328,8 +328,8 @@ class Sections:
             titles = self._albums[section] = {}
             try:
                 items = self.export.items(_ALBUM_LISTS[section])
-            except (KeyError, BadExportError):  # the entries matter more than their titles
-                items = []
+            except (KeyError, BadExportError, PermissionError):
+                items = []  # the entries matter more than their titles
             for item in items:
                 link = item.find(".//a[@href]")
                 match = _ALBUM_RE.match(_url(link))
