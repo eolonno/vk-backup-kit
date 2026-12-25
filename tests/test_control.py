@@ -24,7 +24,7 @@ from tests.conftest import VOICE, A, B, C, jpeg
 from tests.test_worker import Box
 from vkbackup import worker as worker_module
 from vkbackup.config import load_config
-from vkbackup.errors import ConfigError, VkBackupError
+from vkbackup.errors import ConfigError, RefusedError, VkBackupError
 from vkbackup.locking import state_lock
 from vkbackup.worker import Worker
 
@@ -62,7 +62,7 @@ class Control:
     def ready(self) -> bool:
         try:
             return self.status()["state"] != "starting"
-        except (FileNotFoundError, ConnectionRefusedError):  # none yet, or an old one
+        except (FileNotFoundError, ConnectionError):  # none yet, an old one, or it is full
             return False
 
     def call(self, method: str, path: str, body: object = None, **headers: str):
@@ -820,3 +820,50 @@ def test_one_plan_at_a_time(control, monkeypatch):
         for thread in threads:
             thread.join()
     assert most == [1, 1, 1, 1]
+
+
+def test_a_stop_with_a_number_ends_only_that_job(control, monkeypatch):
+    slow(monkeypatch)
+    with control:
+        control.imported()
+        assert control.call("POST", "/jobs", {"action": "verify"})[0] == 202
+        job = control.until(lambda: control.status()["job"])
+        control.until(lambda: control.status()["state"] == "verifying")
+        for other in (job["id"] - 1, job["id"] + 1):
+            assert control.call("POST", "/stop", {"id": other}) == (409, {"error": "no_job"})
+        assert not control.worker._stop_job.is_set()
+        assert control.status()["job"] == job
+        assert control.call("POST", "/stop", {"id": job["id"]}) == (202, {"ok": True})
+        control.until(lambda: control.status()["job"] is None)
+        assert control.status()["last_job"]["result"] == "stopped"
+
+
+def test_a_stop_for_another_job_holds_no_archive(control):
+    worker = control.worker
+    control.box.drop()
+    worker.submit("import", [], [])
+    with pytest.raises(RefusedError, match="no_job"):
+        worker.stop_job(worker.status()["job"]["id"] + 1)
+    assert not worker._held and worker.status()["job"]
+
+
+@pytest.mark.parametrize(
+    "body", [b"{", [], {"id": "1"}, {"id": True}, {"id": None}, {"id": 1.0}, {"job": 1}]
+)
+def test_a_wrong_stop_is_refused(control, monkeypatch, body):
+    slow(monkeypatch)
+    with control:
+        control.imported()
+        control.call("POST", "/jobs", {"action": "verify"})
+        assert control.call("POST", "/stop", body) == (400, {"error": "bad_request"})
+        assert control.status()["job"]
+
+
+def test_numbers_of_jobs_go_on_after_a_restart(control):
+    first = control.worker
+    first.submit("import", [], [])
+    before = first.status()["job"]["id"]
+    time.sleep(1.1)
+    again = Worker(first.cfg, first.config_path)
+    again.submit("import", [], [])
+    assert again.status()["job"]["id"] > before

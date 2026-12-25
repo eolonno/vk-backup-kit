@@ -7,7 +7,7 @@ parameters, never a command line, and answers have no names, paths or links.
     GET  /runs     the latest runs
     POST /plan     {"action": "fetch", "kinds": ["photo"], "chats": [1]}: files and seconds
     POST /jobs     the same fields; begins the job
-    POST /stop     ends the running job; what is done so far is kept
+    POST /stop     ends the running job; what is done so far is kept. {"id": 1} ends only that one
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ class Jobs(Protocol):
     def runs(self) -> list[dict[str, Any]]: ...
     def submit(self, action: str, kinds: list[str], chats: list[int]) -> None: ...
     def plan(self, action: str, kinds: list[str], chats: list[int]) -> dict[str, int]: ...
-    def stop_job(self) -> None: ...
+    def stop_job(self, number: int | None = None) -> None: ...
 
 
 def parse_job(body: bytes) -> tuple[str, list[str], list[int]]:
@@ -62,6 +62,19 @@ def parse_job(body: bytes) -> tuple[str, list[str], list[int]]:
     if (kinds or chats) and action not in _DOWNLOADS:
         raise ValueError("a choice is not possible here")
     return action, kinds, chats
+
+
+def parse_stop(body: bytes) -> int | None:
+    """The number of the job to stop, or None for the running one. ValueError for anything else."""
+    data = json.loads(body) if body else {}
+    if not isinstance(data, dict) or data.keys() - {"id"}:
+        raise ValueError("unknown fields")
+    if not data:
+        return None
+    number = data["id"]
+    if type(number) is not int:  # True is an int too
+        raise ValueError("unknown job")
+    return number
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -109,7 +122,7 @@ class _Handler(BaseHTTPRequestHandler):
         answer: dict[str, Any] = {"ok": True}
         try:
             if self.path == "/stop":
-                self.server.jobs.stop_job()
+                self.server.jobs.stop_job(parse_stop(body))
             elif self.headers.get_content_type() != "application/json":
                 self._answer(415, {"error": "not_json"})
                 return
