@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC
 from typing import Any, Literal
 
 from vkbackup.export import VkExport, body_text, line_text, parse_timestamp, person_id
@@ -188,6 +189,8 @@ _CONTACT = frozenset(
         "электронная почта",
     }
 )
+#: How far from the end of a text its date is looked for.
+_DATE_WITHIN = 200
 _VK_RE = re.compile(r"^(?:https?://)?(?:m\.)?vk\.(?:com|ru)/")
 _ALBUM_RE = re.compile(r"^(?:photo|video|audio)-albums/(-?\w+)(?:/audios\d+)?\.html$")
 _ALBUM_LISTS = {
@@ -219,7 +222,8 @@ def entry_key(entry: Entry) -> str:
     """The same for an entry in every archive of an account, whatever else about it changes.
 
     Entries can be equal, so this alone is not unique. Without the texts that people wrote, because
-    a short one could be guessed from its hash.
+    a short one could be guessed from its hash. A person who was deleted in between gives another
+    entry: better twice than one in place of another.
     """
     parts: tuple[object, ...]
     if entry.section == "profile":
@@ -231,7 +235,9 @@ def entry_key(entry: Entry) -> str:
     else:
         who = entry.title if entry.person_id is None else entry.person_id
         text = "" if entry.section in TEXTS else entry.text
-        parts = (entry.group, who, entry.date_text, entry.extra, text)
+        # The date depends neither on the language of the account nor on the time zone.
+        written, moment = parse_timestamp(entry.date_text, UTC)
+        parts = (entry.group, who, moment or written or "", entry.extra, text)
     data = json.dumps([len(parts), *parts])
     return hashlib.sha256(data.encode()).hexdigest()[:32]
 
@@ -346,12 +352,18 @@ class Sections:
             return {}
         link = part.find(".//a[@href]")
         if link is not None:
-            behind = [link.tail or ""]
-            for node in link.itersiblings():
-                behind += [line_text(node), node.tail or ""]
+            behind = []
+            node = link
+            while node is not part:
+                behind.append(node.tail or "")
+                for other in node.itersiblings():
+                    # A comment is no element and has no text.
+                    text = line_text(other) if isinstance(other.tag, str) else ""
+                    behind += [text, other.tail or ""]
+                node = node.getparent()
             return {**_person(link), **self._date(" ".join(behind))}
-        text = rest = line_text(part)
-        date = ""
+        text = line_text(part)
+        date, rest = "", text[-_DATE_WITHIN:]
         while found := parse_timestamp(rest, self.export.tz)[0]:  # the last one
             date, rest = found, rest.partition(found)[2]
         before, _, after = text.rpartition(date) if date else (text, "", "")
@@ -362,9 +374,11 @@ class Sections:
     def _profile(self, item: _Item) -> dict[str, Any]:
         labels = [line_text(part) for part in item.smalls]
         label = labels[0] if labels else ""
+        nodes = (node for node in item.node.iter() if isinstance(node.tag, str))
+        texts = (line_text(node).rstrip(": ") for node in nodes)
+        known = next((text for text in texts if text.lower() in _CONTACT), "")
         # With a second label, the value can belong to that one.
-        if len(labels) != 1 or label.lower() not in _PROFILE:
-            known = next((text for text in labels if text.lower() in _CONTACT), "")
+        if known or len(labels) != 1 or label.lower() not in _PROFILE:
             return {"title": known, "hidden": True}
         values = item.node.xpath("./div[not(@class)]")
         text = "\n".join(text for value in values if (text := body_text(value)))

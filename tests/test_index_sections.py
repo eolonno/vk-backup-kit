@@ -19,6 +19,7 @@ from vkbackup.sections import Entry, entry_key
 
 VK = "https://vk.ru/"
 DATE = "4 Apr 2022 at 7:05 am"
+LATER = "4 Apr 2022 at 7:05 pm"
 FRIENDS = "profile/friends0.html"
 GIFTS = "profile/gifts.html"
 LIKES = "likes/photo/likes0.html"
@@ -236,16 +237,21 @@ def test_what_makes_an_entry_the_same():
         (key("gifts", person_id=1, title="Ann", date_text=DATE, ts_iso="1"),
          key("gifts", person_id=1, title="Anna", date_text=DATE, ts_iso="2", text="edited")),
         (key("comments", url="a", text="x"), key("comments", url="a", text="y")),
+        (key("gifts", person_id=1, date_text=DATE),
+         key("gifts", person_id=1, date_text="4 апр 2022 в 7:05")),  # another language
+        (key("gifts", person_id=1, date_text="3 members"), key("gifts", person_id=1)),
     ]  # fmt: skip
     different = [
         (key("photos", group="1", url="a"), key("photos", group="2", url="a")),
-        (key("gifts", person_id=1, date_text="1"), key("gifts", person_id=1, date_text="2")),
-        (key("gifts", person_id=1, date_text="1"), key("gifts", person_id=2, date_text="1")),
+        (key("gifts", person_id=1, date_text=DATE), key("gifts", person_id=1, date_text=LATER)),
+        (key("gifts", person_id=1, date_text=DATE), key("gifts", person_id=2, date_text=DATE)),
         (key("gifts", title="Ann"), key("gifts", title="Bob")),
+        (key("gifts", title="Ann", date_text="30 Feb 2022 at 7:05 am"),
+         key("gifts", title="Ann", date_text="31 Feb 2022 at 7:05 am")),
         (key("names", text="A to B"), key("names", text="B to A")),
         (key("music", group="1", title="A"), key("music", group="1", title="B")),
         (key("music", title="A", extra="1"), key("music", title="A", extra="2")),
-    ]
+    ]  # fmt: skip
     assert [a == b for a, b in same] == [True] * len(same)
     assert [a == b for a, b in different] == [False] * len(different)
 
