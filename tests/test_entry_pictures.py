@@ -122,6 +122,8 @@ OLD, NEW = "https://sun9-1.userapi.com/old.jpg?sign=1", "https://sun9-1.userapi.
         (Entry("profile", title="Photo"), NEW, False),
         (Entry("gifts", title="Alice", date_text="1 May 2020"), NEW, False),
         (Entry("profile", title="Photo"), OLD.replace("sign=1", "sign=2"), True),
+        (Entry("profile", title="Photo"), OLD.replace("sun9-1", "sun9-2"), True),
+        (Entry("profile", title="Photo"), "http://[broken", False),
         # The link says that it is the same photo, wherever VK keeps it now.
         (Entry("photos", group="1", url="https://vk.com/photo1_2"), NEW, True),
     ],
