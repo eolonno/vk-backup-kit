@@ -71,6 +71,13 @@ def status_text(catalog: Catalog, scope: ScopeConfig, backend: str, enriched: st
             for name in names
         ]
         lines += ["", table(["storage", "originals", "copies", ""], places)]
+    if covered := catalog.coverage():
+        states: dict[str, list[int]] = defaultdict(list)
+        for _name, state, count in covered:
+            states[state].append(count)
+        pages = [(state, len(found), sum(found)) for state, found in sorted(states.items())]
+        lines += ["", table(["other pages", "files", "entries"], pages)]
+        lines += [f"{s}: {name}" for name, s, _count in covered if s in ("damaged", "unknown")]
     if runs := catalog.recent_runs():
         lines += ["", table(["run", "command", "started", "status"], [
             (r["run_id"], r["command"], r["started_at"], _shorten(r["status"], 60)) for r in runs

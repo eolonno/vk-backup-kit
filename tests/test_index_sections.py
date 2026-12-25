@@ -1,0 +1,363 @@
+"""Saving the pages next to the chats: friends, gifts, comments, likes and so on."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+
+import pytest
+
+from tests import fake_export as fx
+from tests.test_worker import Box
+from vkbackup import indexer
+from vkbackup.catalog import Catalog
+from vkbackup.indexer import index_export
+from vkbackup.sections import Entry, entry_key
+
+VK = "https://vk.ru/"
+DATE = "4 Apr 2022 at 7:05 am"
+FRIENDS = "profile/friends0.html"
+GIFTS = "profile/gifts.html"
+LIKES = "likes/photo/likes0.html"
+
+
+def friend(number: int, name: str) -> str:
+    return fx.item(fx.main(fx.link(f"{VK}id{number}", name)), fx.small(DATE))
+
+
+def gift(text: str, name: str = "Alice") -> str:
+    sender = f"{fx.link(f'{VK}id2002', name)} {DATE}"
+    return fx.item(fx.main('<img src="p.png">'), fx.main(text), fx.small(sender))
+
+
+def like(number: int) -> str:
+    return fx.item(fx.main(fx.link(f"{VK}photo1_{number}")))
+
+
+@pytest.fixture
+def save(catalog, make_config, tmp_path):
+    """Imports an archive with these pages; ``age`` is in seconds."""
+
+    def run(pages: dict[str, list[str]] | None = None, *, age: float = 0, **tables) -> None:
+        path = fx.build(
+            tmp_path / "Archive.zip",
+            {fx.ALICE: ("Alice", [fx.Msg(1, "7:00:00 am on 4 Apr 2022", text="Hello")])},
+        )
+        fx.add_sections(path, pages)
+        moment = time.time() - age
+        os.utime(path, (moment, moment))
+        index_export(make_config(**tables), catalog)
+
+    return run
+
+
+def rows(catalog: Catalog, section: str, columns: str = "title, current") -> list[tuple]:
+    query = f"SELECT {columns} FROM entries WHERE section = ? ORDER BY position, id"
+    return [tuple(row) for row in catalog.db.execute(query, (section,))]
+
+
+def coverage(catalog: Catalog) -> dict[str, tuple[str, int]]:
+    return {r[0]: (r[1], r[2]) for r in catalog.db.execute("SELECT * FROM coverage")}
+
+
+def test_everything_is_saved(catalog, save):
+    save()
+    counts = dict(catalog.db.execute("SELECT section, COUNT(*) FROM entries GROUP BY section"))
+    assert len(counts) >= 17 and counts["gifts"] == 2
+    columns = "person_id, title, text, picture, ts_iso, ts, date_text, current, hidden"
+    assert rows(catalog, "friends", columns)[0] == (
+        2002, "Alice Example", "", "", "2022-04-04T07:05:00+03:00", 1649045100, DATE, 1, 0,
+    )  # fmt: skip
+    (wall,) = rows(catalog, "wall", "attachments")
+    assert json.loads(wall[0]) == [["Photo", f"{VK}photo5_6"]]
+    assert (1, "") in rows(catalog, "profile", "hidden, text")
+    dump = "\n".join(catalog.db.iterdump())
+    assert "SECRET" not in dump
+
+
+def test_importing_again_changes_nothing(catalog, save):
+    save()
+    before = catalog.db.execute("SELECT * FROM entries ORDER BY id").fetchall()
+    save()
+    assert catalog.db.execute("SELECT * FROM entries ORDER BY id").fetchall() == before
+
+
+def test_a_newer_archive_updates_and_keeps_what_is_gone(catalog, save):
+    save({FRIENDS: [friend(1, "Ann"), friend(2, "Bob")]}, age=100)
+    save({FRIENDS: [friend(3, "Cid"), friend(2, "Robert")]})
+    assert sorted(rows(catalog, "friends")) == [("Ann", 0), ("Cid", 1), ("Robert", 1)]
+
+
+def test_an_older_archive_only_adds(catalog, save):
+    save({FRIENDS: [friend(2, "Robert")]})
+    before = coverage(catalog)
+    save({FRIENDS: [friend(1, "Ann"), friend(2, "Bob")], GIFTS: [gift("Hi")]}, age=100)
+    assert sorted(rows(catalog, "friends")) == [("Ann", 0), ("Robert", 1)]
+    assert rows(catalog, "gifts") == [("Alice", 0)]
+    assert coverage(catalog) == before
+    save({FRIENDS: [friend(1, "Anna")]}, age=50)  # newer than the last, not than the newest
+    assert ("Ann", 0) in rows(catalog, "friends")
+
+
+def test_an_archive_from_the_future_does_not_block_later_ones(catalog, save):
+    save({FRIENDS: [friend(1, "Ann")]}, age=-86400)
+    save({FRIENDS: [friend(1, "Anna")]})
+    assert rows(catalog, "friends") == [("Anna", 1)]
+
+
+def test_a_section_that_was_not_exported_stays(catalog, save):
+    """The user chooses what VK puts into an archive."""
+    save({FRIENDS: [friend(1, "Ann")]}, age=100)
+    save({GIFTS: [gift("Hi")]})
+    assert rows(catalog, "friends") == [("Ann", 1)]
+
+
+def test_a_damaged_page_costs_nothing_else(catalog, save, monkeypatch):
+    save({FRIENDS: [friend(1, "Ann")], "profile/friends1.html": [friend(2, "Bob")]}, age=100)
+    original = indexer.Sections.entries
+
+    def entries(self, name):
+        if name == FRIENDS:
+            raise indexer.BadExportError("the export is damaged")
+        return original(self, name)
+
+    monkeypatch.setattr(indexer.Sections, "entries", entries)
+    save({FRIENDS: [], "profile/friends1.html": [friend(2, "Robert")], GIFTS: [gift("Hi")]})
+    assert sorted(rows(catalog, "friends")) == [("Ann", 1), ("Robert", 1)]
+    assert rows(catalog, "gifts") == [("Alice", 1)]
+    assert coverage(catalog)[FRIENDS] == ("damaged", 0)
+    assert catalog.totals()["messages"] == 1 and catalog.get_meta("import_running") is None
+
+
+def test_an_import_that_stops_leaves_no_half_section(catalog, save, monkeypatch):
+    save({FRIENDS: [friend(1, "Ann"), friend(2, "Bob")]}, age=100)
+    original = indexer.Sections.entries
+
+    def entries(self, name):
+        if name == GIFTS:
+            raise KeyboardInterrupt
+        return original(self, name)
+
+    monkeypatch.setattr(indexer.Sections, "entries", entries)
+    with pytest.raises(KeyboardInterrupt):
+        save({FRIENDS: [friend(3, "Cid")], GIFTS: [gift("Hi")]})
+    catalog.db.rollback()
+    assert rows(catalog, "friends") == [("Ann", 1), ("Bob", 1)]
+    assert catalog.get_meta("import_running") == "1"
+
+
+def test_a_stop_while_saving_leaves_no_half_section(catalog, save, monkeypatch):
+    save({FRIENDS: [friend(1, "Ann")], GIFTS: [gift("Hi")]}, age=100)
+    original = Catalog.add_entries
+
+    def add(self, section, *args, **kwargs):
+        original(self, section, *args, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Catalog, "add_entries", add)
+    with pytest.raises(KeyboardInterrupt):
+        save({FRIENDS: [friend(3, "Cid")], GIFTS: [gift("Hi")]})
+    catalog.commit()  # as whatever comes next would do
+    assert rows(catalog, "friends") == [("Ann", 1)]
+
+
+def test_equal_entries_are_all_kept(catalog, save):
+    pages = {LIKES: [like(1), like(1), like(2)], "likes/photo/likes1.html": [like(1)]}
+    save(pages)
+    save(pages)
+    assert len(rows(catalog, "likes")) == 4
+
+
+def test_pages_are_read_in_the_order_of_their_numbers(catalog, save):
+    save({f"likes/photo/likes{n}.html": [like(n)] for n in (100, 50, 0)})
+    urls = [url for (url,) in rows(catalog, "likes", "url")]
+    assert urls == [f"{VK}photo1_{n}" for n in (0, 50, 100)]
+
+
+def test_no_texts_without_index_text(catalog, save):
+    pages = {GIFTS: [gift("Verschwiegenes")], FRIENDS: [friend(1, "Ann")]}
+    save(pages)
+    assert rows(catalog, "gifts", "text") == [("Verschwiegenes",)]
+    save(pages, export={"index_text": False})
+    assert rows(catalog, "gifts", "title, text, current") == [("Alice", "", 1)]
+    assert rows(catalog, "friends") == [("Ann", 1)]
+    assert b"erschwiegenes" not in catalog.path.read_bytes()
+    save(pages)  # and back
+    assert rows(catalog, "gifts", "text") == [("Verschwiegenes",)]
+
+
+def test_texts_of_entries_are_removed_without_message_texts(catalog, save):
+    save({GIFTS: [gift("Verschwiegenes")]})
+    catalog.db.execute("DELETE FROM message_text")
+    catalog.commit()
+    statements: list[str] = []
+    catalog.db.set_trace_callback(statements.append)
+    catalog.clear_text()
+    catalog.db.set_trace_callback(None)
+    assert "VACUUM" in statements  # some builds of SQLite would keep it in free pages
+    assert b"erschwiegenes" not in catalog.path.read_bytes()
+
+
+def test_coverage_names_every_file(catalog, save):
+    save(
+        {
+            FRIENDS: [friend(1, "Ann")],
+            GIFTS: [],
+            "payments/cards-info.html": [fx.item("x")],
+            "profile/new-thing.html": [fx.item("x")],
+            "profile/market-goods.html": [],
+        }
+    )
+    assert coverage(catalog) == {
+        FRIENDS: ("read", 1),
+        GIFTS: ("empty", 0),
+        "payments/cards-info.html": ("skipped", 0),
+        "profile/new-thing.html": ("unknown", 1),
+        "profile/market-goods.html": ("empty", 0),
+        "profile/page-info.html": ("read", 1),
+        "messages/index-messages.html": ("index", 0),
+        "style.css": ("index", 0),
+    }
+
+
+def key(section: str, **parts) -> str:
+    return entry_key(Entry(section, **parts))
+
+
+def test_what_makes_an_entry_the_same():
+    same = [
+        (key("friends", person_id=1, title="Ann", url="a"), key("friends", person_id=1, title="B")),
+        (key("photos", group="1", url="a", album="Old", picture="x"),
+         key("photos", group="1", url="a", album="New", picture="y")),
+        (key("profile", title="City", text="Minsk"), key("profile", title="City", text="Tbilisi")),
+        (key("gifts", person_id=1, title="Ann", date_text=DATE, ts_iso="1"),
+         key("gifts", person_id=1, title="Anna", date_text=DATE, ts_iso="2", text="edited")),
+        (key("comments", url="a", text="x"), key("comments", url="a", text="y")),
+    ]  # fmt: skip
+    different = [
+        (key("photos", group="1", url="a"), key("photos", group="2", url="a")),
+        (key("gifts", person_id=1, date_text="1"), key("gifts", person_id=1, date_text="2")),
+        (key("gifts", person_id=1, date_text="1"), key("gifts", person_id=2, date_text="1")),
+        (key("gifts", title="Ann"), key("gifts", title="Bob")),
+        (key("names", text="A to B"), key("names", text="B to A")),
+        (key("music", group="1", title="A"), key("music", group="1", title="B")),
+        (key("music", title="A", extra="1"), key("music", title="A", extra="2")),
+    ]
+    assert [a == b for a, b in same] == [True] * len(same)
+    assert [a == b for a, b in different] == [False] * len(different)
+
+
+def test_an_older_catalog_is_upgraded(tmp_path):
+    path = tmp_path / "c.sqlite"
+    Catalog(path).close()
+    db = sqlite3.connect(path)
+    db.executescript("DROP TABLE entries; DROP TABLE coverage; PRAGMA user_version = 2;")
+    db.execute("INSERT INTO conversations VALUES(1, 'dm', 'Alice')")
+    db.commit()
+    db.close()
+    catalog = Catalog(path)
+    assert catalog.totals()["conversations"] == 1 and rows(catalog, "friends") == []
+    catalog.close()
+
+
+def test_status_shows_what_was_read(project, capsys):
+    fx.add_sections(project.root / "Archive.zip", {"profile/new-thing.html": [fx.item("x")]})
+    assert project.run("index") == 0
+    assert "Alice" not in capsys.readouterr().err
+    assert project.run("status") == 0
+    out = capsys.readouterr().out
+    assert "unknown" in out and "profile/new-thing.html" in out
+
+
+# -- the worker imports each archive once, but an older catalog has no sections ----------
+
+
+@pytest.fixture
+def box(project, monkeypatch) -> Box:
+    fx.add_sections(project.root / "Archive.zip")
+    return Box(project, monkeypatch)
+
+
+def forget_sections(box: Box) -> None:
+    db = sqlite3.connect(box.root / "state" / "catalog.sqlite")
+    db.execute("DELETE FROM entries")
+    db.execute("DELETE FROM meta WHERE key = 'sections'")
+    db.commit()
+    db.close()
+
+
+def entries(box: Box) -> int:
+    return box.project.sql("SELECT COUNT(*) FROM entries")[0][0]
+
+
+def test_the_last_archive_is_read_again_after_an_upgrade(box):
+    now = time.time()
+    for age, name in enumerate(("new.zip", "old.zip")):
+        os.utime(box.drop(name), (now - age * 100, now - age * 100))
+    box.tick()
+    box.tick(31)
+    expected = entries(box)
+    forget_sections(box)
+    box.worker = box.new_worker()
+    for _ in range(4):
+        box.tick(31)
+    assert box.commands == [["index"], ["index"]] and box.status["state"] == "idle"
+    assert entries(box) == expected > 0
+    box.worker = box.new_worker()
+    for _ in range(3):
+        box.tick(31)
+    assert len(box.commands) == 2
+
+
+def test_an_older_archive_is_not_read_again_in_its_place(box):
+    now = time.time()
+    os.utime(box.drop("old.zip"), (now - 100, now - 100))
+    box.tick()
+    box.tick(31)
+    new = box.drop("new.zip")
+    os.utime(new, (now, now))
+    box.tick()
+    box.tick(31)
+    assert len(box.commands) == 2
+    forget_sections(box)
+    new.unlink()
+    box.worker = box.new_worker()
+    for _ in range(3):
+        box.tick(31)
+    assert len(box.commands) == 2 and box.status["state"] == "idle"
+
+
+def test_a_failed_second_reading_waits(box, monkeypatch):
+    box.drop()
+    box.tick()
+    box.tick(31)
+    forget_sections(box)
+    box.worker = box.new_worker()
+    original = box.worker._command
+    code = ["python3", "-c", "raise SystemExit(5)"]
+    monkeypatch.setattr(
+        box.worker,
+        "_command",
+        lambda *a: (original(*a), code)[1] if a[0] == "index" else original(*a),
+    )
+    box.tick()
+    box.tick(31)
+    assert (box.status["state"], box.status["error"]) == ("failed", "import")
+    tried = len(box.commands)
+    box.tick(1)
+    assert len(box.commands) == tried
+
+
+def test_an_upgrade_without_the_archive_is_quiet(box):
+    archive: Path = box.drop()
+    box.tick()
+    box.tick(31)
+    forget_sections(box)
+    archive.unlink()
+    box.worker = box.new_worker()
+    box.tick()
+    box.tick(31)
+    assert len(box.commands) == 1 and box.status["state"] == "idle"

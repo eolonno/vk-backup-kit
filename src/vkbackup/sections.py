@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -205,6 +207,39 @@ def place(name: str) -> Place:
     if re.fullmatch(_INDEX, name):
         return Place("index")
     return Place("skipped" if re.fullmatch(_SKIPPED, name) else "unknown")
+
+
+#: Of an account, there is one entry for each person here.
+_PEOPLE = ("friends", "requests", "idols", "subscriptions")
+#: Sections with texts that people wrote, which `export.index_text = false` leaves out.
+TEXTS = ("gifts", "comments", "photos", "photo_comments", "wall")
+
+
+def entry_key(entry: Entry) -> str:
+    """The same for an entry in every archive of an account, whatever else about it changes.
+
+    Entries can be equal, so this alone is not unique. Without the texts that people wrote, because
+    a short one could be guessed from its hash.
+    """
+    parts: tuple[object, ...]
+    if entry.section == "profile":
+        parts = (entry.title,)
+    elif entry.section in _PEOPLE and entry.person_id is not None:
+        parts = (entry.person_id,)
+    elif entry.url:
+        parts = (entry.group, entry.url)
+    else:
+        who = entry.title if entry.person_id is None else entry.person_id
+        text = "" if entry.section in TEXTS else entry.text
+        parts = (entry.group, who, entry.date_text, entry.extra, text)
+    data = json.dumps([len(parts), *parts])
+    return hashlib.sha256(data.encode()).hexdigest()[:32]
+
+
+def page_order(name: str) -> list[tuple[int, str]]:
+    """Sorts page 50 before page 100."""
+    parts = re.split(r"([0-9]+)", name)
+    return [(len(part) if part.isdigit() else 0, part) for part in parts]
 
 
 class _Item:

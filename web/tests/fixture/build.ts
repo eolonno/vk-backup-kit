@@ -61,6 +61,16 @@ CREATE TABLE runs(
     run_id TEXT PRIMARY KEY, command TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
     status TEXT NOT NULL, params TEXT NOT NULL
 );
+CREATE TABLE entries(
+    id INTEGER PRIMARY KEY, section TEXT NOT NULL, key TEXT NOT NULL, number INTEGER NOT NULL,
+    position INTEGER NOT NULL, current INTEGER NOT NULL, group_id TEXT NOT NULL,
+    album TEXT NOT NULL, person_id INTEGER, title TEXT NOT NULL, text TEXT NOT NULL,
+    url TEXT NOT NULL, picture TEXT NOT NULL, ts_iso TEXT, ts INTEGER NOT NULL,
+    date_text TEXT NOT NULL, extra TEXT NOT NULL, attachments TEXT NOT NULL,
+    hidden INTEGER NOT NULL, UNIQUE(section, key, number)
+);
+CREATE INDEX idx_entries_person ON entries(person_id) WHERE person_id IS NOT NULL;
+CREATE TABLE coverage(name TEXT PRIMARY KEY, state TEXT NOT NULL, entries INTEGER NOT NULL);
 `;
 
 interface File {
@@ -370,7 +380,7 @@ export async function buildFixture(root: string): Promise<Fixture> {
         }
     }
     db.run("INSERT INTO message_fts(message_fts) VALUES('rebuild')");
-    db.run('PRAGMA user_version = 2');
+    db.run('PRAGMA user_version = 3');
     db.run('COMMIT');
     db.close();
     mkdirSync(dirname(catalog), { recursive: true });

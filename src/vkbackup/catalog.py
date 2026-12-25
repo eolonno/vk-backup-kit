@@ -6,6 +6,7 @@ import json
 import logging
 import sqlite3
 import time
+from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime
 from fnmatch import fnmatchcase
@@ -16,11 +17,12 @@ from vkbackup.config import ScopeConfig
 from vkbackup.errors import VkBackupError
 from vkbackup.export import Message, whole_number
 from vkbackup.models import AttachmentRef, Occurrence, Status, StoredFile
+from vkbackup.sections import TEXTS, Entry, entry_key
 from vkbackup.util import now_iso
 
 log = logging.getLogger("vkbackup.catalog")
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 TOKENIZER = "unicode61 remove_diacritics 2"
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -130,6 +132,34 @@ CREATE TABLE IF NOT EXISTS runs(
     status TEXT NOT NULL,
     params TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS entries(
+    id INTEGER PRIMARY KEY,
+    section TEXT NOT NULL,
+    key TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    current INTEGER NOT NULL,
+    group_id TEXT NOT NULL,
+    album TEXT NOT NULL,
+    person_id INTEGER,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    url TEXT NOT NULL,
+    picture TEXT NOT NULL,
+    ts_iso TEXT,
+    ts INTEGER NOT NULL,
+    date_text TEXT NOT NULL,
+    extra TEXT NOT NULL,
+    attachments TEXT NOT NULL,
+    hidden INTEGER NOT NULL,
+    UNIQUE(section, key, number)
+);
+CREATE INDEX IF NOT EXISTS idx_entries_person ON entries(person_id) WHERE person_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS coverage(
+    name TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    entries INTEGER NOT NULL
+);
 """
 
 #: From schema version -> statements that lead to the next one. New tables and indexes need
@@ -141,7 +171,13 @@ MIGRATIONS = {
         "UPDATE messages SET seq = CAST(msg_id AS INTEGER),"
         " ts = COALESCE(CAST(strftime('%s', ts_iso) AS INTEGER), 0)",
     ),
+    2: (),
 }
+
+_ENTRY_COLUMNS = (
+    "section", "key", "number", "position", "current", "group_id", "album", "person_id", "title",
+    "text", "url", "picture", "ts_iso", "ts", "date_text", "extra", "attachments", "hidden",
+)  # fmt: skip
 
 #: Prefix in ``meta`` for storages that lost files.
 _EMPTIED = "storage:"
@@ -168,10 +204,13 @@ def _statements(script: str) -> Iterator[str]:
             statement = ""
 
 
+def _unix_time(ts_iso: str | None) -> int:
+    return int(datetime.fromisoformat(ts_iso).timestamp()) if ts_iso else 0
+
+
 def _order_key(message: Message) -> tuple[int, int]:
     """(Unix time or 0, numeric message id): the order of messages within a chat."""
-    ts = int(datetime.fromisoformat(message.ts_iso).timestamp()) if message.ts_iso else 0
-    return ts, max(0, whole_number(message.msg_id) or 0)
+    return _unix_time(message.ts_iso), max(0, whole_number(message.msg_id) or 0)
 
 
 def is_damage(exc: sqlite3.Error) -> bool:
@@ -278,8 +317,8 @@ class Catalog:
             raise
         if 0 < version < SCHEMA_VERSION:
             log.warning(
-                "catalog upgraded; run `vkbackup index` once to add the message texts"
-                " for the viewer"
+                "catalog upgraded; run `vkbackup index` once to add what this version"
+                " reads from the archive"
             )
 
     def close(self) -> None:
@@ -388,12 +427,71 @@ class Catalog:
             [(m.peer_id, m.msg_id) for m in messages if not m.text],
         )
 
+    def add_entries(
+        self, section: str, entries: Sequence[Entry], *, complete: bool, refresh: bool = True
+    ) -> None:
+        """Save all entries of a section. Nothing is ever deleted.
+
+        If they are ``complete``, all others are no longer current. Without ``refresh``, they come
+        from an older archive: only what is missing is added, and it is not current.
+        """
+        if refresh and complete:
+            self.db.execute("UPDATE entries SET current = 0 WHERE section = ?", (section,))
+        update = ", ".join(f"{name} = excluded.{name}" for name in _ENTRY_COLUMNS[3:])
+        numbers: Counter[str] = Counter()
+        rows = []
+        for position, entry in enumerate(entries):
+            key = entry_key(entry)
+            rows.append(
+                (
+                    section,
+                    key,
+                    numbers[key],
+                    position,
+                    refresh,
+                    entry.group,
+                    entry.album,
+                    entry.person_id,
+                    entry.title,
+                    entry.text,
+                    entry.url,
+                    entry.picture,
+                    entry.ts_iso,
+                    _unix_time(entry.ts_iso),
+                    entry.date_text,
+                    entry.extra,
+                    json.dumps(entry.attachments, ensure_ascii=False),
+                    entry.hidden,
+                )
+            )
+            numbers[key] += 1
+        self.db.executemany(
+            f"INSERT INTO entries({', '.join(_ENTRY_COLUMNS)}) VALUES({_marks(_ENTRY_COLUMNS)})"
+            " ON CONFLICT(section, key, number)"
+            f" DO {f'UPDATE SET {update}' if refresh else 'NOTHING'}",
+            rows,
+        )
+
+    def set_coverage(self, files: Iterable[tuple[str, str, int]]) -> None:
+        """(name, state, entries) of every file of the newest archive that is not a chat."""
+        self.db.execute("DELETE FROM coverage")
+        self.db.executemany("INSERT INTO coverage VALUES(?, ?, ?)", files)
+
+    def coverage(self) -> list[tuple[str, str, int]]:
+        rows = self.db.execute("SELECT name, state, entries FROM coverage ORDER BY name")
+        return [tuple(r) for r in rows]
+
     @property
     def has_text(self) -> bool:
         return self.db.execute("SELECT 1 FROM message_text LIMIT 1").fetchone() is not None
 
     def clear_text(self) -> None:
-        """Remove all message texts, also from free pages of the file."""
+        """Remove all texts that people wrote, also from free pages of the file."""
+        entries = self.db.execute(
+            f"UPDATE entries SET text = '' WHERE text <> '' AND section IN ({_marks(TEXTS)})", TEXTS
+        )
+        if entries.rowcount:
+            self.set_meta("vacuum_pending", "1")
         if self.has_text:
             self.db.execute("DELETE FROM message_text")
             self.db.execute("INSERT INTO message_fts(message_fts) VALUES('rebuild')")
