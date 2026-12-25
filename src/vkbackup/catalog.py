@@ -250,8 +250,8 @@ def _entry_values(entry: Entry, position: int, current: bool) -> tuple[object, .
 
 
 def _file(url: str) -> str:
-    """An address without its signature, which is new in every archive."""
-    return url.partition("?")[0]
+    """The path of an address. The server and the signature can be others in every archive."""
+    return url.partition("?")[0].partition("://")[2].partition("/")[2]
 
 
 def _marks(values: Sequence[object]) -> str:

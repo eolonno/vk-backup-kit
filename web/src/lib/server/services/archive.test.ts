@@ -74,9 +74,25 @@ test('a picture is shown when it is stored, and counted while nobody has asked f
     const list = await archive([...rows, { id: 7, section: 'gifts' }]).section('gifts', {});
     expect(list.entries.map((e) => e.picture)).toEqual(['a', null, null, null, null, null, null]);
     expect(list.pending).toBe(2); // 5 and 6
-    const hidden = archive([{ id: 1, section: 'profile', picture: 'https://x/', hidden: 1 }]);
+    const hidden = archive([{ id: 5, section: 'profile', picture: 'https://x/', hidden: 1 }]);
     const contact = await hidden.section('profile', {});
     expect([contact.entries[0]!.picture, contact.pending]).toEqual([null, 0]);
+});
+
+test('missing pictures are counted only among the entries that are listed', async () => {
+    const photo = { section: 'photos', picture: 'https://x/' };
+    const service = archive([
+        { ...photo, id: 5, group_id: 'a', title: 'one' },
+        { ...photo, id: 6, group_id: 'b', title: 'two' },
+        { ...photo, id: 7, group_id: 'b', title: 'three', current: 0 },
+    ]);
+    const pending = async (filter: Parameters<typeof service.section>[1]) =>
+        (await service.section('photos', filter)).pending;
+    expect(await pending({})).toBe(2);
+    expect(await pending({ group: 'a' })).toBe(1);
+    expect(await pending({ text: 'two' })).toBe(1);
+    expect(await pending({ text: 'nothing' })).toBe(0);
+    expect(await pending({ old: true })).toBe(1);
 });
 
 test('nothing of a contact field but its name leaves the catalog', async () => {

@@ -111,17 +111,22 @@
                     {#if entry.picture}
                         <a
                             href={mediaUrl(entry.picture)}
-                            data-sveltekit-reload
-                            aria-label={t.archive.openPicture}
-                            class="relative size-20 shrink-0 overflow-hidden rounded-lg"
+                            target="_blank"
+                            rel="noopener"
+                            aria-label={t.archive.openPicture(
+                                [name, entry.date && shortDate(entry.date)]
+                                    .filter(Boolean)
+                                    .join(', '),
+                            )}
+                            class="relative size-[80px] shrink-0 overflow-hidden rounded-lg bg-white"
                         >
                             <Thumb file={{ sha256: entry.picture, kind: 'photo' }} />
                         </a>
                     {:else if pictures}
-                        <span class="w-20 shrink-0"></span>
+                        <span class="w-[80px] shrink-0"></span>
                     {/if}
-                    <div class="flex min-w-0 flex-1 items-baseline gap-4">
-                        <div class="min-w-0 flex-1 wrap-anywhere">
+                    <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4">
+                        <div class="min-w-0 flex-1 basis-24 wrap-anywhere">
                             {#if name}
                                 <p class={section === 'profile' ? 'text-muted-foreground' : ''}>
                                     {#if entry.person !== null}

@@ -52,7 +52,7 @@ test('a gift leads to its sender, except for the owner', async ({ page }) => {
     const gifts = page.getByTestId('entries');
     await expect(gifts.getByText('To myself')).toBeVisible();
     expect(await gifts.getByRole('link', { name: 'Olga Owner' }).count()).toBe(0);
-    await gifts.getByRole('link', { name: 'Alice Example' }).click();
+    await gifts.getByRole('link', { name: 'Alice Example', exact: true }).click();
     await expect(page).toHaveURL('/people/2002');
 });
 
@@ -79,6 +79,34 @@ test('a gift shows its picture once it is stored', async ({ page }) => {
     expect(foreign).toEqual([]); // the pictures never come from VK
     await page.goto('/archive/likes');
     expect(await page.getByText('not downloaded yet').count()).toBe(0);
+});
+
+test('a picture opens beside the list, under a name of its own', async ({ page }) => {
+    await page.goto('/archive/gifts');
+    const picture = page.getByRole('link', {
+        name: 'Open the picture: Alice Example, 1 Jan 2020',
+        exact: true,
+    });
+    const opened = page.waitForEvent('popup');
+    await picture.click();
+    await expect((await opened).locator('img')).toBeVisible();
+    await expect(page).toHaveURL(/\/archive\/gifts$/);
+});
+
+test('large text fits next to a picture on a small screen', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto('/archive/gifts');
+    await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+    const picture = page.getByRole('link', { name: 'Open the picture' });
+    await expect.poll(async () => (await picture.boundingBox())!.width).toBe(80);
+    const dates = page.getByTestId('entries').locator('time');
+    const right = await dates.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().right));
+    expect(right.length).toBeGreaterThan(0);
+    expect(Math.max(...right)).toBeLessThanOrEqual(320);
+    const name = page
+        .getByRole('link', { name: 'Alice Example', exact: true })
+        .locator('xpath=../..');
+    expect((await name.boundingBox())!.width).toBeGreaterThan(100); // the date gives way
 });
 
 test('wrong addresses are errors, and the API has the same data', async ({ page, request }) => {

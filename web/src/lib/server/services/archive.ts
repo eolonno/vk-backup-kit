@@ -155,7 +155,7 @@ export class ArchiveService {
             page,
             pages,
             old: all.filter((row) => row.current === 0).length,
-            pending: rows.filter((row) => row.pending).length,
+            pending: found.filter((row) => row.pending).length,
             groups: [...groups.values()].sort((a, b) => b.entries - a.entries),
         };
     }
