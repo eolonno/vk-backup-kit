@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Message } from '#lib/types/api.ts';
-import { bytes, duration, moment, percent } from '../i18n/format.ts';
+import { bytes, duration, moment, percent, roughTime } from '../i18n/format.ts';
 import { busiestYear, calendarYear, perMonth, shadeLimits, shadeOf, yearsOf } from './activity.ts';
 import { hue, initials } from './avatar.ts';
 import { toRows } from './conversation.ts';
@@ -167,4 +167,17 @@ test('a point in time is shown in the configured zone', () => {
     expect(moment(at, '+03:00')).toBe('4 Mar 2026, 04:05');
     expect(moment(at, 'Europe/Berlin')).toBe('4 Mar 2026, 02:05');
     expect(moment('broken', '+03:00')).toBe('');
+});
+
+test('an estimate is not more exact than it can be', () => {
+    expect([0, 29, 60, 378, 5000, 7300, 90_000, 300_000].map(roughTime)).toEqual([
+        'less than a minute',
+        'less than a minute',
+        'about 1 minute',
+        'about 6 minutes',
+        'about 83 minutes',
+        'about 2 hours',
+        'about 25 hours',
+        'about 3 days',
+    ]);
 });

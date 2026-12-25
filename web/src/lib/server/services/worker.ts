@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { CATEGORIES, JOB_ACTIONS, type BackupRun, type BackupStatus } from '#lib/types/api.ts';
+import {
+    CATEGORIES,
+    JOB_ACTIONS,
+    type BackupPlan,
+    type BackupRun,
+    type BackupStatus,
+} from '#lib/types/api.ts';
 import { AppError, BadRequest, WorkerError } from '../errors.ts';
 
 /** What `src/vkbackup/control.py` answers. */
@@ -53,16 +59,22 @@ const runsSchema = z.object({
 });
 const okSchema = z.object({ ok: z.literal(true) });
 const refusedSchema = z.object({
-    error: z.enum(['busy', 'no_catalog', 'import_unfinished', 'no_job']),
+    error: z.enum(['busy', 'no_catalog', 'import_unfinished', 'no_job', 'plan_failed']),
 });
+
+const isDownload = (action: string) => action === 'fetch' || action === 'retry';
 
 /** The worker checks this again. */
 const jobSchema = z
     .strictObject({
         action: z.enum(JOB_ACTIONS),
         kinds: z.array(z.enum(CATEGORIES)).max(CATEGORIES.length).optional(),
+        /** Never empty: "none" must not become "all". */
+        chats: z.array(z.int()).min(1).max(2000).optional(),
     })
-    .refine(({ action, kinds }) => !kinds?.length || ['fetch', 'retry'].includes(action));
+    .refine((job) => (!job.kinds?.length && !job.chats) || isDownload(job.action));
+const stopSchema = z.strictObject({ id: z.int().optional() });
+const planSchema = z.object({ files: z.number(), seconds: z.number() });
 
 const MAX_ANSWER = 1e6;
 
@@ -97,8 +109,18 @@ export class WorkerClient {
         await this.#ask('/jobs', okSchema, { body: data });
     }
 
-    async stop(): Promise<void> {
-        await this.#ask('/stop', okSchema, { body: {} });
+    /** How large a download would be. The worker asks VK for nothing. */
+    async plan(job: unknown, signal?: AbortSignal): Promise<BackupPlan> {
+        const { success, data } = jobSchema.safeParse(job);
+        if (!success || !isDownload(data.action)) throw new BadRequest('unknown download');
+        return this.#ask('/plan', planSchema, { body: data, signal });
+    }
+
+    /** With an `id` only that job, so that a late click never ends the next one. */
+    async stop(which: unknown = {}): Promise<void> {
+        const { success, data } = stopSchema.safeParse(which);
+        if (!success) throw new BadRequest('unknown job');
+        await this.#ask('/stop', okSchema, { body: data });
     }
 
     async #ask<T>(

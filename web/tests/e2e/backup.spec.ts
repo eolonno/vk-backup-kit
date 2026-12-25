@@ -8,7 +8,7 @@ test('without a login nobody can start a job', async ({ request, baseURL }) => {
     const info = await request.get('/api/v1/backup');
     expect(await info.json()).toEqual({ access: 'no_login', status: null });
     expect(await (await request.get('/api/v1/backup/runs')).json()).toEqual({ runs: [] });
-    for (const path of ['jobs', 'stop']) {
+    for (const path of ['jobs', 'plan', 'stop']) {
         const reply = await request.post(`/api/v1/backup/${path}`, {
             headers: { Origin: baseURL! },
             data: JOB,

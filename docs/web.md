@@ -76,6 +76,9 @@ stored files and updates of the metadata. It needs three things:
 - a login: set `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD`. Everyone who knows it can start
   jobs.
 
+A download can be limited to some types of files and some chats. **Estimate** tells how many
+files it would request and about how long the pauses between the requests take. It asks VK for nothing.
+
 Downloads from VK start only when you press a button, keep the limits in `[fetch]`, and never use your
 VK session. No job deletes files. A stopped job keeps what is done so far.
 
@@ -98,8 +101,9 @@ those of another website and refuses them.
   first import is finished. A catalog that is lost or cannot be read later is an error.
 - The JSON API under `/api/v1/` has the same data as the pages, and the same login.
 - With `VKBACKUP_WORKER_SOCKET` and a login, `POST /api/v1/backup/jobs` and `/api/v1/backup/stop` start
-  and stop jobs of the worker, see [configuration.md](configuration.md#worker). They accept JSON, and
-  only from pages of this site. Without a login they are refused. Everything else is read-only.
+  and stop jobs of the worker, and `/api/v1/backup/plan` estimates a download, see
+  [configuration.md](configuration.md#worker). They accept JSON, and only from pages of this site.
+  Without a login they are refused. Everything else is read-only.
 
 ## Keyboard
 

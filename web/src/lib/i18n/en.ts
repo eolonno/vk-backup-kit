@@ -1,5 +1,5 @@
 import type { Category, ChatKind, MediaKind, Reason, WorkerStatus } from '#lib/types/api.ts';
-import { count, number } from './format.ts';
+import { count, number, roughTime } from './format.ts';
 
 const kinds: Record<ChatKind, string> = {
     dm: 'Direct message',
@@ -399,6 +399,23 @@ export const en = {
         fetch: 'Download what is missing',
         retry: 'Try failed files again',
         coverage: 'See what is missing',
+        chats: 'Chats',
+        allChats: 'All',
+        chatsHint: 'Choose some to download only their files.',
+        chosen: (n: number) => `${number(n)} chosen`,
+        remove: (title: string) => `Remove ${title}`,
+        estimate: 'Estimate',
+        estimating: 'Estimating…',
+        estimateFailed: 'The estimate did not work. Try again in a moment.',
+        estimateMissing: 'Missing files',
+        estimateRetry: 'Missing and failed files',
+        estimateNothing: 'Nothing to download',
+        estimateFiles: (files: number, seconds: number) =>
+            `${count(files, 'file', 'files')}, ${roughTime(seconds)}`,
+        estimateHint:
+            'The time covers only the pauses between requests. The downloads take extra time.',
+        accepted: 'The worker has accepted this. Log in again to follow it.',
+        notDone: 'The login was not accepted. Nothing was done.',
         care: 'Archive and stored files',
         import: 'Import now',
         importHint:
@@ -413,6 +430,7 @@ export const en = {
             busy: 'Something else is running. Try again when it is done.',
             no_catalog: 'Import an archive first.',
             import_unfinished: 'The import is not finished. Import a complete archive first.',
+            plan_failed: 'The estimate did not work. Try again in a moment.',
             no_job: 'There is no job to stop. It may have just ended.',
         } as Record<string, string>,
         refusedOther: 'The site refused this. Reload the page and try again.',
