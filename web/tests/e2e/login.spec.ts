@@ -37,3 +37,13 @@ test('works if the address of a visitor is not known', async ({ request }) => {
     expect((await get()).status()).toBe(401);
     expect((await get({ Authorization: basic('right') })).status()).toBe(200);
 });
+
+test('only a page that asks for it gets a 401 without the login window', async ({ request }) => {
+    const get = (headers = {}) => request.get(`${LOGIN_URL}/api/v1/backup`, { headers });
+    const usual = await get();
+    expect(usual.status()).toBe(401);
+    expect(usual.headers()['www-authenticate']).toContain('Basic');
+    const quiet = await get({ 'X-No-Login-Window': '1' });
+    expect(quiet.status()).toBe(401);
+    expect(quiet.headers()['www-authenticate']).toBeUndefined();
+});

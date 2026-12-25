@@ -226,7 +226,12 @@ test('a late answer does not replace a newer one', async ({ page }) => {
     await page.route('**/api/v1/backup', async (route) => {
         if (!first) return route.continue();
         first = false;
-        const response = await route.fetch();
+        // Unlike the browser, this does not send the login by itself.
+        const login = `Basic ${Buffer.from('me:right').toString('base64')}`;
+        const response = await route.fetch({
+            headers: { ...route.request().headers(), authorization: login },
+        });
+        expect(response.status()).toBe(200);
         hold(null);
         await released;
         await route.fulfill({ response });
@@ -252,6 +257,154 @@ test('a login that is no longer accepted', async ({ page }) => {
         route.fulfill({ status: 429, json: { error: 'x' } }),
     );
     await expect(heading(page, 'The login was not accepted')).toBeVisible();
+});
+
+test('after a refused login the page waits for the user', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    let asked = 0;
+    let refused = true;
+    await page.route('**/api/v1/backup', (route) => {
+        asked++;
+        return refused
+            ? route.fulfill({ status: 401, json: { error: 'login required' } })
+            : route.continue();
+    });
+    await expect(heading(page, 'The login was not accepted')).toBeVisible();
+    await page.waitForTimeout(4500);
+    expect(asked).toBe(1); // each one would open the login window of the browser again
+    refused = false;
+    await card(page).getByRole('button', { name: 'Log in again' }).click();
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    await expect.poll(() => asked).toBeGreaterThan(2); // it follows the worker again
+});
+
+test('a login refused while loading the history', async ({ page }) => {
+    await page.route('**/api/v1/backup/runs', (route) =>
+        route.fulfill({ status: 401, json: { error: 'login required' } }),
+    );
+    await page.goto('/backup');
+    await expect(heading(page, 'The login was not accepted')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Import now' })).toBeDisabled();
+});
+
+test('a late answer does not hide a refused login', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    const { promise: held, resolve: hold } = Promise.withResolvers<null>();
+    await page.route('**/api/v1/backup', async (route) => {
+        hold(null);
+        await released;
+        await route.fulfill({
+            json: {
+                access: 'ready',
+                status: {
+                    version: '0.1.0',
+                    state: 'idle',
+                    error: null,
+                    startedAt: null,
+                    progress: null,
+                    job: null,
+                    lastJob: null,
+                },
+            },
+        });
+    });
+    await page.route('**/api/v1/backup/jobs', (route) =>
+        route.fulfill({ status: 401, json: { error: 'login required' } }),
+    );
+    await held;
+    await page.getByRole('button', { name: 'Import now' }).click();
+    await expect(heading(page, 'The login was not accepted')).toBeVisible();
+    const answered = page.waitForResponse('**/api/v1/backup');
+    release(null);
+    await answered;
+    await page.waitForTimeout(500);
+    expect(await heading(page, 'The login was not accepted').isVisible()).toBe(true);
+});
+
+test('a login refused while starting a job', async ({ page }) => {
+    await page.goto('/backup');
+    await page.route('**/api/v1/backup/jobs', (route) =>
+        route.fulfill({ status: 401, json: { error: 'login required' } }),
+    );
+    await page.getByRole('button', { name: 'Import now' }).click();
+    await expect(card(page).getByRole('button', { name: 'Log in again' })).toBeVisible();
+    await page.waitForTimeout(2600);
+    await expect(heading(page, 'The login was not accepted')).toBeVisible();
+});
+
+test('the login also works when another page was opened first', async ({ page }) => {
+    await page.goto('/stats/coverage');
+    await page.getByRole('link', { name: 'Backup', exact: true }).click();
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    const quiet = page.waitForRequest(
+        (request) =>
+            request.url().endsWith('/api/v1/backup') && !!request.headers()['x-no-login-window'],
+    );
+    await quiet;
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+});
+
+test('a job after a time without an answer can be stopped', async ({ page }) => {
+    status = FETCHING;
+    await page.goto('/backup');
+    await card(page).getByRole('button', { name: 'Stop' }).click();
+    await expect(card(page).getByRole('button', { name: 'Stopping…' })).toBeDisabled();
+    let away = true;
+    await page.route('**/api/v1/backup', (route) =>
+        away ? route.fulfill({ status: 502, json: { error: 'x' } }) : route.continue(),
+    );
+    await expect(heading(page, 'The worker does not answer')).toBeVisible();
+    away = false; // restarted meanwhile, with a new job 1
+    await expect(card(page).getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
+});
+
+test('the history is tried again, but not loaded at every look', async ({ page }) => {
+    let asked = 0;
+    await page.route('**/api/v1/backup/runs', (route) =>
+        ++asked === 1 ? route.fulfill({ status: 502, json: { error: 'x' } }) : route.continue(),
+    );
+    await page.goto('/backup');
+    await expect(page.getByText('Nothing has run yet.')).toBeVisible();
+    await page.waitForTimeout(4500);
+    expect(asked).toBe(2);
+});
+
+test('the focus stays on the page when Stop disappears', async ({ page }) => {
+    status = FETCHING;
+    await page.goto('/backup');
+    await card(page).getByRole('button', { name: 'Stop' }).focus();
+    status = IDLE;
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    await expect(card(page)).toBeFocused();
+});
+
+test.describe('on a phone', () => {
+    test.use({ viewport: { width: 375, height: 640 } });
+
+    test('the page does not jump when a job is refused', async ({ page }) => {
+        refuse = 'busy';
+        await page.goto('/backup');
+        const button = page.getByRole('button', { name: 'Update metadata' });
+        await button.scrollIntoViewIfNeeded();
+        const before = (await button.boundingBox())!.y;
+        await button.click();
+        await expect(page.getByText('Something else is running')).toBeVisible();
+        expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(5);
+    });
+});
+
+test.describe('without JavaScript', () => {
+    test.use({ javaScriptEnabled: false });
+
+    test('the page says what it needs', async ({ page }) => {
+        await page.goto('/backup');
+        // `getByText` leaves out what is inside of `noscript`.
+        await expect(page.locator('noscript p')).toBeVisible();
+        await expect(page.locator('noscript p')).toHaveText('This page needs JavaScript.');
+    });
 });
 
 test('a clear refusal is not called unclear', async ({ page }) => {
