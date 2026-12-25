@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import tracemalloc
 import zipfile
 from datetime import timedelta, timezone
 
 import pytest
+from lxml import etree
 
 from tests import fake_export as fx
 from vkbackup import export as export_module
@@ -193,3 +195,43 @@ def test_a_page_that_unpacks_to_too_much_is_refused(tmp_path, monkeypatch):
         assert len(source.read("fits.html")) == 1000
         with pytest.raises(BadExportError, match="too large"):
             source.read("bomb.html")
+
+
+def test_a_page_with_a_false_size_does_not_fill_the_memory(tmp_path, monkeypatch):
+    monkeypatch.setattr(export_module, "_MAX_PAGE", 100_000)
+    path = tmp_path / "Archive.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("bomb.html", b"x" * 50_000_000)
+    size = (50_000_000).to_bytes(4, "little")
+    data = path.read_bytes()
+    assert data.count(size) == 2  # in the file header and in the directory
+    path.write_bytes(data.replace(size, (1000).to_bytes(4, "little")))
+    with open_export(path) as source:
+        tracemalloc.start()
+        try:
+            with pytest.raises(BadExportError):
+                source.read("bomb.html")
+            assert tracemalloc.get_traced_memory()[1] < 5_000_000
+        finally:
+            tracemalloc.stop()
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_an_unusual_compression_is_refused(tmp_path, method):
+    """VK does not use them, and bzip2 unpacks a lot at once."""
+    path = tmp_path / "Archive.zip"
+    with zipfile.ZipFile(path, "w", method) as archive:
+        archive.writestr("a.html", "x")
+    with open_export(path) as source, pytest.raises(BadExportError, match="compression"):
+        source.read("a.html")
+
+
+def test_a_page_that_the_parser_refuses_means_a_bad_export(tmp_path, monkeypatch):
+    def refuse(_text):
+        raise etree.XMLSyntaxError("too long", 1, 1, 1)
+
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(path) as source:
+        monkeypatch.setattr(export_module.lhtml, "document_fromstring", refuse)
+        with pytest.raises(BadExportError, match="cannot be read"):
+            VkExport(source, TZ)

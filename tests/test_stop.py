@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import select
 import signal
@@ -114,3 +115,30 @@ def test_a_stop_ends_a_pause(project, monkeypatch):
     project.run("index")
     project.run("fetch")
     assert seen == [True]
+
+
+class NoFile(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.mark.parametrize("kind", ["none", "closed", "no file"])
+def test_an_unusual_stderr_does_not_matter(monkeypatch, kind):
+    stream = None if kind == "none" else NoFile()
+    if stream and kind == "closed":
+        stream.close()
+        monkeypatch.setattr(NoFile, "isatty", io.StringIO.isatty)
+    flag = StopFlag()
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stderr", stream)
+        with cli._graceful_stop(flag):
+            signal.raise_signal(signal.SIGTERM)
+    assert flag.is_set()
+
+
+def test_no_hint_goes_into_a_file(monkeypatch, tmp_path):
+    with (tmp_path / "log").open("w") as stream:
+        monkeypatch.setattr(sys, "stderr", stream)
+        with cli._graceful_stop(StopFlag()):
+            signal.raise_signal(signal.SIGTERM)
+    assert (tmp_path / "log").read_bytes() == b""

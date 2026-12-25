@@ -210,10 +210,14 @@ class ZipSource(ExportSource):
         return self._zip.namelist()
 
     def read(self, name: str) -> bytes:
-        if self._zip.getinfo(name).file_size > _MAX_PAGE:
+        info = self._zip.getinfo(name)
+        if info.file_size > _MAX_PAGE:
             raise BadExportError("the export has a page that is too large")
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise BadExportError("the export has an unusual compression")  # without a limit below
         try:
-            return self._zip.read(name)
+            with self._zip.open(info) as page:  # with a limit, because the stated size can be false
+                return page.read(_MAX_PAGE + 1)
         except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
             # RuntimeError: protected with a password, or an unknown compression
             raise BadExportError(f"the export is damaged: {exc}") from exc
@@ -325,6 +329,8 @@ class VkExport:
             return lhtml.document_fromstring(text)
         except (etree.ParserError, ValueError):  # an empty page
             return lhtml.document_fromstring("<html><body></body></html>")
+        except etree.XMLSyntaxError as exc:
+            raise BadExportError("the export has a page that cannot be read") from exc
 
     def _page_meta(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """The base64 JSON that VK embeds as <meta name="jd">."""
