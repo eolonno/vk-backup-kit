@@ -49,19 +49,22 @@ const PUBLIC: Record<number, string> = {
 
 const MAX_JSON = 512 << 10;
 
-/** The server itself has no limit, because of the uploads. */
+/**
+ * The server itself has no limit, because of the uploads. Not `for await`: leaving that early closes
+ * the connection, and the client would never see the answer. SvelteKit reads the rest after it.
+ */
 async function readLimited(request: Request): Promise<string> {
-    const tooLarge = new AppError(413, 'the request is too large');
-    // Before reading: to stop in the middle would cut the connection instead of answering.
-    if (Number(request.headers.get('Content-Length') ?? 0) > MAX_JSON) throw tooLarge;
+    const reader = request.body?.getReader();
+    if (!reader) return '';
     const decoder = new TextDecoder();
     let [text, size] = ['', 0];
-    for await (const chunk of request.body ?? []) {
-        size += chunk.byteLength;
-        if (size > MAX_JSON) throw tooLarge;
-        text += decoder.decode(chunk, { stream: true });
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text + decoder.decode();
+        size += value.byteLength;
+        if (size > MAX_JSON) throw new AppError(413, 'the request is too large');
+        text += decoder.decode(value, { stream: true });
     }
-    return text + decoder.decode();
 }
 
 /** Only JSON: a browser asks first before it sends that to another website. */

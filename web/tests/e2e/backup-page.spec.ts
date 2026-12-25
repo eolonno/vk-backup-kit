@@ -556,9 +556,20 @@ const archive = (size: number, head = 'PK\x03\x04') => ({
     buffer: Buffer.concat([Buffer.from(head, 'latin1'), Buffer.alloc(size - head.length)]),
 });
 
+/** Whether the browser would warn before the page is closed. */
+const asksBeforeLeaving = (page: Page) =>
+    page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
 test('uploads an archive', async ({ page }) => {
     await page.goto('/backup');
-    await page.getByLabel('Archive to upload').setInputFiles(archive(3_000_000));
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    const sent = page.waitForRequest('**/api/v1/backup/upload');
+    const input = page.getByLabel('Archive to upload');
+    await input.setInputFiles(archive(3_000_000));
+    // The login has worked already, so the browser must not ask for it in the middle.
+    expect((await sent).headers()['x-no-login-window']).toBe('1');
+    await expect(page.getByRole('group', { name: 'Upload an archive' })).toBeFocused();
+    await expect(input).toHaveValue(''); // or the same file could not be chosen again
     await expect(page.getByText('The archive was uploaded.')).toBeVisible();
     expect(uploads).toEqual([{ bytes: 3_000_000, complete: true }]);
     expect(posts).toEqual([]);
@@ -615,9 +626,11 @@ test('an upload shows its progress and can be cancelled', async ({ page }) => {
     await page.getByLabel('Archive to upload').setInputFiles(archive(40_000_000));
     await expect(page.getByRole('progressbar', { name: 'Uploading' })).toBeVisible();
     await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    expect(await asksBeforeLeaving(page)).toBe(true);
     await page.getByRole('button', { name: 'Cancel the upload' }).click();
     await expect(page.getByRole('progressbar', { name: 'Uploading' })).toHaveCount(0);
     await expect(page.getByText('The upload was cancelled.')).toBeVisible();
+    expect(await asksBeforeLeaving(page)).toBe(false);
     server.closeIdleConnections();
     await expect.poll(() => uploads.length).toBe(1);
     expect(uploads[0]!.complete).toBe(false);

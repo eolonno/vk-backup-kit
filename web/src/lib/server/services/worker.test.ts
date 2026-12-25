@@ -195,6 +195,16 @@ describe('the worker', () => {
         await expect(worker.upload(body(), 12)).rejects.toMatchObject({ status: 502 });
     });
 
+    test('ends an upload when the visitor has left', async () => {
+        const { promise: released, resolve: release } = Promise.withResolvers<null>();
+        answer = () => released.then(() => Response.json({ ok: true }, { status: 202 }));
+        const visitor = new AbortController();
+        const upload = worker.upload(new Blob(['PK']).stream(), 2, visitor.signal);
+        setTimeout(() => visitor.abort(), 50);
+        setTimeout(() => release(null), 1000);
+        await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
     test('may take longer for an archive than for other requests', async () => {
         answer = () => Bun.sleep(600).then(() => Response.json({ ok: true }, { status: 202 }));
         await worker.upload(new Blob(['PK']).stream(), 2);

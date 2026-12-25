@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { LOGIN_URL } from '../../playwright.config.ts';
 
@@ -54,6 +55,25 @@ test('only an upload may be large', async ({ request }) => {
     const data = { action: 'verify', more: 'x'.repeat(600_000) };
     const reply = await request.post(`${LOGIN_URL}/api/v1/backup/jobs`, { headers, data });
     expect(reply.status()).toBe(413);
+});
+
+test('the limit also holds without a length', async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+        const headers = { ...login, Origin: LOGIN_URL, 'Content-Type': 'application/json' };
+        const post = httpRequest(
+            `${LOGIN_URL}/api/v1/backup/jobs`,
+            { method: 'POST', headers },
+            (reply) => {
+                reply.resume();
+                resolve(reply.statusCode);
+            },
+        );
+        post.on('error', reject);
+        post.write('{"action":"verify","more":"'); // in parts, so there is no Content-Length
+        post.write('x'.repeat(600_000));
+        post.end('"}');
+    });
+    expect(status).toBe(413);
 });
 
 test('everything else stays read-only', async ({ request }) => {
