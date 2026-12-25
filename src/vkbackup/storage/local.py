@@ -6,7 +6,7 @@ import os
 import shutil
 import uuid
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import IO, Self
 
@@ -89,8 +89,11 @@ class LocalBackend(StorageBackend):
         except OSError as exc:  # a part of the list would look as if the rest were gone
             raise StorageError(f"cannot list {prefix or self.root}: {exc.strerror}") from exc
         for path in paths:
-            if not path.name.startswith(_TMP_PREFIX):
-                yield FileStat(path.relative_to(self.root).as_posix(), path.stat().st_size)
+            if path.name.startswith(_TMP_PREFIX):
+                continue
+            with suppress(FileNotFoundError):  # just removed
+                size = path.stat().st_size
+                yield FileStat(path.relative_to(self.root).as_posix(), size)
 
     def open_read(self, rel: str) -> AbstractContextManager[IO[bytes]]:
         try:

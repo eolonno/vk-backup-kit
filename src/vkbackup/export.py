@@ -250,8 +250,17 @@ class DirectorySource(ExportSource):
     def names(self) -> list[str]:
         try:
             return [p.relative_to(self._root).as_posix() for p in files_below(self._root)]
-        except OSError as exc:  # its name can have the number of a chat
-            raise ExportError(f"a folder of the export cannot be read: {exc.strerror}") from exc
+        except OSError as exc:
+            where = self._top_folder(exc.filename)
+            raise ExportError(f"{where} of the export cannot be read: {exc.strerror}") from exc
+
+    def _top_folder(self, path: str | None) -> str:
+        """Only the first folder, because those below, or a number, can be a chat."""
+        try:
+            top = Path(path or "").relative_to(self._root).parts[0]
+        except (ValueError, IndexError):
+            return "a folder"
+        return "a folder" if top.lstrip("-").isdigit() else f"the folder {top!r}"
 
     def read(self, name: str) -> bytes:
         try:
