@@ -75,6 +75,7 @@ INVALID = [
     ({"worker": {"poll_s": 0}}, "worker.poll_s: must be at least 1"),
     ({"worker": {"poll_s": 1e12}}, "worker.poll_s: must be at most"),
     ({"worker": {"settle_s": -1}}, "worker.settle_s: must not be negative"),
+    ({"worker": {"max_upload_mb": 0}}, "worker.max_upload_mb: must be at least 1"),
     ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
     ({"logging": {"console": "pretty"}}, "logging.console: must be"),
     ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),

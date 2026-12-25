@@ -738,6 +738,12 @@
           "type": "number",
           "default": 30.0,
           "minimum": 0
+        },
+        "max_upload_mb": {
+          "description": "Largest archive that the web app can upload, in MB.",
+          "type": "integer",
+          "default": 10000,
+          "minimum": 1
         }
       }
     },

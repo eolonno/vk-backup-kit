@@ -134,6 +134,8 @@ enabled = false
 # poll_s = 5.0
 # An archive must be unchanged for this long, so that it is not read while it is copied.
 # settle_s = 30.0
+# Largest archive that the web app can upload.
+# max_upload_mb = 10000
 
 [logging]
 # level = "INFO"

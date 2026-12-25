@@ -76,7 +76,8 @@ services:
       VKBACKUP_VIEWER_USER: ""
       VKBACKUP_VIEWER_PASSWORD: ""
     volumes:
-      - "${IMPORT_DIR:-./import}:/import:ro"
+      # Writable for uploads. The site itself does not see this folder.
+      - "${IMPORT_DIR:-./import}:/import"
       - "${STATE_DIR:-worker-state}:/data"
       - published:/published
       - control:/control

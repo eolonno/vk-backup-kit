@@ -139,6 +139,7 @@ class WorkerConfig:
     socket: Path | None = None
     poll_s: float = 5.0
     settle_s: float = 30.0
+    max_upload_mb: int = 10_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +359,7 @@ def _validate(cfg: Config) -> None:
     _check(cfg.worker.poll_s >= 1, "worker.poll_s", "must be at least 1")
     _check(cfg.worker.poll_s <= 86400, "worker.poll_s", "must be at most 86400")
     _check(cfg.worker.settle_s >= 0, "worker.settle_s", "must not be negative")
+    _check(cfg.worker.max_upload_mb >= 1, "worker.max_upload_mb", "must be at least 1")
 
     viewer = cfg.viewer
     _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")
@@ -406,6 +408,7 @@ ENV_KEYS = {
     "VKBACKUP_IMPORT_DIR": ("worker", "import_dir"),
     "VKBACKUP_STATUS_FILE": ("worker", "status_file"),
     "VKBACKUP_WORKER_SOCKET": ("worker", "socket"),
+    "VKBACKUP_WORKER_MAX_UPLOAD_MB": ("worker", "max_upload_mb"),
     "VKBACKUP_VIEWER_HOST": ("viewer", "host"),
     "VKBACKUP_VIEWER_PORT": ("viewer", "port"),
     "VKBACKUP_VIEWER_CACHE_DIR": ("viewer", "cache_dir"),

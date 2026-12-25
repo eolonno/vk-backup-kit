@@ -8,6 +8,7 @@ parameters, never a command line, and answers have no names, paths or links.
     POST /plan     {"action": "fetch", "kinds": ["photo"], "chats": [1]}: files and seconds
     POST /jobs     the same fields; begins the job
     POST /stop     ends the running job; what is done so far is kept. {"id": 1} ends only that one
+    POST /upload   an archive (application/zip), for the import folder
 """
 
 from __future__ import annotations
@@ -18,12 +19,14 @@ import socket
 import socketserver
 import stat
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Protocol
 
+from vkbackup import upload
 from vkbackup.errors import ConfigError, RefusedError
 from vkbackup.models import CATEGORIES
 
@@ -33,6 +36,8 @@ _DOWNLOADS = ("fetch", "retry")
 _MAX_BODY = 40_000
 _MAX_CHATS = 2000
 _MAX_CLIENTS = 16
+#: Seconds to take the rest of a refused upload, so that its client can read the answer.
+_DRAIN_S = 30.0
 
 
 class Jobs(Protocol):
@@ -41,6 +46,8 @@ class Jobs(Protocol):
     def submit(self, action: str, kinds: list[str], chats: list[int]) -> None: ...
     def plan(self, action: str, kinds: list[str], chats: list[int]) -> dict[str, int]: ...
     def stop_job(self, number: int | None = None) -> None: ...
+    def upload_limit(self) -> int: ...
+    def upload(self, body: upload.Body) -> None: ...
 
 
 def parse_job(body: bytes) -> tuple[str, list[str], list[int]]:
@@ -104,14 +111,45 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._answer(404, {"error": "not_found"})
 
+    def _length(self, digits: int) -> int:
+        """-1 if it is wrong or has more digits."""
+        length = self.headers.get("Content-Length", "0")
+        valid = length.isascii() and length.isdigit() and len(length) <= digits
+        return int(length) if valid else -1
+
+    def _upload(self) -> None:
+        size = self._length(15)
+        body = upload.Body(self.rfile, max(size, 0))
+        self.connection.settimeout(upload.IDLE_S)
+        try:
+            if self.headers.get_content_type() != "application/zip":
+                self._answer(415, {"error": "not_zip"})
+            elif size == 0:
+                self._answer(400, {"error": "bad_request"})
+            elif not 0 < size <= self.server.jobs.upload_limit():
+                self._answer(413, {"error": "too_large"})
+            else:
+                self.server.jobs.upload(body)
+                self._answer(202, {"ok": True})
+        except RefusedError as exc:
+            self._answer(409, {"error": str(exc)})
+        except upload.CutOffError:
+            return
+        end = time.monotonic() + _DRAIN_S
+        with suppress(upload.CutOffError):
+            while body.left and time.monotonic() < end:
+                body.read()
+
     def do_POST(self) -> None:
         # Read it before any answer, or the client can get an error instead of the answer.
         if "Transfer-Encoding" in self.headers:  # without a length it would count as empty
             self.rfile.read1(64 << 10)
             self._answer(400, {"error": "bad_request"})
             return
-        length = self.headers.get("Content-Length", "0")
-        size = int(length) if length.isascii() and length.isdigit() and len(length) < 10 else -1
+        if self.path == "/upload":
+            self._upload()
+            return
+        size = self._length(9)
         body = self.rfile.read(min(size, 64 << 10)) if size > 0 else b""
         if self.path not in ("/jobs", "/plan", "/stop"):
             self._answer(404, {"error": "not_found"})
