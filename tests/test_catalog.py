@@ -486,6 +486,36 @@ def test_an_estimate_counts_a_link_once(indexed, make_config):
     assert estimate(cfg, indexed, False, ["photo"], [])["files"] == 0
 
 
+def test_an_estimate_also_counts_a_link_that_is_external_elsewhere(indexed, make_config):
+    first, second = [ref for ref in indexed.queue(ALL) if ref.url_kind not in ("none", "external")][
+        :2
+    ]
+    cfg = make_config()
+    before = estimate(cfg, indexed, False, [], [])["files"]
+    indexed.db.execute(
+        "UPDATE attachments SET url = ?, url_kind = 'external' WHERE att_id = ?",
+        (second.url, first.att_id),
+    )
+    assert estimate(cfg, indexed, False, [], [])["files"] == before - 1
+
+
+def test_an_estimate_with_a_plugin_that_takes_everything(indexed, make_config, monkeypatch):
+    monkeypatch.setattr("vkbackup.report.Registry.find", lambda *_args: True)
+    queue = indexed.queue(ALL)
+    assert len(queue) > 3
+    indexed.db.execute("UPDATE attachments SET url = ''")  # each one is a file of its own
+    assert estimate(make_config(), indexed, False, [], [])["files"] == len(queue)
+    indexed.db.execute(
+        "UPDATE attachments SET url = 'http://[broken' WHERE att_id = ?", (queue[0].att_id,)
+    )
+    assert estimate(make_config(), indexed, False, [], [])["files"] == len(queue)
+
+
+def test_an_estimate_reads_row_by_row(indexed, make_config, monkeypatch):
+    monkeypatch.setattr(type(indexed), "queue", None)  # a list of everything
+    assert estimate(make_config(), indexed, False, [], [])["files"] == 4
+
+
 def test_an_estimate_respects_the_pause_per_host(indexed, make_config):
     cfg = make_config()
     slow = replace(

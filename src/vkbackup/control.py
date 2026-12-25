@@ -106,6 +106,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         # Read it before any answer, or the client can get an error instead of the answer.
+        if "Transfer-Encoding" in self.headers:  # without a length it would count as empty
+            self.rfile.read1(64 << 10)
+            self._answer(400, {"error": "bad_request"})
+            return
         length = self.headers.get("Content-Length", "0")
         size = int(length) if length.isascii() and length.isdigit() and len(length) < 10 else -1
         body = self.rfile.read(min(size, 64 << 10)) if size > 0 else b""

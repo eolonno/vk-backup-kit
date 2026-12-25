@@ -410,5 +410,8 @@ def test_chosen_chats_are_not_in_the_file_for_monitoring(project, media):
     assert "chats" not in project.metrics["params"]
     (params,) = project.sql("SELECT params FROM runs WHERE command = 'fetch'")[0]
     assert json.loads(params)["chats"] == [peer]
+    details = [json.loads(p.read_text()) for p in (project.root / "state/runs").glob("*.json")]
+    assert [run["params"]["chats"] for run in details if "chats" in run["params"]] == [[peer]]
+    assert project.run("fetch", "--chats=0") == 0  # a number like any other
     assert project.metrics["remaining"] == 0  # of the chosen chat, not of all
     assert other != peer

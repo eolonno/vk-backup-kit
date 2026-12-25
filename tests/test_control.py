@@ -867,3 +867,65 @@ def test_numbers_of_jobs_go_on_after_a_restart(control):
     again = Worker(first.cfg, first.config_path)
     again.submit("import", [], [])
     assert again.status()["job"]["id"] > before
+
+
+def test_numbers_of_jobs_go_on_after_a_quick_restart(control, monkeypatch):
+    """Also if the clock was set back meanwhile."""
+    first = control.worker
+    first.submit("import", [], [])
+    before = first.status()["job"]["id"]
+    monkeypatch.setattr(worker_module.time, "time", lambda: 1_000_000.0)
+    again = Worker(first.cfg, first.config_path)
+    again.submit("import", [], [])
+    assert again.status()["job"]["id"] > before
+
+
+@pytest.mark.parametrize("number", ["7", True, None, 1.5, -5, 2**60])
+def test_a_damaged_number_in_the_memory_is_ignored(control, number):
+    first = control.worker
+    (first.cfg.state.dir / "worker.json").write_text(json.dumps({"job": number}))
+    again = Worker(first.cfg, first.config_path)
+    again.submit("import", [], [])
+    assert abs(again.status()["job"]["id"] - time.time()) < 100
+
+
+def test_a_job_starts_also_if_its_number_cannot_be_saved(control, monkeypatch):
+    def full(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(worker_module, "write_json_atomic", full)
+    control.worker.submit("import", [], [])
+    assert control.worker.status()["job"]
+
+
+def test_a_stop_for_job_zero_is_not_for_any_job(control):
+    control.worker.submit("import", [], [])
+    with pytest.raises(RefusedError, match="no_job"):
+        control.worker.stop_job(0)
+
+
+@pytest.mark.parametrize("path", ["/stop", "/jobs"])
+def test_a_body_without_a_length_is_refused(control, monkeypatch, path):
+    """It would count as empty, and an empty stop ends any job."""
+    slow(monkeypatch)
+    with control:
+        control.imported()
+        control.call("POST", "/jobs", {"action": "verify"})
+        with closing(socket.socket(socket.AF_UNIX)) as client:
+            client.settimeout(10)
+            client.connect(str(control.path))
+            head = f"POST {path} HTTP/1.1\r\nHost: worker\r\nTransfer-Encoding: chunked\r\n\r\n"
+            client.sendall(head.encode() + b'8\r\n{"id":1}\r\n0\r\n\r\n')
+            assert b" 400 " in client.recv(1000)
+        assert control.status()["job"]
+
+
+def test_the_log_has_no_details_of_a_failed_plan(control, monkeypatch, caplog):
+    def fail(*_args):
+        raise VkBackupError("cannot read /home/me/secret")
+
+    with control:
+        control.imported()
+        monkeypatch.setattr(worker_module, "estimate", fail)
+        control.call("POST", "/plan", {"action": "fetch"})
+    assert "VkBackupError" in caplog.text and "secret" not in caplog.text

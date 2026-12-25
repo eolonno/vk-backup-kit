@@ -78,13 +78,21 @@ def status_text(catalog: Catalog, scope: ScopeConfig, backend: str, enriched: st
     return "\n".join(lines)
 
 
+def _host(url: str | None) -> str:
+    try:
+        return urlsplit(url or "").hostname or ""
+    except ValueError:  # an address that is no address
+        return ""
+
+
 def estimate(
     cfg: Config, catalog: Catalog, retry: bool, kinds: Sequence[str], chats: Sequence[int]
 ) -> dict[str, int]:
     """Files that `fetch` would ask for without a session, and about how long the pauses take.
 
-    `fetch` asks for a link only once, also if it is in many messages. Reads row by row, because
-    this runs in the worker, next to everything else.
+    A link counts once, also if it is in many messages. `fetch` can ask more often: a link that
+    fails is tried for each of them, and a known file that is missing in the storage again. Reads
+    row by row, because this runs in the worker, next to everything else.
     """
     registry = Registry(ResolverContext(cfg, PoliteClient(Policy.anonymous(cfg.fetch)), None))
     seen: set[int] = set()
@@ -96,7 +104,7 @@ def estimate(
         seen.add(link)
         if ref.url and catalog.verified_sha_for_url(ref.url):
             continue
-        hosts[urlsplit(ref.url or "").hostname or ""] += 1
+        hosts[_host(ref.url)] += 1
     files, busiest = hosts.total(), max(hosts.values(), default=0)
     pace = cfg.fetch.interval_s + cfg.fetch.jitter_s / 2
     seconds = max(files * pace, busiest * cfg.fetch.per_host_interval_s)

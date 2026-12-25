@@ -134,6 +134,9 @@ class Worker:
         self._last_job: dict[str, Any] | None = None
         #: Goes on after a restart, so that an old page cannot stop a new job by its number.
         self._job_number = int(time.time())
+        last = self._memory.get("job")
+        if type(last) is int and last < 2**53:  # more is not exact in JavaScript
+            self._job_number = max(self._job_number, last)
         self._job_begun = False
         self._planning = threading.Lock()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
@@ -290,6 +293,8 @@ class Worker:
             if action != "import":
                 self._require_catalog()
             self._job_number += 1
+            with suppress(OSError):  # a full disk; the time is nearly always enough
+                self._remember(job=self._job_number)
             self._job = {
                 "id": self._job_number, "action": action, "kinds": kinds, "chats": chats,
             }  # fmt: skip
@@ -544,9 +549,9 @@ class Worker:
         return data if isinstance(data, dict) else {}
 
     def _remember(self, **values: Any) -> None:
-        for key, value in values.items():
-            self._memory[key] = value
-        write_json_atomic(self._memory_path, self._memory)
+        with self._lock:  # new jobs come from another thread
+            self._memory.update(values)
+            write_json_atomic(self._memory_path, self._memory)
 
     # -- commands -----------------------------------------------------------------------
 
