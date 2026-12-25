@@ -396,6 +396,9 @@ export async function buildFixture(root: string): Promise<Fixture> {
             album?: string;
             extra?: string;
             attachments?: [string, string][];
+            picture?: string;
+            /** Hash of the stored picture. */
+            stored?: string;
         } = {},
     ) => {
         const iso = at && `${at}+03:00`;
@@ -414,7 +417,7 @@ export async function buildFixture(root: string): Promise<Fixture> {
             title,
             more.text === undefined ? '' : more.text,
             more.url ?? '',
-            '',
+            more.picture ?? '',
             iso,
             iso ? Date.parse(iso) / 1000 : 0,
             at ?? '',
@@ -422,16 +425,24 @@ export async function buildFixture(root: string): Promise<Fixture> {
             JSON.stringify(more.attachments ?? []),
             more.hidden ?? 0,
         );
+        if (!more.stored) return;
+        const { id } = db.query('SELECT MAX(id) AS id FROM entries').get() as { id: number };
+        insert('results', -id, 'verified', more.stored, 200, '', 'r1', 1, '2024-01-01T00:00:00Z');
     };
     entry('friends', ALICE, 'Alice Example', '2017-08-09T10:00:00');
     entry('friends', BORIS, 'Борис Примеров', '2016-01-02T10:00:00', { current: 0 });
     entry('requests', CLARA, 'Clara Quiet', null);
     entry('subscriptions', SHOP, 'Sample Shop', null);
     entry('gifts', ALICE, 'Alice Before', '2018-01-01T00:30:00', { text: 'Happy <b>birthday</b>' });
-    entry('gifts', ALICE, 'Alice Example', '2020-01-01T10:00:00');
+    entry('gifts', ALICE, 'Alice Example', '2020-01-01T10:00:00', {
+        picture: 'https://vk.ru/images/gift/7/256.png',
+        stored: await store(square),
+    });
     entry('friends', 6006, 'Hidden', null, { hidden: 1 });
     entry('gifts', BORIS, 'Борис Примеров', '2019-01-01T10:00:00', { text: null });
-    entry('gifts', null, 'DELETED', '2015-01-01T10:00:00');
+    entry('gifts', null, 'DELETED', '2015-01-01T10:00:00', {
+        picture: 'https://vk.ru/images/gift/8/256.png',
+    });
     entry('gifts', OWNER, 'Olga Owner', '2014-01-01T10:00:00', { text: 'To myself' });
     entry('profile', null, 'City', null, { text: 'Minsk' });
     entry('profile', null, 'Mobile', null, { hidden: 1 });

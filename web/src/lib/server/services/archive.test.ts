@@ -14,7 +14,13 @@ function archive(entries: Fields[], files: [string, string][] = [], timezone = '
     db.run(`CREATE TABLE entries(id INTEGER PRIMARY KEY, section TEXT, position INTEGER DEFAULT 0,
         group_id TEXT DEFAULT '', album TEXT DEFAULT '', person_id INTEGER, title TEXT DEFAULT '',
         text TEXT DEFAULT '', url TEXT DEFAULT '', ts INTEGER DEFAULT 0, extra TEXT DEFAULT '',
-        attachments TEXT DEFAULT '[]', current INTEGER DEFAULT 1, hidden INTEGER DEFAULT 0)`);
+        attachments TEXT DEFAULT '[]', current INTEGER DEFAULT 1, hidden INTEGER DEFAULT 0,
+        picture TEXT DEFAULT '')`);
+    db.run('CREATE TABLE results(att_id INTEGER PRIMARY KEY, status TEXT, sha256 TEXT)');
+    db.run('CREATE TABLE files(sha256 TEXT PRIMARY KEY, media_type TEXT)');
+    db.run(`INSERT INTO files VALUES('a', 'image/png'), ('b', 'text/html')`);
+    db.run(`INSERT INTO results VALUES(-1, 'verified', 'a'), (1, 'verified', 'b'),
+        (-2, 'spooled', 'a'), (-3, 'verified', 'b'), (-4, 'not_found_or_denied', NULL)`);
     db.run('CREATE TABLE coverage(name TEXT, state TEXT, entries INTEGER DEFAULT 0)');
     for (const fields of entries) {
         const names = Object.keys(fields);
@@ -61,6 +67,16 @@ describe('a damaged row costs only what is damaged', () => {
         const { entries } = await archive(rows, [], 'UTC').section('gifts', {});
         expect(entries.map((e) => e.date).sort()).toEqual(['1001-01-01', '1905-06-07']);
     });
+});
+
+test('a picture is shown when it is stored, and counted while nobody has asked for it', async () => {
+    const rows = [1, 2, 3, 4, 5, 6].map((id) => ({ id, section: 'gifts', picture: 'https://x/' }));
+    const list = await archive([...rows, { id: 7, section: 'gifts' }]).section('gifts', {});
+    expect(list.entries.map((e) => e.picture)).toEqual(['a', null, null, null, null, null, null]);
+    expect(list.pending).toBe(2); // 5 and 6
+    const hidden = archive([{ id: 1, section: 'profile', picture: 'https://x/', hidden: 1 }]);
+    const contact = await hidden.section('profile', {});
+    expect([contact.entries[0]!.picture, contact.pending]).toEqual([null, 0]);
 });
 
 test('nothing of a contact field but its name leaves the catalog', async () => {

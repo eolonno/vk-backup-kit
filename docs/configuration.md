@@ -59,6 +59,10 @@ Limits what `plan`, `fetch`, `status` and `report` consider. All conditions must
 | `own_uploads_only` | `false` | Only attachments from messages you sent |
 | `date_from`, `date_to` | none | Dates such as `2020-01-31`, both inclusive |
 
+The pictures of gifts, albums and your profile count as `photo` and belong to no chat. `plan` and
+`fetch` leave them out if `chat_kinds`, `include_chats`, `own_uploads_only` or `--chats` limits the
+chats.
+
 `vkbackup report` lists the ids of all chats with `--format json`.
 
 ## `[fetch]`

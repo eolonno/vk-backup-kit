@@ -26,6 +26,10 @@ interface Row {
     attachments: string;
     current: number;
     hidden: number;
+    /** Hash of the stored picture. */
+    picture: string | null;
+    /** There is a picture that no download has asked for. */
+    pending: number;
 }
 
 /** The addresses come from the archive, so they could be anything. */
@@ -51,7 +55,9 @@ function pairs(json: string): [string, string][] {
 
 /** Of contact data, only the name of the field is for the pages. */
 const withoutContacts = (row: Row): Row =>
-    row.hidden ? { ...row, text: '', extra: '', url: '', attachments: '[]' } : row;
+    row.hidden
+        ? { ...row, text: '', extra: '', url: '', attachments: '[]', picture: null, pending: 0 }
+        : row;
 
 export class ArchiveService {
     constructor(
@@ -99,10 +105,16 @@ export class ArchiveService {
         return memo(await this.snapshots.get(), `archive:${section}`, () =>
             this.catalog.db
                 .query<Row, [string]>(
-                    `SELECT id, group_id, album, person_id, title, text, url, ts, extra,
-                        attachments, current, hidden
-                     FROM entries WHERE section = ?
-                     ORDER BY ts DESC, position, id`,
+                    // In `results`, an entry has its own number with a minus.
+                    `SELECT e.id, group_id, album, person_id, title, text, url, ts, extra,
+                        attachments, current, hidden, f.sha256 AS picture,
+                        e.picture <> '' AND r.att_id IS NULL AS pending
+                     FROM entries e
+                     LEFT JOIN results r ON r.att_id = -e.id
+                     LEFT JOIN files f ON f.sha256 = r.sha256 AND r.status = 'verified'
+                        AND f.media_type LIKE 'image/%'
+                     WHERE section = ?
+                     ORDER BY ts DESC, position, e.id`,
                 )
                 .all(section)
                 .map(withoutContacts),
@@ -143,6 +155,7 @@ export class ArchiveService {
             page,
             pages,
             old: all.filter((row) => row.current === 0).length,
+            pending: rows.filter((row) => row.pending).length,
             groups: [...groups.values()].sort((a, b) => b.entries - a.entries),
         };
     }
@@ -164,6 +177,7 @@ export class ArchiveService {
             })),
             current: row.current === 1,
             hidden: row.hidden === 1,
+            picture: row.picture,
         };
     }
 }

@@ -22,6 +22,7 @@ All notable changes are listed here. The format follows
   gifts, comments, earlier names and since when you are friends. Names in chats lead there.
 - Archive in the web app: your profile, gifts, photos, comments, likes, bookmarks and the other pages
   of the archive, each with search, and which files were read. Contact data is left out.
+- `fetch` also gets the pictures of gifts, albums and the profile, and the archive pages show them.
 - `open_range` for storage backends, with a default for existing plugins.
 - `compose.yaml` with the web app and the worker, and ready-made images. See
   [docs/docker.md](docs/docker.md).

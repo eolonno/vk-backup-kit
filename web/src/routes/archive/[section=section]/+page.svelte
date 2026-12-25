@@ -1,8 +1,9 @@
 <script lang="ts">
     import { untrack } from 'svelte';
-    import { query } from '#lib/api.ts';
+    import { mediaUrl, query } from '#lib/api.ts';
     import Empty from '#lib/components/common/Empty.svelte';
     import ListPage from '#lib/components/common/ListPage.svelte';
+    import Thumb from '#lib/components/media/Thumb.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { number, shortDate, t } from '#lib/i18n/index.ts';
     import type { ArchiveEntry } from '#lib/types/api.ts';
@@ -29,6 +30,8 @@
     }
 
     const rows = $derived(list.entries.map((entry) => ({ entry, name: heading(entry) })));
+    /** Then the names of all rows start at the same place. */
+    const pictures = $derived(list.entries.some((entry) => entry.picture));
 
     const LINK = 'font-medium text-primary hover:underline';
     const CHIP =
@@ -81,6 +84,12 @@
     <p class="pt-3 text-sm text-muted-foreground" role="status">
         {t.archive.count(list.total)}
     </p>
+    {#if list.pending}
+        <p class="text-sm text-muted-foreground">
+            {t.archive.pending(list.pending)}.
+            <a href="/backup" class={LINK}>{t.backup.title}</a>
+        </p>
+    {/if}
     {#if filter.old}
         <p class="text-sm text-muted-foreground">
             {t.people.notCurrent}.
@@ -98,64 +107,81 @@
     {#if list.entries.length}
         <ul class="mt-1 divide-y text-sm" data-testid="entries">
             {#each rows as { entry, name } (entry.id)}
-                <li class="flex items-baseline gap-4 py-2.5">
-                    <div class="min-w-0 flex-1 wrap-anywhere">
-                        {#if name}
-                            <p class={section === 'profile' ? 'text-muted-foreground' : ''}>
-                                {#if entry.person !== null}
-                                    <a href="/people/{entry.person}" class={LINK}>{name}</a>
-                                {:else if entry.link}
-                                    <a
-                                        href={entry.link}
-                                        target="_blank"
-                                        rel="noopener noreferrer external"
-                                        class={LINK}
-                                    >
-                                        {name}
-                                    </a>
-                                {:else}{name}{/if}
-                            </p>
-                        {/if}
-                        {#if entry.hidden}
-                            <p class="text-muted-foreground italic">{t.archive.hidden}</p>
-                        {:else if entry.text === null}
-                            <p class="text-muted-foreground italic">{t.people.textLeftOut}</p>
-                        {:else if entry.text}
-                            <p class="whitespace-pre-line">{entry.text}</p>
-                        {/if}
-                        {#if entry.extra}
-                            <p class="text-muted-foreground">{entry.extra}</p>
-                        {/if}
-                        {#each entry.attachments as attachment, i (i)}
-                            <p>
-                                {#if attachment.link}
-                                    <a
-                                        href={attachment.link}
-                                        target="_blank"
-                                        rel="noopener noreferrer external"
-                                        class={LINK}
-                                    >
-                                        {attachment.title || t.media.openExternal}
-                                    </a>
-                                {:else}{attachment.title}{/if}
-                            </p>
-                        {/each}
-                        {#if entry.link && entry.text}
-                            <a
-                                href={entry.link}
-                                target="_blank"
-                                rel="noopener noreferrer external"
-                                class="text-xs {LINK}"
+                <li class="flex gap-4 py-2.5">
+                    {#if entry.picture}
+                        <a
+                            href={mediaUrl(entry.picture)}
+                            data-sveltekit-reload
+                            aria-label={t.archive.openPicture}
+                            class="relative size-20 shrink-0 overflow-hidden rounded-lg"
+                        >
+                            <Thumb file={{ sha256: entry.picture, kind: 'photo' }} />
+                        </a>
+                    {:else if pictures}
+                        <span class="w-20 shrink-0"></span>
+                    {/if}
+                    <div class="flex min-w-0 flex-1 items-baseline gap-4">
+                        <div class="min-w-0 flex-1 wrap-anywhere">
+                            {#if name}
+                                <p class={section === 'profile' ? 'text-muted-foreground' : ''}>
+                                    {#if entry.person !== null}
+                                        <a href="/people/{entry.person}" class={LINK}>{name}</a>
+                                    {:else if entry.link}
+                                        <a
+                                            href={entry.link}
+                                            target="_blank"
+                                            rel="noopener noreferrer external"
+                                            class={LINK}
+                                        >
+                                            {name}
+                                        </a>
+                                    {:else}{name}{/if}
+                                </p>
+                            {/if}
+                            {#if entry.hidden}
+                                <p class="text-muted-foreground italic">{t.archive.hidden}</p>
+                            {:else if entry.text === null}
+                                <p class="text-muted-foreground italic">{t.people.textLeftOut}</p>
+                            {:else if entry.text}
+                                <p class="whitespace-pre-line">{entry.text}</p>
+                            {/if}
+                            {#if entry.extra}
+                                <p class="text-muted-foreground">{entry.extra}</p>
+                            {/if}
+                            {#each entry.attachments as attachment, i (i)}
+                                <p>
+                                    {#if attachment.link}
+                                        <a
+                                            href={attachment.link}
+                                            target="_blank"
+                                            rel="noopener noreferrer external"
+                                            class={LINK}
+                                        >
+                                            {attachment.title || t.media.openExternal}
+                                        </a>
+                                    {:else}{attachment.title}{/if}
+                                </p>
+                            {/each}
+                            {#if entry.link && entry.text}
+                                <a
+                                    href={entry.link}
+                                    target="_blank"
+                                    rel="noopener noreferrer external"
+                                    class="text-xs {LINK}"
+                                >
+                                    {t.media.openOriginal}
+                                </a>
+                            {/if}
+                        </div>
+                        {#if entry.date}
+                            <time
+                                datetime={entry.date}
+                                class="shrink-0 text-xs text-muted-foreground"
                             >
-                                {t.media.openOriginal}
-                            </a>
+                                {shortDate(entry.date)}
+                            </time>
                         {/if}
                     </div>
-                    {#if entry.date}
-                        <time datetime={entry.date} class="shrink-0 text-xs text-muted-foreground">
-                            {shortDate(entry.date)}
-                        </time>
-                    {/if}
                 </li>
             {/each}
         </ul>

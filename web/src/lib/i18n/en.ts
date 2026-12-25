@@ -299,6 +299,9 @@ export const en = {
             story: 'Stories',
         } as Record<string, string>,
         kinds: 'Kinds and albums',
+        openPicture: 'Open the picture',
+        pending: (n: number) =>
+            `${count(n, 'picture', 'pictures')} ${n === 1 ? 'is' : 'are'} not downloaded yet`,
         all: 'All',
         find: 'Search in this section',
         count: (n: number) => count(n, 'entry', 'entries'),
@@ -487,7 +490,7 @@ export const en = {
         } as Record<string, string>,
         download: 'Download files',
         downloadHint:
-            'Gets the photos, voice messages and files behind the links in your archive from VK. Your VK login is never used, so some files cannot be reached.',
+            'Gets the photos, voice messages and files behind the links in your archive from VK, also the pictures of gifts and albums. Your VK login is never used, so some files cannot be reached.',
         kinds: 'Types of files',
         allKinds: 'Select none to get all types.',
         wait: 'You can start something when the worker is free.',

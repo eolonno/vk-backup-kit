@@ -105,6 +105,8 @@ those of another website and refuses them.
 - Archive has everything else, such as your profile, gifts, comments and likes. What the newest
   archive no longer has is kept behind a link of its own. Phone numbers, email addresses, payments and
   support requests are not shown.
+- Pictures of gifts, albums and your profile are only links in the archive. They appear after a
+  download from the Backup page that includes photos of all chats.
 - After a start or a new catalog, the counts are read once. With a million messages this takes
   about six seconds.
 - Thumbnails are made when they are first seen. From a slow remote, the first look at a gallery takes

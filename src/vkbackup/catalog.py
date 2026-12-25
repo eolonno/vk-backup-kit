@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import sqlite3
@@ -10,13 +11,14 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date, datetime
 from fnmatch import fnmatchcase
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
 from vkbackup.config import ScopeConfig
 from vkbackup.errors import VkBackupError
-from vkbackup.export import Message, whole_number
-from vkbackup.models import AttachmentRef, Occurrence, Status, StoredFile
+from vkbackup.export import Message, classify_url, whole_number
+from vkbackup.models import CHAT_KINDS, AttachmentRef, Occurrence, Status, StoredFile
 from vkbackup.sections import TEXTS, Entry, entry_key
 from vkbackup.util import now_iso
 
@@ -180,6 +182,9 @@ _ENTRY_COLUMNS = (
     "text", "url", "picture", "ts_iso", "ts", "date_text", "extra", "attachments", "hidden",
 )  # fmt: skip
 
+#: In place of a chat, for pictures of the pages next to the chats.
+ARCHIVE_PAGES = 0
+
 #: Prefix in ``meta`` for storages that lost files.
 _EMPTIED = "storage:"
 
@@ -244,6 +249,11 @@ def _entry_values(entry: Entry, position: int, current: bool) -> tuple[object, .
     )
 
 
+def _file(url: str) -> str:
+    """An address without its signature, which is new in every archive."""
+    return url.partition("?")[0]
+
+
 def _marks(values: Sequence[object]) -> str:
     return ",".join("?" * len(values))
 
@@ -280,6 +290,9 @@ def describe(exc: sqlite3.Error) -> str:
 
 class Catalog:
     """Thin, typed wrapper around the database. Used by one process at a time."""
+
+    #: Stored pictures of entries by address, and ``total_changes`` when they were read.
+    _entry_files: tuple[int, dict[str, str]] = (-1, {})
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -491,6 +504,7 @@ class Catalog:
         """
         saved: dict[str, list[tuple[int, str | None, str]]] = {}
         numbers: Counter[str] = Counter()
+        pictures: dict[int, str] = {}
         for id_, key, number, text, picture in self.db.execute(
             "SELECT id, key, number, text, picture FROM entries WHERE section = ?"
             " ORDER BY current DESC, number",
@@ -498,12 +512,13 @@ class Catalog:
         ):
             saved.setdefault(key, []).append((id_, text, picture))
             numbers[key] = max(numbers[key], number + 1)
+            pictures[id_] = picture
         if refresh and complete:
             self.db.execute("UPDATE entries SET current = 0 WHERE section = ?", (section,))
         groups: dict[str, list[tuple[int, Entry]]] = {}
         for position, entry in enumerate(entries):
             groups.setdefault(entry_key(entry), []).append((position, entry))
-        new, known, texts, albums = [], [], [], []
+        new, known, texts, albums, replaced = [], [], [], [], []
         for key, group in groups.items():
             one = group[0][1]
             replace = section not in TEXTS or (section == "photos" and bool(one.url))
@@ -515,6 +530,9 @@ class Catalog:
                     numbers[key] += 1
                 elif refresh:
                     known.append((*values, id_))
+                    # Without a link of its own, another address can be another picture.
+                    if not entry.url and _file(entry.picture) != _file(pictures[id_]):
+                        replaced.append((-id_,))
                 else:
                     if entry.text is not None:
                         texts.append((entry.text, id_))
@@ -528,6 +546,7 @@ class Catalog:
         special = {"album": "album = COALESCE(NULLIF(?, ''), album)"}
         update = ", ".join(special.get(name, f"{name} = ?") for name in _ENTRY_COLUMNS[3:])
         self.db.executemany(f"UPDATE entries SET {update} WHERE id = ?", known)
+        self.db.executemany("DELETE FROM results WHERE att_id = ?", replaced)
         # What is missing comes back, also from an older archive.
         self.db.executemany("UPDATE entries SET text = ? WHERE id = ? AND text IS NULL", texts)
         self.db.executemany("UPDATE entries SET album = ? WHERE id = ? AND album = ''", albums)
@@ -671,15 +690,53 @@ class Catalog:
             where += f" AND a.category IN ({_marks(kinds)})"
             params += kinds
         skip = sorted(done)
+        pictures = [] if chats else self._pictures(scope, kinds, skip)
         rows = self.db.execute(
-            "SELECT a.att_id, a.peer_id, a.msg_id, a.ord, a.type, a.category, a.url, a.url_kind"
+            "SELECT a.att_id, a.peer_id, a.msg_id, a.ord, a.type, a.category, a.url, a.url_kind,"
+            " a.url_kind <> 'none', COALESCE(r.status, '') = 'retryable', COALESCE(r.attempt, 0)"
             f" {_JOIN} WHERE {where} AND (r.status IS NULL OR r.status NOT IN ({_marks(skip)}))"
-            " ORDER BY a.url_kind <> 'none', COALESCE(r.status, '') = 'retryable',"
-            " COALESCE(r.attempt, 0), m.is_self DESC, a.att_id",
+            " ORDER BY 9, 10, 11, m.is_self DESC, a.att_id",
             (*params, *skip),
         )
-        for row in rows:
-            yield AttachmentRef(*row)
+        files = ((tuple(row[8:]), AttachmentRef(*row[:8])) for row in rows)
+        for _order, ref in heapq.merge(files, pictures, key=itemgetter(0)):
+            yield ref
+
+    def _pictures(
+        self, scope: ScopeConfig, kinds: Sequence[str], skip: Sequence[str]
+    ) -> list[tuple[tuple[int, ...], AttachmentRef]]:
+        """Pictures of gifts, albums and the profile, with their place in the queue.
+
+        They count as photos and belong to no chat, so a scope with only some chats leaves them
+        out. In ``results``, an entry has its own number with a minus.
+        """
+        types = scope.attachment_types
+        if (
+            (kinds and "photo" not in kinds)
+            or (types and "photo" not in types)
+            or scope.include_chats
+            or scope.own_uploads_only
+            or set(CHAT_KINDS) - set(scope.chat_kinds)
+        ):
+            return []
+        first, last = scope.date_from, scope.date_to
+        rows = self.db.execute(
+            "SELECT -e.id, e.picture, COALESCE(r.status, '') = 'retryable', COALESCE(r.attempt, 0)"
+            " FROM entries e LEFT JOIN results r ON r.att_id = -e.id"
+            " WHERE e.picture <> '' AND e.hidden = 0"
+            f" AND (r.status IS NULL OR r.status NOT IN ({_marks(skip)}))"
+            " AND (? IS NULL OR substr(e.ts_iso, 1, 10) >= ?)"
+            " AND (? IS NULL OR substr(e.ts_iso, 1, 10) <= ?)"
+            " ORDER BY 3, 4, e.id",
+            (*skip, *[first and first.isoformat()] * 2, *[last and last.isoformat()] * 2),
+        )
+        found: list[tuple[tuple[int, ...], AttachmentRef]] = []
+        for number, url, failed, attempt in rows:
+            # The archive shows it as an image, so an address of VK is one, whatever it looks like.
+            kind = "external" if classify_url(url) == "external" else "direct"
+            ref = AttachmentRef(number, ARCHIVE_PAGES, "", 0, "Photo", "photo", url, kind)
+            found.append(((1, failed, attempt), ref))
+        return found
 
     def record(
         self,
@@ -720,7 +777,16 @@ class Catalog:
             " WHERE a.url = ? AND r.sha256 IS NOT NULL LIMIT 1",
             (url,),
         ).fetchone()
-        return row[0] if row else None
+        if row:
+            return str(row[0])
+        # ``picture`` has no index, so the few that are stored are read at once.
+        if self._entry_files[0] != self.db.total_changes:
+            stored = self.db.execute(
+                "SELECT e.picture, r.sha256 FROM results r CROSS JOIN entries e ON e.id = -r.att_id"
+                " WHERE r.att_id < 0 AND r.sha256 IS NOT NULL"
+            )
+            self._entry_files = self.db.total_changes, dict(stored.fetchall())
+        return self._entry_files[1].get(url)
 
     def spooled(self) -> list[tuple[str, str]]:
         """(sha256, ext) of downloaded files whose upload is not confirmed yet."""
