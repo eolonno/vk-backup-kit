@@ -1,0 +1,88 @@
+import { expect, test } from '@playwright/test';
+
+test('the archive leads to its sections', async ({ page }) => {
+    await page.goto('/');
+    const main = page.getByRole('navigation', { name: 'Main' });
+    await main.getByRole('link', { name: 'Archive' }).click();
+    await expect(page).toHaveURL('/archive');
+    const sections = page.getByTestId('sections');
+    await expect(sections.getByRole('link').first()).toContainText('My profile');
+    await expect(page.getByText('profile/new-thing.html')).toBeVisible();
+    await sections.getByRole('link', { name: /Likes/ }).click();
+    await expect(page).toHaveURL('/archive/likes');
+    await expect(page.getByTestId('entries').getByRole('listitem')).toHaveCount(60);
+});
+
+test('my profile shows its fields, but no contact data', async ({ page }) => {
+    await page.goto('/archive/profile');
+    await expect(page.getByText('Minsk')).toBeVisible();
+    await expect(page.getByText('Contact data, left out on purpose')).toBeVisible();
+});
+
+test('a section can be filtered, searched and paged', async ({ page }) => {
+    await page.goto('/archive/likes');
+    await page.getByRole('link', { name: 'Next' }).click();
+    await expect(page).toHaveURL('/archive/likes?page=2');
+    await page.getByRole('link', { name: /Posts/ }).click();
+    await expect(page).toHaveURL('/archive/likes?group=post');
+    await expect(page.getByTestId('entries').getByRole('listitem')).toHaveCount(30);
+    await page.getByRole('searchbox', { name: 'Search in this section' }).fill('photo1_101');
+    await expect(page.getByTestId('entries').getByRole('listitem')).toHaveCount(1);
+    await expect(page).toHaveURL(/group=post/);
+});
+
+test('texts are never HTML, and links lead only to web pages', async ({ page }) => {
+    await page.goto('/archive/comments');
+    await expect(page.getByText('Ещё <i>один</i> комментарий')).toBeVisible();
+    expect(await page.getByText('Gone', { exact: true }).count()).toBe(0);
+    await page.getByRole('link', { name: /No longer in the newest archive/ }).click();
+    await expect(page).toHaveURL('/archive/comments?old=1');
+    await expect(page.getByText('Gone', { exact: true })).toBeVisible();
+    await page.getByRole('searchbox', { name: 'Search in this section' }).fill('gon');
+    await expect(page).toHaveURL('/archive/comments?q=gon&old=1');
+    await page.getByRole('link', { name: 'Back to the newest archive' }).click();
+    await expect(page).toHaveURL('/archive/comments?q=gon');
+    await page.goto('/archive/bookmarks');
+    await expect(page.getByText('Odd link')).toBeVisible();
+    expect(await page.locator('a[href^="javascript"]').count()).toBe(0);
+});
+
+test('a gift leads to its sender, except for the owner', async ({ page }) => {
+    await page.goto('/archive/gifts');
+    const gifts = page.getByTestId('entries');
+    await expect(gifts.getByText('To myself')).toBeVisible();
+    expect(await gifts.getByRole('link', { name: 'Olga Owner' }).count()).toBe(0);
+    await gifts.getByRole('link', { name: 'Alice Example' }).click();
+    await expect(page).toHaveURL('/people/2002');
+});
+
+test('wrong addresses are errors, and the API has the same data', async ({ page, request }) => {
+    expect((await page.goto('/archive/payments'))?.status()).toBe(404);
+    expect((await request.get('/archive/likes?page=0')).status()).toBe(400);
+    const overview = await (await request.get('/api/v1/archive')).json();
+    expect(overview.files).toEqual({ read: 1, skipped: 1, unknown: 1 });
+    const likes = await (await request.get('/api/v1/archive/likes?group=post')).json();
+    expect(likes).toMatchObject({ total: 30, pages: 1 });
+});
+
+test.describe('on a small phone', () => {
+    test.use({ viewport: { width: 320, height: 640 } });
+
+    test('nothing is wider than the screen', async ({ page }) => {
+        for (const address of [
+            '/archive',
+            '/archive/profile',
+            '/archive/likes',
+            '/archive/gifts',
+        ]) {
+            await page.goto(address);
+            const wide = await page.evaluate(
+                () =>
+                    [...document.querySelectorAll('main *')].filter(
+                        (node) => node.getBoundingClientRect().right > innerWidth + 0.5,
+                    ).length,
+            );
+            expect(wide, address).toBe(0);
+        }
+    });
+});

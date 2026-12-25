@@ -1,5 +1,6 @@
 <script lang="ts">
     import { page } from '$app/state';
+    import Archive from '@lucide/svelte/icons/archive';
     import ChartColumn from '@lucide/svelte/icons/chart-column';
     import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
     import Info from '@lucide/svelte/icons/info';
@@ -20,6 +21,7 @@
         { href: '/search', label: t.nav.search, icon: Search },
         { href: '/stats', label: t.nav.stats, icon: ChartColumn },
         { href: '/people', label: t.nav.people, icon: Users },
+        { href: '/archive', label: t.nav.archive, icon: Archive },
         { href: '/backup', label: t.nav.backup, icon: HardDriveDownload },
         { href: '/about', label: t.nav.aboutShort, icon: Info },
     ];
@@ -58,12 +60,12 @@
             <kbd class="rounded border px-1 font-mono text-[0.6875rem]">Ctrl K</kbd>
         </button>
     </div>
-    <nav aria-label={t.nav.label} class="flex gap-1 px-2 pb-2">
+    <nav aria-label={t.nav.label} class="flex px-2 pb-2 lg:gap-1">
         {#each LINKS as { href, label, icon: Icon } (href)}
             <a
                 {href}
                 aria-current={page.url.pathname.startsWith(href) ? 'page' : undefined}
-                class="flex h-12 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary"
+                class="flex h-12 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg text-[0.6875rem] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary lg:text-xs"
             >
                 <Icon class="size-4" />
                 {label}

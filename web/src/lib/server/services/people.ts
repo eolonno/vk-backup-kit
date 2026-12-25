@@ -156,6 +156,11 @@ export class PeopleService {
         };
     }
 
+    /** Whether there is a page about them. */
+    async has(id: number): Promise<boolean> {
+        return (await this.#everyone()).has(id);
+    }
+
     async profile(id: number): Promise<PersonProfile> {
         const person = (await this.#everyone()).get(id);
         if (!person) throw new NotFound('no such person');
