@@ -265,6 +265,9 @@ curl --unix-socket worker.sock http://worker/jobs --json '{"action": "fetch", "k
 curl --unix-socket worker.sock http://worker/stop -X POST
 ```
 
+`/stop` ends the running job. With `{"id": 1}`, the number from `/status`, it ends only that job and
+otherwise answers `no_job`.
+
 `kinds` and `chats` are possible for `fetch` and `retry`: the names that `vkbackup fetch --help` lists,
 and the numbers of up to 2000 chats. They only narrow what `[scope]` allows. Leave `chats` out for
 all of them; an empty list is refused. `/plan` answers with the number of `files` to request and about

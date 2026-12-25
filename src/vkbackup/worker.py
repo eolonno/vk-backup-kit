@@ -132,7 +132,8 @@ class Worker:
         self._lock = threading.RLock()  # for the jobs, which come from another thread
         self._job: dict[str, Any] | None = None
         self._last_job: dict[str, Any] | None = None
-        self._job_number = 0
+        #: Goes on after a restart, so that an old page cannot stop a new job by its number.
+        self._job_number = int(time.time())
         self._job_begun = False
         self._planning = threading.Lock()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
@@ -293,12 +294,13 @@ class Worker:
                 "id": self._job_number, "action": action, "kinds": kinds, "chats": chats,
             }  # fmt: skip
 
-    def stop_job(self) -> None:
+    def stop_job(self, number: int | None = None) -> None:
+        """Stop the running job, or only the one with this number."""
         there = {}
         with suppress(OSError):  # a stop must work without the folder too
             there = {archive[0]: (archive, self.clock()) for _path, archive in self._archives()}
         with self._lock:
-            if not self._job:
+            if not self._job or number not in (None, self._job["id"]):
                 raise RefusedError("no_job")
             if self._job["action"] == "import":
                 self._held.update(there)  # or it would begin again at once
