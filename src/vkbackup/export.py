@@ -199,8 +199,8 @@ class ExportSource(ABC):
 
 
 #: Pages from VK are far smaller. A small file can unpack to more than fits into memory, and the
-#: parser needs up to 20 times the size of a page.
-_MAX_PAGE = 50_000_000
+#: parser needs up to 75 times the size of a page.
+_MAX_PAGE = 20_000_000
 
 
 class ZipSource(ExportSource):
@@ -309,6 +309,14 @@ def message_text(node: Any) -> str:
     return _CONTROL_RE.sub("", "\n".join(line.strip(" ") for line in lines)).strip("\n")
 
 
+def _find(page: Any, path: str) -> Any:
+    """Search a whole page. The parser gives up if it has too many elements."""
+    try:
+        return page.xpath(path)
+    except etree.XPathError as exc:
+        raise BadExportError("the export has a page that cannot be read") from exc
+
+
 class VkExport:
     """Parser for the HTML pages of one export."""
 
@@ -336,7 +344,7 @@ class VkExport:
     def _page_meta(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """The base64 JSON that VK embeds as <meta name="jd">."""
         for _peer, _page, name in self.pages[:20]:
-            for content in self._html(name).xpath('//meta[@name="jd"]/@content'):
+            for content in _find(self._html(name), '//meta[@name="jd"]/@content'):
                 try:
                     data = json.loads(base64.urlsafe_b64decode(content + "=" * (-len(content) % 4)))
                 except (ValueError, binascii.Error):
@@ -355,7 +363,7 @@ class VkExport:
             page = self._html("profile/page-info.html")
         except KeyError:
             return None
-        for item in page.xpath('//div[@class="item"]'):
+        for item in _find(page, '//div[@class="item"]'):
             label = item.xpath('./div[@class="item__tertiary"]')
             if label and _text(label[0]).lower() in ("full name", "полное имя"):
                 values = item.xpath("./div[not(@class)]")
@@ -370,7 +378,7 @@ class VkExport:
         except KeyError:
             return {}
         out: dict[int, str] = {}
-        for link in page.xpath("//a[@href]"):
+        for link in _find(page, "//a[@href]"):
             match = re.match(r"^(-?\d+)/messages\d+\.html$", link.get("href").strip())
             if match and _text(link):
                 out.setdefault(int(match[1]), _text(link))
@@ -382,7 +390,7 @@ class VkExport:
         if match is None:
             raise ValueError(f"not a message page: {name}")
         peer_id = int(match[1])
-        nodes = self._html(name).xpath('//div[@class="message"][@data-id]')
+        nodes = _find(self._html(name), '//div[@class="message"][@data-id]')
         return [self._message(peer_id, node) for node in nodes]
 
     def _message(self, peer_id: int, node: Any) -> Message:

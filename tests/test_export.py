@@ -235,3 +235,17 @@ def test_a_page_that_the_parser_refuses_means_a_bad_export(tmp_path, monkeypatch
         monkeypatch.setattr(export_module.lhtml, "document_fromstring", refuse)
         with pytest.raises(BadExportError, match="cannot be read"):
             VkExport(source, TZ)
+
+
+def test_a_page_with_too_many_elements_is_a_bad_export(tmp_path, monkeypatch):
+    class Page:
+        def xpath(self, _path):
+            raise export_module.etree.XPathEvalError("Memory allocation failed")
+
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(path) as source:
+        export = VkExport(source, TZ)
+        monkeypatch.setattr(export_module.lhtml, "document_fromstring", lambda _text: Page())
+        for read in (export.titles, lambda: export.messages(export.pages[0][2])):
+            with pytest.raises(BadExportError, match="cannot be read"):
+                read()

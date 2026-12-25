@@ -45,7 +45,7 @@ All notable changes are listed here. The format follows
 ### Fixed
 
 - `fetch` and the worker could hang for ever if they were stopped at an unlucky moment.
-- An archive with a page that unpacks to more than 50 MB, or that uses another compression than VK, is
+- An archive with a page that unpacks to more than 20 MB, or that uses another compression than VK, is
   refused, instead of filling the memory.
 
 ## [0.1.0] - 2026-12-23

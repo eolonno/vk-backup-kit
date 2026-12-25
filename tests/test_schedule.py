@@ -464,3 +464,66 @@ def test_a_clock_that_is_far_behind_twice_repeats_nothing(planned):
         planned.time = now
         planned.tick()
     assert planned.tick() == []
+
+
+def test_a_corrected_clock_does_not_stop_a_computer_that_is_off_at_night(planned):
+    planned.time += 24 * 365 * HOUR
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.time = NOON
+    planned.tick()
+    for day in range(1, 4):
+        planned.time = NOON + 24 * day * HOUR  # it was off at 03:00
+        planned.restart()
+        planned.tick()
+        assert planned.tick() == ["verify"] * day
+
+
+def test_a_replaced_time_is_written_only_once(planned, monkeypatch):
+    planned.time += 24 * 365 * HOUR
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.time = NOON
+    planned.tick()
+    planned.tick()
+    real, written = worker_module.write_json_atomic, []
+
+    def write(path, data, **more):
+        written.append(path.name)
+        real(path, data, **more)
+
+    monkeypatch.setattr(worker_module, "write_json_atomic", write)
+    for _ in range(3):
+        planned.tick(1)
+    assert "worker.json" not in written
+
+
+def test_a_replaced_time_that_is_far_ahead_itself_is_replaced(planned):
+    worker = planned.box.worker
+    worker.set_schedule({"verify": NIGHTLY})
+    year = 24 * 365 * HOUR
+    worker._memory.update(
+        planned={"verify": int(NOON + 2 * year)}, lowered={"verify": int(NOON + year)}
+    )
+    assert planned.tick() == []
+    assert planned.tick(24) == ["verify"]
+
+
+def test_a_changed_rule_forgets_the_replaced_time(planned):
+    worker, year = planned.box.worker, 24 * 365 * HOUR
+    planned.time = NOON + year
+    worker.set_schedule({"verify": NIGHTLY})
+    planned.time = NOON
+    planned.tick()  # replaces the time
+    planned.time = NOON + year + 48 * HOUR  # wrong again, and the rule is changed now
+    worker.set_schedule({"verify": {"every": "day", "time": "04:00"}})
+    planned.time = NOON + 48 * HOUR
+    planned.tick()
+    assert planned.tick() == []
+    assert planned.tick(24) == ["verify"]
+
+
+@pytest.mark.parametrize("damaged", [None, [], 5, {"verify": "x"}, {"verify": True}])
+def test_a_damaged_replaced_time_is_ignored(planned, damaged):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.box.worker._memory["lowered"] = damaged
+    assert planned.tick() == []
+    assert planned.tick(24) == ["verify"]

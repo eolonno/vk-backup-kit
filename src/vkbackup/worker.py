@@ -149,8 +149,6 @@ class Worker:
         self._job_begun = False
         self._planning = threading.Lock()
         self._schedule_changed = False
-        #: Used instead of saved times that are far ahead: this clock or the one before is wrong.
-        self._lowered: dict[str, int] = {}
         self._uploads = Uploads()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
         self._imports = 0
@@ -339,12 +337,16 @@ class Worker:
         except ValueError:
             return {}  # better no job than one at a wrong time
 
-    def _used_times(self) -> dict[str, int]:
-        """Until when the planned times of each job are done with."""
-        used = self._memory.get("planned")
-        if not isinstance(used, dict):
+    def _saved_times(self, key: str) -> dict[str, int]:
+        """`planned`: until when the planned times of each job are done with.
+
+        `lowered`: used instead of those that are far ahead. Either this clock is wrong or the one
+        before was, so both are kept until that is known.
+        """
+        saved = self._memory.get(key)
+        if not isinstance(saved, dict):
             return {}
-        return {action: at for action, at in used.items() if type(at) is int}
+        return {action: at for action, at in saved.items() if type(at) is int}
 
     def _save_schedule(self, **values: Any) -> None:
         """Unlike `_remember`, nothing changes if it cannot be saved. Needs `_memory_lock`."""
@@ -367,15 +369,20 @@ class Worker:
         """Replace all rules. ValueError if they are wrong."""
         rules = parse_schedule(data)
         with self._memory_lock:
-            before, used = self._rules(), self._used_times()
+            before, used = self._rules(), self._saved_times("planned")
             now = int(self.wall())  # a new rule must not run for a time before it was set
             kept = {
                 action: used.get(action, now) if rule == before.get(action) else now
                 for action, rule in rules.items()
             }
+            lowered = {
+                action: at
+                for action, at in self._saved_times("lowered").items()
+                if action in rules and rules[action] == before.get(action)
+            }
             saved = {action: asdict(rule) for action, rule in rules.items()}
             try:
-                self._save_schedule(schedule=saved, planned=kept)
+                self._save_schedule(schedule=saved, planned=kept, lowered=lowered)
             except OSError:
                 raise RefusedError("not_saved") from None
         self._schedule_changed = True
@@ -401,28 +408,28 @@ class Worker:
 
     def _take_planned(self) -> str | None:
         """The time is used up before the job begins, or a crash would repeat it for ever."""
-        rules, used, now = self._rules(), self._used_times(), self.wall()
-        times = {}
+        rules, now = self._rules(), self.wall()
+        used, before = self._saved_times("planned"), self._saved_times("lowered")
+        times, lowered = {}, {}
         for action in rules:
             at = used.get(action)
             if at is None:
                 times[action] = int(now)
-            elif at > now + _CLOCK_S:  # not saved, because this clock may be the wrong one
-                times[action] = self._lowered.setdefault(action, int(now))
+            elif at > now + _CLOCK_S:
+                low = before.get(action, int(now))
+                times[action] = lowered[action] = low if low <= now + _CLOCK_S else int(now)
             else:
-                self._lowered.pop(action, None)
                 times[action] = at
         due = {action: last_due(rule, now, self.cfg.viewer_tz) for action, rule in rules.items()}
         ready = [action for action in ACTIONS if action in rules and due[action] > times[action]]
         first = min(ready, key=due.__getitem__, default=None)
         if first:
             times[first] = int(due[first])
-        saved = {
-            a: at if a == first or a not in self._lowered else used[a] for a, at in times.items()
-        }
-        if saved != used:
+            lowered.pop(first, None)
+        planned = {a: used[a] if a in lowered else at for a, at in times.items()}
+        if planned != used or lowered != before:
             try:
-                self._save_schedule(planned=saved)
+                self._save_schedule(planned=planned, lowered=lowered)
             except OSError as exc:
                 log.warning("cannot save the time of a planned job: %s", type(exc).__name__)
                 self._pause("schedule")
