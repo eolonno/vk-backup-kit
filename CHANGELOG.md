@@ -48,6 +48,8 @@ All notable changes are listed here. The format follows
 - `fetch` and the worker could hang for ever if they were stopped at an unlucky moment.
 - An archive with a page that unpacks to more than 20 MB, or that uses another compression than VK, is
   refused, instead of filling the memory.
+- Damaged numbers and page data in an archive no longer end an import with a traceback, which made the
+  worker try the same archive again and again.
 
 ## [0.1.0] - 2026-12-23
 

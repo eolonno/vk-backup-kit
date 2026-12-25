@@ -12,7 +12,6 @@ import zipfile
 import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
-from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -310,6 +309,14 @@ def message_text(node: Any) -> str:
     return _CONTROL_RE.sub("", "\n".join(line.strip(" ") for line in lines)).strip("\n")
 
 
+def whole_number(text: str) -> int | None:
+    """A whole number that the catalog can store. Python refuses to read very long ones."""
+    if not re.fullmatch(r"-?[0-9]{1,19}", text):
+        return None
+    number = int(text)
+    return number if abs(number) < 2**63 else None
+
+
 def _find(page: Any, path: str) -> Any:
     """Search a whole page. The parser gives up if it has too many elements.
 
@@ -328,7 +335,13 @@ class VkExport:
         self.source = source
         self.tz = tz
         found = [(m, n) for n in source.names() if (m := _PAGE_RE.match(n))]
-        self.pages = sorted((int(m[1]), int(m[2]), name) for m, name in found)
+        self.pages = []
+        for match, name in found:
+            peer, page = whole_number(match[1]), whole_number(match[2])
+            if peer is None or page is None:
+                raise BadExportError("the export has a chat with an impossible number")
+            self.pages.append((peer, page, name))
+        self.pages.sort()
         if not self.pages:
             raise BadExportError(
                 "no messages/<id>/messagesN.html pages found; is this a VK data export "
@@ -351,15 +364,17 @@ class VkExport:
             for content in _find(self._html(name), '//meta[@name="jd"]/@content'):
                 try:
                     data = json.loads(base64.urlsafe_b64decode(content + "=" * (-len(content) % 4)))
-                except (ValueError, binascii.Error):
+                except (ValueError, binascii.Error, RecursionError):
                     continue
                 if isinstance(data, dict):
                     yield name, data
 
     def _owner_id(self) -> int:
         for _name, data in self._page_meta():
-            with suppress(KeyError, TypeError, ValueError, OverflowError):
-                return int(data["user_id"])
+            value = data.get("user_id")
+            number = whole_number(str(value)) if isinstance(value, int | str) else None
+            if number is not None and number > 0:
+                return number
         raise BadExportError("cannot find the account id in the export (no usable 'jd' metadata)")
 
     def _profile_name(self) -> str | None:
@@ -384,8 +399,9 @@ class VkExport:
         out: dict[int, str] = {}
         for link in _find(page, "//a[@href]"):
             match = re.match(r"^(-?\d+)/messages\d+\.html$", link.get("href").strip())
-            if match and _text(link):
-                out.setdefault(int(match[1]), _text(link))
+            peer = whole_number(match[1]) if match else None
+            if peer is not None and _text(link):
+                out.setdefault(peer, _text(link))
         return out
 
     def messages(self, name: str) -> list[Message]:
@@ -427,8 +443,10 @@ class VkExport:
     def _sender(self, header: Any) -> tuple[int | None, str | None]:
         for link in header.xpath("./a[@href]"):
             if match := re.search(r"/(id|club|public|event)(\d+)/?$", link.get("href")):
-                number = int(match[2])
-                return number if match[1] == "id" else -number, _text(link) or None
+                number = whole_number(match[2])
+                if number is not None and match[1] != "id":
+                    number = -number
+                return number, _text(link) or None
         lead = (header.text or "").strip()
         first = lead.split(",")[0].strip()
         if first in ("You", "Вы"):  # how the export renders the owner's own messages

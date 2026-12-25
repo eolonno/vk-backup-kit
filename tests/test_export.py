@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 import tracemalloc
 import zipfile
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -9,8 +11,10 @@ from lxml import etree
 
 from tests import fake_export as fx
 from vkbackup import export as export_module
+from vkbackup.catalog import Catalog
 from vkbackup.errors import BadExportError, ExportError
 from vkbackup.export import (
+    Message,
     VkExport,
     categorize,
     classify_url,
@@ -278,3 +282,91 @@ def test_a_damaged_time_is_no_help_for_the_time_zone(tmp_path, monkeypatch, bad)
         monkeypatch.setattr(source, "mtime", lambda _name: datetime(2026, 1, 1))
         monkeypatch.setattr(export, "_page_meta", lambda: iter([("a", {"time_current": bad})]))
         assert export_module.infer_timezone(export) is None
+
+
+@pytest.mark.parametrize(
+    "bad", [True, 5.9, 0, -5, "0", "-5", " 5", "", 2**63, "9" * 30, "9" * 5000]
+)
+def test_only_a_whole_number_is_an_account_id(tmp_path, monkeypatch, bad):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    pages = [("a", {"user_id": bad}), ("b", {"user_id": 2**63 - 1})]
+    monkeypatch.setattr(VkExport, "_page_meta", lambda _self: iter(pages))
+    with open_export(path) as source:
+        assert VkExport(source, TZ).owner.user_id == 2**63 - 1
+
+
+def test_deeply_nested_page_data_is_skipped(tmp_path, monkeypatch):
+    nested = base64.urlsafe_b64encode(b"[" * 200_000).decode()
+    monkeypatch.setattr(fx, "META", f'<meta name="jd" content="{nested}">')
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(path) as source:
+        assert VkExport(source, TZ).owner.user_id == fx.OWNER
+
+
+@pytest.mark.parametrize("digits", [19, 30, 5000])
+@pytest.mark.parametrize(("sign", "kind"), [(1, b"id"), (-1, b"club")])
+def test_a_sender_with_an_impossible_number_keeps_the_name(tmp_path, digits, sign, kind):
+    sender = sign * int("9" * 18)
+    message = fx.Msg(1, "7:00:00 am on 4 Apr 2022", sender=sender, name="Alice")
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [message])})
+    with open_export(path) as source:
+        export = VkExport(source, TZ)
+        read = source.read
+        assert export.messages(export.pages[0][2])[0].sender_id == sender
+        source.read = lambda name: read(name).replace(kind + b"9" * 18, kind + b"9" * digits)
+        (found,) = export.messages(export.pages[0][2])
+        assert (found.sender_id, found.sender_name, found.text) == (None, "Alice", "text")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [f"messages/{'9' * 30}/messages0.html", f"messages/-{'9' * 19}/messages0.html",
+     f"messages/2002/messages{'9' * 5000}.html"],
+)  # fmt: skip
+def test_an_impossible_chat_number_is_a_bad_export(tmp_path, name):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr(name, fx.page([]))
+    with open_export(path) as source, pytest.raises(BadExportError, match="impossible number"):
+        VkExport(source, TZ)
+
+
+def test_a_title_with_an_impossible_chat_number_is_ignored(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(path) as source:
+        export = VkExport(source, TZ)
+        read = source.read
+        more = f'<a href="{"9" * 5000}/messages0.html">Bob</a></body>'.encode()
+        source.read = lambda name: read(name).replace(b"</body>", more)
+        assert export.titles() == {fx.ALICE: "Alice"}
+
+
+def test_the_time_zone_comes_from_the_first_good_page(tmp_path, monkeypatch):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(path) as source:
+        export = VkExport(source, TZ)
+        pages = [("a", {"time_current": 1e300}), ("b", {"time_current": fx.TIME_CURRENT})]
+        monkeypatch.setattr(source, "mtime", lambda _name: datetime(*fx.ZIP_TIME))
+        monkeypatch.setattr(export, "_page_meta", lambda: iter(pages))
+        assert export_module.infer_timezone(export) == "UTC+03:00"
+
+
+@pytest.mark.parametrize(
+    ("msg_id", "seq"), [("7", 7), ("-7", 0), ("9" * 19, 0), ("9" * 5000, 0), ("x", 0), ("", 0)]
+)
+def test_the_number_of_a_message_orders_it_if_it_is_possible(tmp_path, msg_id, seq):
+    message = Message(fx.ALICE, msg_id, None, None, fx.ALICE, "Alice", False, "hello")
+    with closing(Catalog(tmp_path / "catalog.sqlite")) as catalog:
+        catalog.add_messages([message])
+        rows = catalog.db.execute("SELECT msg_id, seq FROM messages").fetchall()
+    assert [tuple(row) for row in rows] == [(msg_id, seq)]
+
+
+def test_pages_are_read_in_the_order_of_their_numbers(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with zipfile.ZipFile(path, "a") as archive:
+        for name in ("2002/messages100", "2002/messages50", "-5/messages0"):
+            archive.writestr(f"messages/{name}.html", fx.page([]))
+    with open_export(path) as source:
+        pages = [(peer, page) for peer, page, _name in VkExport(source, TZ).pages]
+    assert pages == [(-5, 0), (2002, 0), (2002, 50), (2002, 100)]
