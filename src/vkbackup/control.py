@@ -38,6 +38,8 @@ _MAX_CHATS = 2000
 _MAX_CLIENTS = 16
 #: Seconds to take the rest of a refused upload, so that its client can read the answer.
 _DRAIN_S = 30.0
+#: The same, but without any data. Such clients must not hold their places for long.
+_DRAIN_IDLE_S = 5.0
 
 
 class Jobs(Protocol):
@@ -119,14 +121,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _upload(self) -> None:
         size = self._length(15)
-        body = upload.Body(self.rfile, max(size, 0))
+        # With a wrong length nobody knows how much comes, but the client may still be sending.
+        body = upload.Body(self.rfile, size if size >= 0 else 64 << 10)
         self.connection.settimeout(upload.IDLE_S)
         try:
             if self.headers.get_content_type() != "application/zip":
                 self._answer(415, {"error": "not_zip"})
-            elif size == 0:
+            elif size <= 0:
                 self._answer(400, {"error": "bad_request"})
-            elif not 0 < size <= self.server.jobs.upload_limit():
+            elif size > self.server.jobs.upload_limit():
                 self._answer(413, {"error": "too_large"})
             else:
                 self.server.jobs.upload(body)
@@ -135,6 +138,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._answer(409, {"error": str(exc)})
         except upload.CutOffError:
             return
+        self.connection.settimeout(_DRAIN_IDLE_S)
         end = time.monotonic() + _DRAIN_S
         with suppress(upload.CutOffError):
             while body.left and time.monotonic() < end:
@@ -142,7 +146,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         # Read it before any answer, or the client can get an error instead of the answer.
-        if "Transfer-Encoding" in self.headers:  # without a length it would count as empty
+        # Without a length it would count as empty, also if a damaged line hides the header.
+        if "Transfer-Encoding" in self.headers or self.headers.defects:
             self.rfile.read1(64 << 10)
             self._answer(400, {"error": "bad_request"})
             return

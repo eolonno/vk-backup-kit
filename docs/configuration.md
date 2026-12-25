@@ -271,6 +271,9 @@ curl --unix-socket worker.sock http://worker/upload -T Archive.zip -X POST -H 'C
 upload is possible at a time. Status 409 has one of these errors: `busy`, `not_zip`, `no_space` or
 `not_writable`. An upload that is cut off, or gets no data for a minute, leaves nothing behind.
 
+An upload counts as new from the moment it is sent. If you upload an older archive after a newer one,
+old names of chats can come back; no messages are lost. Do not let two workers use the same folder.
+
 `/stop` ends the running job. With `{"id": 1}`, the number from `/status`, it ends only that job and
 otherwise answers `no_job`.
 

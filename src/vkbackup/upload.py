@@ -55,6 +55,8 @@ class Body:
 class Uploads:
     def __init__(self) -> None:
         self._one = threading.Lock()
+        self._part: Path | None = None
+        self._closed = False
 
     def clean(self, folder: Path) -> None:
         """Remove what a killed worker has left."""
@@ -66,6 +68,13 @@ class Uploads:
                     part.unlink()
         finally:
             self._one.release()
+
+    def close(self) -> None:
+        """The worker ends, and with it a running upload. Its thread is not waited for."""
+        self._closed = True
+        if part := self._part:
+            with suppress(OSError):
+                part.unlink(missing_ok=True)
 
     def receive(self, folder: Path, body: Body) -> None:
         if not self._one.acquire(blocking=False):
@@ -82,12 +91,14 @@ class Uploads:
         if shutil.disk_usage(folder).free < body.left + _SPARE:
             raise RefusedError("no_space")
         name = uuid.uuid4().hex[:12]
-        part = folder / f".upload-{name}.part"
+        self._part = part = folder / f".upload-{name}.part"
         try:
             # Only the owner can read it, from the first moment.
             with os.fdopen(
                 os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
             ) as file:
+                if self._closed:  # it may have looked for the part before there was one
+                    raise CutOffError
                 head = b""
                 while body.left:
                     data = body.read()

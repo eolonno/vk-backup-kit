@@ -198,6 +198,10 @@ class ExportSource(ABC):
         self.close()
 
 
+#: Pages from VK are far smaller. A small file can unpack to more than fits into memory.
+_MAX_PAGE = 100_000_000
+
+
 class ZipSource(ExportSource):
     def __init__(self, path: Path) -> None:
         self._zip = zipfile.ZipFile(path)
@@ -206,6 +210,8 @@ class ZipSource(ExportSource):
         return self._zip.namelist()
 
     def read(self, name: str) -> bytes:
+        if self._zip.getinfo(name).file_size > _MAX_PAGE:
+            raise BadExportError("the export has a page that is too large")
         try:
             return self._zip.read(name)
         except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:

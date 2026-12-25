@@ -85,6 +85,7 @@ services:
     depends_on:
       folders:
         condition: service_completed_successfully
+    mem_limit: 2g
     # Time to finish the current file and to publish the catalog.
     stop_grace_period: 2m
     healthcheck:

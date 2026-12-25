@@ -22,6 +22,7 @@ import pytest
 
 from tests.conftest import VOICE, A, B, C, jpeg
 from tests.test_worker import Box
+from vkbackup import control as control_module
 from vkbackup import worker as worker_module
 from vkbackup.config import load_config
 from vkbackup.errors import ConfigError, RefusedError, VkBackupError
@@ -929,3 +930,58 @@ def test_the_log_has_no_details_of_a_failed_plan(control, monkeypatch, caplog):
         monkeypatch.setattr(worker_module, "estimate", fail)
         control.call("POST", "/plan", {"action": "fetch"})
     assert "VkBackupError" in caplog.text and "secret" not in caplog.text
+
+
+def test_a_slow_disk_does_not_block_status_and_stop(control, monkeypatch):
+    writing, go_on = threading.Event(), threading.Event()
+    real = worker_module.write_json_atomic
+
+    def slow(path, data, **more):
+        if path.name == "worker.json" and "job" in data:
+            writing.set()
+            go_on.wait(20)
+        real(path, data, **more)
+
+    with control:
+        control.imported()
+        monkeypatch.setattr(worker_module, "write_json_atomic", slow)
+        client = threading.Thread(target=control.call, args=("POST", "/jobs", {"action": "verify"}))
+        client.start()
+        try:
+            assert writing.wait(10)
+            begun = time.monotonic()
+            assert control.status()["version"]
+            control.call("POST", "/stop", {"id": 1})
+            assert time.monotonic() - begun < 5
+        finally:
+            go_on.set()
+            client.join(20)
+
+
+@pytest.mark.parametrize(("saved", "used"), [(2**52 - 1, True), (2**52, False), (True, False)])
+def test_a_saved_number_leaves_room_for_the_next_ones(control, saved, used):
+    control.worker._memory_path.write_text(json.dumps({"job": saved}))
+    again = Worker(control.worker.cfg, control.worker.config_path)
+    assert (again._job_number == saved) is used
+
+
+def test_the_number_zero_does_not_mean_any_job():
+    assert control_module.parse_stop(b'{"id": 0}') == 0
+    assert control_module.parse_stop(b"{}") is None
+
+
+def test_a_damaged_header_is_refused(control):
+    with control, closing(socket.socket(socket.AF_UNIX)) as client:
+        client.settimeout(10)
+        client.connect(str(control.path))
+        client.sendall(
+            b"POST /stop HTTP/1.1\r\nTransfer-Encoding : chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
+        )
+        assert b" 400 " in client.recv(1000)
+
+
+def test_the_status_counts_the_imports(control):
+    with control:
+        before = control.status()["imports"]
+        control.imported()
+        assert control.status()["imports"] == before + 1
