@@ -93,7 +93,10 @@ export class WorkerClient {
     constructor(
         private readonly socket: string,
         private readonly timeoutMs = 10_000,
+        private readonly planTimeoutMs = 60_000,
     ) {}
+
+    #planning = false;
 
     status(signal?: AbortSignal): Promise<BackupStatus> {
         return this.#ask('/status', statusSchema, { signal });
@@ -110,10 +113,20 @@ export class WorkerClient {
     }
 
     /** How large a download would be. The worker asks VK for nothing. */
-    async plan(job: unknown, signal?: AbortSignal): Promise<BackupPlan> {
+    async plan(job: unknown): Promise<BackupPlan> {
         const { success, data } = jobSchema.safeParse(job);
         if (!success || !isDownload(data.action)) throw new BadRequest('unknown download');
-        return this.#ask('/plan', planSchema, { body: data, signal });
+        // The worker goes on when the visitor has left, so more of them would only queue up there.
+        if (this.#planning) throw new AppError(409, 'plan_busy');
+        this.#planning = true;
+        const timeout = AbortSignal.timeout(this.planTimeoutMs);
+        try {
+            return await this.#ask('/plan', planSchema, { body: data, timeout });
+        } catch (error) {
+            throw timeout.aborted ? new AppError(409, 'plan_slow') : error;
+        } finally {
+            this.#planning = false;
+        }
     }
 
     /** With an `id` only that job, so that a late click never ends the next one. */
@@ -126,9 +139,12 @@ export class WorkerClient {
     async #ask<T>(
         path: string,
         schema: z.ZodType<T>,
-        { body, signal }: { body?: object; signal?: AbortSignal },
+        {
+            body,
+            signal,
+            timeout = AbortSignal.timeout(this.timeoutMs),
+        }: { body?: object; signal?: AbortSignal; timeout?: AbortSignal },
     ): Promise<T> {
-        const timeout = AbortSignal.timeout(this.timeoutMs);
         try {
             const response = await fetch(`http://worker${path}`, {
                 unix: this.socket,

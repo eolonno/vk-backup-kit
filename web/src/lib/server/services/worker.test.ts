@@ -111,7 +111,16 @@ describe('the worker', () => {
             '{"action":"fetch","kinds":["photo"],"chats":[5,-7]}',
         ]);
         seen = [];
-        for (const chats of [[], null, 5, ['5'], [1.5], [true], Array<number>(2001).fill(1)]) {
+        for (const chats of [
+            [],
+            null,
+            5,
+            ['5'],
+            [1.5],
+            [true],
+            Array<number>(2001).fill(1),
+            [2 ** 53],
+        ]) {
             const job = { action: 'fetch', chats };
             await expect(worker.start(job)).rejects.toMatchObject({ status: 400 });
             await expect(worker.plan(job)).rejects.toMatchObject({ status: 400 });
@@ -136,6 +145,33 @@ describe('the worker', () => {
             status: 409,
             message: 'plan_failed',
         });
+    });
+
+    test('makes one estimate at a time, also if the visitor has left', async () => {
+        const { promise: released, resolve: release } = Promise.withResolvers<null>();
+        answer = () => released.then(() => Response.json({ files: 1, seconds: 1 }));
+        const patient = new WorkerClient(socket, 100); // the limit of the other requests
+        const first = patient.plan({ action: 'fetch' });
+        await Bun.sleep(300);
+        await expect(patient.plan({ action: 'fetch' })).rejects.toMatchObject({
+            status: 409,
+            message: 'plan_busy',
+        });
+        expect(seen).toHaveLength(1);
+        release(null);
+        expect(await first).toEqual({ files: 1, seconds: 1 });
+        expect(await patient.plan({ action: 'fetch' })).toEqual({ files: 1, seconds: 1 });
+    });
+
+    test('says that an estimate takes too long', async () => {
+        answer = () => Bun.sleep(1000).then(() => Response.json({ files: 1, seconds: 1 }));
+        const quick = new WorkerClient(socket, 5000, 100);
+        await expect(quick.plan({ action: 'fetch' })).rejects.toMatchObject({
+            status: 409,
+            message: 'plan_slow',
+        });
+        const away = new WorkerClient(join(root, 'none'));
+        await expect(away.plan({ action: 'fetch' })).rejects.toMatchObject({ status: 502 });
     });
 
     test('stops only the job that is meant', async () => {

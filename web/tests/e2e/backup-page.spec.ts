@@ -22,10 +22,11 @@ let runs: object[] = [];
 let refuse: string | null = null;
 let posts: { path: string; body: unknown }[] = [];
 let plans: { files: number; seconds: number }[] = [];
+let planDelay = 0;
 let server: Server;
 
 test.beforeEach(async () => {
-    [status, runs, refuse, posts, plans] = [IDLE, [], null, [], []];
+    [status, runs, refuse, posts, plans, planDelay] = [IDLE, [], null, [], [], 0];
     server = createServer((request, response) => {
         let body = '';
         request.on('data', (chunk) => (body += chunk));
@@ -38,8 +39,10 @@ test.beforeEach(async () => {
             if (request.url === '/runs') return reply(200, { runs });
             posts.push({ path: request.url!, body: JSON.parse(body) });
             if (refuse) return reply(409, { error: refuse });
-            if (request.url === '/plan')
-                return reply(200, plans.shift() ?? { files: 0, seconds: 0 });
+            if (request.url === '/plan') {
+                const plan = plans.shift() ?? { files: 0, seconds: 0 };
+                return void setTimeout(() => reply(200, plan), planDelay);
+            }
             if (request.url === '/jobs')
                 status = {
                     ...IDLE,
@@ -519,6 +522,101 @@ test('an estimate for an old choice is not shown', async ({ page }) => {
     await page.waitForTimeout(500);
     await expect(page.getByTestId('estimate')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Estimate' })).toBeEnabled();
+});
+
+const TWO_PLANS = [
+    { files: 5, seconds: 5 },
+    { files: 9, seconds: 9 },
+];
+
+test('an estimate is forgotten when a job runs that was started elsewhere', async ({ page }) => {
+    await page.goto('/backup');
+    plans = [...TWO_PLANS];
+    await page.getByRole('button', { name: 'Estimate' }).click();
+    await expect(page.getByTestId('estimate')).toContainText('5 files');
+    await page.waitForTimeout(2500); // a look without any news keeps it
+    await expect(page.getByTestId('estimate')).toBeVisible();
+    status = FETCHING;
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    await expect(page.getByTestId('estimate')).toHaveCount(0);
+    status = IDLE;
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    await expect(page.getByTestId('estimate')).toHaveCount(0);
+});
+
+test('a download drops an estimate that is still on its way', async ({ page }) => {
+    await page.goto('/backup');
+    [plans, planDelay] = [[...TWO_PLANS], 1000];
+    await page.getByRole('button', { name: 'Estimate' }).click();
+    await page.getByRole('button', { name: 'Download what is missing' }).click();
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    await page.waitForTimeout(2500);
+    await expect(page.getByTestId('estimate')).toHaveCount(0);
+    expect(posts.filter(({ path }) => path === '/plan')).toHaveLength(1);
+});
+
+test('the choice is not changed in the middle of an estimate', async ({ page }) => {
+    await page.goto('/backup');
+    planDelay = 700;
+    await page.getByRole('button', { name: 'Estimate' }).click();
+    await page.getByLabel('Photos').check();
+    await expect(page.getByRole('button', { name: 'Estimate', exact: true })).toBeVisible();
+    expect(posts).toEqual([{ path: '/plan', body: { action: 'fetch' } }]);
+});
+
+test('an estimate may take longer than other answers', async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.goto('/backup');
+    [plans, planDelay] = [[...TWO_PLANS], 12_500];
+    await page.getByRole('button', { name: 'Estimate' }).click();
+    await expect(page.getByTestId('estimate')).toContainText('9 files', { timeout: 40_000 });
+});
+
+for (const [code, error, text] of [
+    [409, 'plan_slow', 'The estimate takes too long here.'],
+    [409, 'plan_busy', 'Another estimate is still running.'],
+    [403, 'x', 'The site refused this.'],
+    [429, 'x', 'The login was not accepted.'],
+] as const)
+    test(`says why there is no estimate: ${code} ${error}`, async ({ page }) => {
+        await page.goto('/backup');
+        await page.route('**/api/v1/backup/plan', (route) =>
+            route.fulfill({ status: code, json: { error } }),
+        );
+        await page.getByRole('button', { name: 'Estimate' }).click();
+        await expect(page.getByText(text)).toBeVisible();
+    });
+
+test('the focus stays on the page when the login is refused at an estimate', async ({ page }) => {
+    await page.goto('/backup');
+    await page.route('**/api/v1/backup/plan', (route) =>
+        route.fulfill({ status: 401, json: { error: 'x' } }),
+    );
+    await page.getByRole('button', { name: 'Estimate' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(heading(page, 'The login was not accepted')).toBeVisible();
+    await expect(card(page)).toBeFocused();
+});
+
+test('chosen chats are not offered again, and "All" clears the choice', async ({ page }) => {
+    await page.goto('/backup');
+    await choose(page, 'Alice Example');
+    await expect(page.getByTitle('Alice Example', { exact: true })).toBeVisible();
+    const picker = page.getByRole('button', { name: /^Chats:/ });
+    await picker.click();
+    await expect(page.getByRole('option', { name: 'Поход в горы' })).toBeVisible();
+    await expect(page.getByRole('option', { name: 'Alice Example' })).toHaveCount(0);
+    await page.getByRole('option', { name: 'All', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Chats: All' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove Alice Example' })).toHaveCount(0);
+});
+
+test('the focus stays with the chats after one is removed', async ({ page }) => {
+    await page.goto('/backup');
+    await choose(page, 'Alice Example');
+    await page.getByRole('button', { name: 'Remove Alice Example' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('group', { name: 'Chosen chats' })).toBeFocused();
 });
 
 test('a failed estimate can be repeated', async ({ page }) => {

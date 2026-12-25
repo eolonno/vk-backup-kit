@@ -44,6 +44,8 @@
     });
     const choiceKey = $derived(JSON.stringify(choice));
     let estimating = $state(false);
+    /** Changes when an estimate that is still on its way is no longer wanted. */
+    let estimateNumber = 0;
     /** For the choice `of`, and shown only as long as that is the current one. */
     let plan = $state.raw<{ of: string; fetch: BackupPlan; retry: BackupPlan } | null>(null);
     let chatBox = $state<HTMLElement>();
@@ -58,6 +60,8 @@
     let shown = 0;
     /** What the worker had done when the history was loaded. */
     let runsOf = '';
+    /** What the worker did at the last look. */
+    let doing = '';
 
     /** After a 401 the page asks nothing more until the user logs in again. */
     let loggedOut = $state(false);
@@ -69,10 +73,10 @@
 
     const isLogin = (code: number) => code === 401 || code === 429;
 
-    async function ask(path: string, init: RequestInit = {}): Promise<Response> {
+    async function ask(path: string, init: RequestInit = {}, limitMs = 12_000) {
         const headers = new Headers(init.headers);
         if (loggedIn) headers.set('X-No-Login-Window', '1');
-        const signal = AbortSignal.timeout(12_000);
+        const signal = AbortSignal.timeout(limitMs);
         const response = await fetch(`/api/v1/backup${path}`, { ...init, headers, signal });
         // An error of the worker comes after the check of the login.
         if (response.ok || response.status >= 500) loggedIn = true;
@@ -99,12 +103,12 @@
         card?.focus({ preventScroll: true });
     }
 
-    /** Changes the card. If the button with the focus goes away, the card gets the focus. */
+    /** Changes the page. If the element with the focus goes away or turns off, the card gets it. */
     async function show(next: BackupStatus | null, why: Trouble | null) {
-        const focused = card?.contains(document.activeElement);
+        const focused = document.activeElement;
         [status, trouble] = [next, why];
         await tick();
-        if (focused && !card?.contains(document.activeElement)) focusCard();
+        if (focused && (!focused.isConnected || focused.matches(':disabled'))) focusCard();
     }
 
     async function refresh() {
@@ -118,6 +122,8 @@
         await show(next, problem);
         if (!next) return;
         const now = `${next.state} ${next.lastJob?.id} ${next.lastJob?.finishedAt}`;
+        if (doing && doing !== now) dropPlan(); // there may be other files now
+        doing = now;
         if (now === runsOf) return;
         try {
             const response = await ask('/runs');
@@ -180,8 +186,12 @@
         void send('jobs', { action });
     }
 
-    function download(action: 'fetch' | 'retry') {
+    function dropPlan() {
         plan = null;
+        estimateNumber++;
+    }
+
+    function download(action: 'fetch' | 'retry') {
         void send('jobs', { action, ...choice });
     }
 
@@ -192,34 +202,37 @@
         if (!(await send('stop', { id }))) stopping = null;
     }
 
-    async function planOf(action: 'fetch' | 'retry', body: object): Promise<BackupPlan | null> {
-        const response = await ask('/plan', {
+    async function planOf(action: 'fetch' | 'retry', body: object): Promise<BackupPlan | string> {
+        const init = {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action, ...body }),
-        });
+        };
+        const response = await ask('/plan', init, 65_000);
         if (response.ok) return (await response.json()) as BackupPlan;
-        if (response.status !== 401) {
-            const { error } = (await response.json()) as ApiError;
-            toast.error(t.backup.refused[error] ?? t.backup.estimateFailed);
-        }
-        return null;
+        return response.status < 500 ? reasonOf(response) : t.backup.estimateFailed;
     }
 
     async function estimate() {
         if (estimating) return;
         estimating = true;
-        plan = null;
-        const [of, body] = [choiceKey, choice];
+        dropPlan();
+        const [mine, of, body] = [estimateNumber, choiceKey, choice];
+        const wanted = () => mine === estimateNumber && of === choiceKey;
+        let failure = '';
         try {
             const fetch = await planOf('fetch', body);
-            const retry = fetch && (await planOf('retry', body));
-            if (fetch && retry) plan = { of, fetch, retry };
+            if (typeof fetch === 'string') failure = fetch;
+            else if (wanted()) {
+                const retry = await planOf('retry', body);
+                if (typeof retry === 'string') failure = retry;
+                else if (wanted()) plan = { of, fetch, retry };
+            }
         } catch {
-            toast.error(t.backup.estimateFailed);
-        } finally {
-            estimating = false;
+            failure = t.backup.estimateFailed;
         }
+        estimating = false;
+        if (failure && wanted()) toast.error(failure);
     }
 
     function findChats(text: string) {
@@ -407,7 +420,9 @@
                     <div
                         bind:this={chatBox}
                         tabindex="-1"
-                        class="mt-2 flex flex-wrap items-center gap-2 outline-none"
+                        role="group"
+                        aria-label={t.backup.chosenChats}
+                        class="mt-2 flex flex-col items-start gap-2 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
                         <Picker
                             label={t.backup.chats}
@@ -421,21 +436,29 @@
                             find={findChats}
                             onchoose={(id) => (chats = id ? [...chats, Number(id)] : [])}
                         />
-                        {#each data.chats.filter(({ id }) => chats.includes(id)) as chat (chat.id)}
-                            <span
-                                class="flex h-11 max-w-full items-center gap-1 rounded-lg bg-muted pl-3 text-sm md:h-9"
+                        {#if chats.length}
+                            <div
+                                class="flex max-h-58 w-full scrollbar-slim flex-wrap gap-2 overflow-y-auto"
                             >
-                                <span class="truncate">{chat.title}</span>
-                                <button
-                                    type="button"
-                                    class="grid h-full w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
-                                    aria-label={t.backup.remove(chat.title)}
-                                    onclick={() => removeChat(chat.id)}
-                                >
-                                    <X class="size-4" />
-                                </button>
-                            </span>
-                        {/each}
+                                {#each data.chats.filter( ({ id }) => chats.includes(id) ) as chat (chat.id)}
+                                    <span
+                                        class="flex h-11 max-w-full items-center gap-1 rounded-lg bg-muted pl-3 text-sm md:h-9"
+                                    >
+                                        <span class="truncate" title={chat.title}>
+                                            {chat.title}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            class="grid h-full w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
+                                            aria-label={t.backup.remove(chat.title)}
+                                            onclick={() => removeChat(chat.id)}
+                                        >
+                                            <X class="size-4" />
+                                        </button>
+                                    </span>
+                                {/each}
+                            </div>
+                        {/if}
                     </div>
                 </fieldset>
                 <div class="mt-4 flex flex-wrap items-center gap-2">
