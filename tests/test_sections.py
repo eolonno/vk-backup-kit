@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from datetime import timedelta, timezone
 from typing import Any
@@ -304,3 +305,39 @@ def test_a_date_in_its_own_element(tmp_path):
     sender = f"{fx.link(f'{VK}id2002', 'Alice')} <span>{WRITTEN}</span>"
     (gift,) = read(tmp_path, "profile/gifts.html", fx.item(fx.main(), fx.main(), fx.small(sender)))
     assert (gift.title, gift.ts_iso, gift.date_text) == ("Alice", AT, WRITTEN)
+
+
+@pytest.mark.parametrize(
+    "behind",
+    [f" <!-- x --> {WRITTEN}", f" <?x y?> {WRITTEN}", f"<b>and</b> {WRITTEN}"],
+)
+def test_what_is_between_a_name_and_its_date(tmp_path, behind):
+    sender = fx.link(f"{VK}id2002", "Alice") + behind
+    (gift,) = read(tmp_path, "profile/gifts.html", fx.item(fx.main(), fx.main(), fx.small(sender)))
+    assert (gift.title, gift.ts_iso, gift.date_text) == ("Alice", AT, WRITTEN)
+
+
+def test_a_name_inside_another_element(tmp_path):
+    sender = f"<div><b>{fx.link(f'{VK}id2002', 'Alice')}</b></div> {WRITTEN}"
+    (gift,) = read(tmp_path, "profile/gifts.html", fx.item(fx.main(), fx.main(), fx.small(sender)))
+    assert (gift.title, gift.ts_iso, gift.date_text) == ("Alice", AT, WRITTEN)
+
+
+def test_a_text_full_of_dates_is_read_quickly(tmp_path):
+    entry = fx.item(fx.main(), fx.main(), fx.small(f"{WRITTEN} " * 8000))
+    started = time.monotonic()
+    (gift,) = read(tmp_path, "profile/gifts.html", entry)
+    assert time.monotonic() - started < 5 and gift.ts_iso == AT
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (fx.small("City"), "<div><div>Mobile</div>SECRET</div>"),
+        (fx.small("City"), '<div class="item__tertiary ">Mobile:</div>', "<div>SECRET</div>"),
+        (fx.small("City"), "<div><b>Телефон</b> SECRET</div>"),
+    ],
+)
+def test_a_contact_label_anywhere_hides_the_field(tmp_path, parts):
+    (field,) = read(tmp_path, "profile/page-info.html", fx.item(*parts))
+    assert field.hidden and "SECRET" not in repr(field)

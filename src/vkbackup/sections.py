@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC
 from typing import Any, Literal
 
 from vkbackup.export import VkExport, body_text, line_text, parse_timestamp, person_id
@@ -21,7 +24,7 @@ class Entry:
     album: str = ""  # its title, which can change
     person_id: int | None = None  # negative for a community
     title: str = ""
-    text: str = ""
+    text: str | None = ""  # None: left out because of `export.index_text`
     url: str = ""
     picture: str = ""
     ts_iso: str | None = None
@@ -186,6 +189,8 @@ _CONTACT = frozenset(
         "электронная почта",
     }
 )
+#: How far from the end of a text its date is looked for.
+_DATE_WITHIN = 200
 _VK_RE = re.compile(r"^(?:https?://)?(?:m\.)?vk\.(?:com|ru)/")
 _ALBUM_RE = re.compile(r"^(?:photo|video|audio)-albums/(-?\w+)(?:/audios\d+)?\.html$")
 _ALBUM_LISTS = {
@@ -205,6 +210,42 @@ def place(name: str) -> Place:
     if re.fullmatch(_INDEX, name):
         return Place("index")
     return Place("skipped" if re.fullmatch(_SKIPPED, name) else "unknown")
+
+
+#: Of an account, there is one entry for each person here.
+_PEOPLE = ("friends", "requests", "idols", "subscriptions")
+#: Sections with texts that people wrote, which `export.index_text = false` leaves out.
+TEXTS = ("gifts", "comments", "photos", "photo_comments", "wall")
+
+
+def entry_key(entry: Entry) -> str:
+    """The same for an entry in every archive of an account, whatever else about it changes.
+
+    This alone is not unique: entries can be equal or differ only in the texts that people wrote.
+    Those are not part of it, because a short one could be guessed from its hash. A person who was
+    deleted in between gives another entry: better twice than one in place of another.
+    """
+    parts: tuple[object, ...]
+    if entry.section == "profile":
+        parts = (entry.title,)
+    elif entry.section in _PEOPLE and entry.person_id is not None:
+        parts = (entry.person_id,)
+    elif entry.url:
+        parts = (entry.group, _VK_RE.sub("vk/", entry.url))  # vk.com or vk.ru
+    else:
+        who = entry.title if entry.person_id is None else entry.person_id
+        text = "" if entry.section in TEXTS else entry.text
+        # The date depends neither on the language of the account nor on the time zone.
+        written, moment = parse_timestamp(entry.date_text, UTC)
+        parts = (entry.group, who, moment or written or "", entry.extra, text)
+    data = json.dumps([len(parts), *parts])
+    return hashlib.sha256(data.encode()).hexdigest()[:32]
+
+
+def page_order(name: str) -> list[tuple[int, str]]:
+    """Sorts page 50 before page 100."""
+    parts = re.split(r"([0-9]+)", name)
+    return [(len(part) if part.isdigit() else 0, part) for part in parts]
 
 
 class _Item:
@@ -311,12 +352,18 @@ class Sections:
             return {}
         link = part.find(".//a[@href]")
         if link is not None:
-            behind = [link.tail or ""]
-            for node in link.itersiblings():
-                behind += [line_text(node), node.tail or ""]
+            behind = []
+            node = link
+            while node is not part:
+                behind.append(node.tail or "")
+                for other in node.itersiblings():
+                    # A comment is no element and has no text.
+                    text = line_text(other) if isinstance(other.tag, str) else ""
+                    behind += [text, other.tail or ""]
+                node = node.getparent()
             return {**_person(link), **self._date(" ".join(behind))}
-        text = rest = line_text(part)
-        date = ""
+        text = line_text(part)
+        date, rest = "", text[-_DATE_WITHIN:]
         while found := parse_timestamp(rest, self.export.tz)[0]:  # the last one
             date, rest = found, rest.partition(found)[2]
         before, _, after = text.rpartition(date) if date else (text, "", "")
@@ -327,9 +374,11 @@ class Sections:
     def _profile(self, item: _Item) -> dict[str, Any]:
         labels = [line_text(part) for part in item.smalls]
         label = labels[0] if labels else ""
+        nodes = (node for node in item.node.iter() if isinstance(node.tag, str))
+        texts = (line_text(node).rstrip(": ") for node in nodes)
+        known = next((text for text in texts if text.lower() in _CONTACT), "")
         # With a second label, the value can belong to that one.
-        if len(labels) != 1 or label.lower() not in _PROFILE:
-            known = next((text for text in labels if text.lower() in _CONTACT), "")
+        if known or len(labels) != 1 or label.lower() not in _PROFILE:
             return {"title": known, "hidden": True}
         values = item.node.xpath("./div[not(@class)]")
         text = "\n".join(text for value in values if (text := body_text(value)))

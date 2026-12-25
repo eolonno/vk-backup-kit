@@ -36,7 +36,7 @@ from vkbackup.catalog import Catalog
 from vkbackup.config import Config, load_config
 from vkbackup.errors import BadExportError, ConfigError, RefusedError, VkBackupError
 from vkbackup.export import Fingerprint, fingerprint
-from vkbackup.indexer import LAST_EXPORT, imported_exports
+from vkbackup.indexer import LAST_EXPORT, SECTIONS_VERSION, imported_exports, sections_state
 from vkbackup.locking import is_locked
 from vkbackup.logs import log_event
 from vkbackup.progress import progress_path
@@ -597,14 +597,15 @@ class Worker:
         if self.stop.is_set():  # begin again after the next start
             return resting
         self._look()
-        if self._stop_job.is_set() and self._imported != archive:
+        done = self._imported == archive and not self._incomplete
+        if self._stop_job.is_set() and not done:
             return resting
         if code == BadExportError.exit_code:
             self._checked = False  # some chats may be new, and not stored yet
             self._remember(bad=[*self._bad(), archive])
             return "failed", "archive"
         # It may be fine although something after it failed, such as the upload.
-        if code != 0 and self._imported != archive:
+        if code != 0 and not done:
             self._pause(archive)
             return "failed", "import"
         self._imports += 1
@@ -614,7 +615,7 @@ class Worker:
 
     def _is_new(self, archive: Fingerprint) -> bool:
         if archive in self._used:
-            return False
+            return self._incomplete and archive == self._imported
         # Without those from the future, because every other one would look old.
         dates = [used[2] for used in self._used if not _in_future(used)]
         if not dates or archive[2] > max(dates):
@@ -735,7 +736,7 @@ class Worker:
     def _look(self) -> None:
         """What the catalog has, and which archive it comes from."""
         self._counts, self._imported, self._used = {}, None, set()
-        self._unreadable = self._unfinished = False
+        self._unreadable = self._unfinished = self._incomplete = False
         self._exists = self.catalog.exists()
         if not self._exists:
             return
@@ -744,6 +745,8 @@ class Worker:
                 totals = catalog.totals()
                 note, used = catalog.get_meta(LAST_EXPORT), imported_exports(catalog)
                 self._unfinished = catalog.get_meta(IMPORT_RUNNING) is not None
+                # Its last import was by a version that read less from an archive.
+                self._incomplete = sections_state(catalog)[0] < SECTIONS_VERSION
         except (VkBackupError, sqlite3.Error):
             self._unreadable = True
             return

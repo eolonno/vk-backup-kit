@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { CatalogError } from '../errors.ts';
 
 /** The schema of `src/vkbackup/catalog.py` that the queries here are written for. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /**
  * Opens a catalog without ever creating, upgrading or changing it.
