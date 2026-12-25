@@ -370,3 +370,9 @@ def test_pages_are_read_in_the_order_of_their_numbers(tmp_path):
     with open_export(path) as source:
         pages = [(peer, page) for peer, page, _name in VkExport(source, TZ).pages]
     assert pages == [(-5, 0), (2002, 0), (2002, 50), (2002, 100)]
+
+
+def test_text_before_the_header_is_not_part_of_a_message():
+    node = export_module.lhtml.fragment_fromstring("<div>before<div>header</div>after</div>")
+    assert export_module.message_text(node) == "after"
+    assert export_module.body_text(node) == "before\nheader\nafter"

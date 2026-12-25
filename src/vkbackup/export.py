@@ -54,6 +54,7 @@ _VK_HOST_RE = re.compile(r"^(?:[\w-]+\.)*(?:vk\.com|vk\.ru|vkvideo\.ru|vkontakte
 _MEDIA_PATH_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|ogg|mp3|mp4|webm)$", re.IGNORECASE)
 _SPACES_RE = re.compile(r"[ \t\r\n\f]+")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_PERSON_RE = re.compile(r"/(id|club|public|event)(\d+)/?$")
 _OBJECT_RE = re.compile(r"(?:^/|[/=])(photo|video|clip|doc)-?\d+_\d+")
 
 _CATEGORY_PATTERNS = (
@@ -272,12 +273,21 @@ def open_export(path: Path) -> ExportSource:
 # -- parsing ----------------------------------------------------------------------------
 
 
-def _text(node: Any) -> str:
+def line_text(node: Any) -> str:
     return " ".join(node.text_content().split())
 
 
 def message_text(node: Any) -> str:
     """Body of a message node: no header, no attachments, ``<br>`` as a line break."""
+    return _body(node, None, node.find("div"))
+
+
+def body_text(node: Any) -> str:
+    """Everything in a node, in the same way."""
+    return _body(node, node.text, None)
+
+
+def _body(node: Any, lead: str | None, header: Any) -> str:
     parts: list[str] = []
 
     def add(text: str | None) -> None:
@@ -300,7 +310,7 @@ def message_text(node: Any) -> str:
             if block and parts and parts[-1] != "\n":
                 parts.append("\n")
 
-    header = node.find("div")
+    add(lead)
     for child in node:
         if child is not header:
             walk(child)
@@ -315,6 +325,13 @@ def whole_number(text: str) -> int | None:
         return None
     number = int(text)
     return number if abs(number) < 2**63 else None
+
+
+def person_id(url: str) -> int | None:
+    """Of a link to a person or, as a negative number, to a community."""
+    match = _PERSON_RE.search(url)
+    number = whole_number(match[2]) if match else None
+    return -number if match and number is not None and match[1] != "id" else number
 
 
 def _find(page: Any, path: str) -> Any:
@@ -358,6 +375,10 @@ class VkExport:
         except etree.XMLSyntaxError as exc:
             raise BadExportError("the export has a page that cannot be read") from exc
 
+    def items(self, name: str) -> list[Any]:
+        """The entries of a page that is not a chat."""
+        return list(_find(self._html(name), '//div[@class="item"]'))
+
     def _page_meta(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """The base64 JSON that VK embeds as <meta name="jd">."""
         for _peer, _page, name in self.pages[:20]:
@@ -379,15 +400,15 @@ class VkExport:
 
     def _profile_name(self) -> str | None:
         try:
-            page = self._html("profile/page-info.html")
+            items = self.items("profile/page-info.html")
         except KeyError:
             return None
-        for item in _find(page, '//div[@class="item"]'):
+        for item in items:
             label = item.xpath('./div[@class="item__tertiary"]')
-            if label and _text(label[0]).lower() in ("full name", "полное имя"):
+            if label and line_text(label[0]).lower() in ("full name", "полное имя"):
                 values = item.xpath("./div[not(@class)]")
-                if values and _text(values[0]):
-                    return _text(values[0])
+                if values and line_text(values[0]):
+                    return line_text(values[0])
         return None
 
     def titles(self) -> dict[int, str]:
@@ -400,8 +421,8 @@ class VkExport:
         for link in _find(page, "//a[@href]"):
             match = re.match(r"^(-?\d+)/messages\d+\.html$", link.get("href").strip())
             peer = whole_number(match[1]) if match else None
-            if peer is not None and _text(link):
-                out.setdefault(peer, _text(link))
+            if peer is not None and line_text(link):
+                out.setdefault(peer, line_text(link))
         return out
 
     def messages(self, name: str) -> list[Message]:
@@ -418,7 +439,7 @@ class VkExport:
         ts_text = ts_iso = sender_name = None
         sender_id: int | None = None
         if header is not None:
-            ts_text, ts_iso = parse_timestamp(_text(header), self.tz)
+            ts_text, ts_iso = parse_timestamp(line_text(header), self.tz)
             sender_id, sender_name = self._sender(header)
         message = Message(
             peer_id=peer_id,
@@ -432,7 +453,7 @@ class VkExport:
         )
         for ordinal, att in enumerate(node.xpath('.//div[@class="attachment"]')):
             description = att.xpath('.//div[@class="attachment__description"]')
-            type_text = _text(description[0]) if description else ""
+            type_text = line_text(description[0]) if description else ""
             url = next((u.strip() for u in att.xpath(".//a/@href") if u.strip()), None)
             category = categorize(type_text, url)
             message.attachments.append(
@@ -442,11 +463,8 @@ class VkExport:
 
     def _sender(self, header: Any) -> tuple[int | None, str | None]:
         for link in header.xpath("./a[@href]"):
-            if match := re.search(r"/(id|club|public|event)(\d+)/?$", link.get("href")):
-                number = whole_number(match[2])
-                if number is not None and match[1] != "id":
-                    number = -number
-                return number, _text(link) or None
+            if _PERSON_RE.search(link.get("href")):
+                return person_id(link.get("href")), line_text(link) or None
         lead = (header.text or "").strip()
         first = lead.split(",")[0].strip()
         if first in ("You", "Вы"):  # how the export renders the owner's own messages
