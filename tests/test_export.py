@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tracemalloc
 import zipfile
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from lxml import etree
@@ -239,13 +239,42 @@ def test_a_page_that_the_parser_refuses_means_a_bad_export(tmp_path, monkeypatch
 
 def test_a_page_with_too_many_elements_is_a_bad_export(tmp_path, monkeypatch):
     class Page:
-        def xpath(self, _path):
+        def xpath(self, _path, **_options):
             raise export_module.etree.XPathEvalError("Memory allocation failed")
 
     path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
     with open_export(path) as source:
         export = VkExport(source, TZ)
         monkeypatch.setattr(export_module.lhtml, "document_fromstring", lambda _text: Page())
-        for read in (export.titles, lambda: export.messages(export.pages[0][2])):
+        reads = (export.titles, export._profile_name, export._owner_id)
+        for read in (*reads, lambda: export.messages(export.pages[0][2])):
             with pytest.raises(BadExportError, match="cannot be read"):
                 read()
+
+
+def test_a_found_text_does_not_keep_its_page_in_memory():
+    page = export_module.lhtml.document_fromstring('<a href="x">y</a>')
+    for text in export_module._find(page, "//a/@href | //a/text()"):
+        assert type(text) is str  # not one that knows its element
+
+
+@pytest.mark.parametrize("bad", ["x", None, [], float("inf"), float("nan")])
+def test_a_damaged_account_id_is_a_bad_export(tmp_path, monkeypatch, bad):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(path) as source:
+        monkeypatch.setattr(VkExport, "_page_meta", lambda _self: iter([("a", {"user_id": bad})]))
+        with pytest.raises(BadExportError, match="account id"):
+            VkExport(source, TZ)
+        pages = [("a", {"user_id": bad}), ("b", {"user_id": "5"})]
+        monkeypatch.setattr(VkExport, "_page_meta", lambda _self: iter(pages))
+        assert VkExport(source, TZ).owner.user_id == 5
+
+
+@pytest.mark.parametrize("bad", [1e300, -1e300, 10**30, float("inf"), float("nan")])
+def test_a_damaged_time_is_no_help_for_the_time_zone(tmp_path, monkeypatch, bad):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(path) as source:
+        export = VkExport(source, TZ)
+        monkeypatch.setattr(source, "mtime", lambda _name: datetime(2026, 1, 1))
+        monkeypatch.setattr(export, "_page_meta", lambda: iter([("a", {"time_current": bad})]))
+        assert export_module.infer_timezone(export) is None

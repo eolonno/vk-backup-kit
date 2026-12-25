@@ -527,3 +527,14 @@ def test_a_damaged_replaced_time_is_ignored(planned, damaged):
     planned.box.worker._memory["lowered"] = damaged
     assert planned.tick() == []
     assert planned.tick(24) == ["verify"]
+
+
+def test_the_same_rule_sent_again_keeps_the_replaced_time(planned):
+    planned.time += 24 * 365 * HOUR
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.time = NOON
+    planned.tick()
+    planned.time = NOON + 24 * HOUR  # 03:00 has passed, and no look since
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.tick()
+    assert planned.tick() == ["verify"]
