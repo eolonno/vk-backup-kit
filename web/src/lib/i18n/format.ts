@@ -49,6 +49,16 @@ export function duration(seconds: number): string {
     return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
+/** `about 6 minutes`, for estimates. */
+export function roughTime(seconds: number): string {
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 1) return 'less than a minute';
+    if (minutes < 90) return `about ${count(minutes, 'minute', 'minutes')}`;
+    const hours = Math.round(seconds / 3600);
+    if (hours < 48) return `about ${count(hours, 'hour', 'hours')}`;
+    return `about ${count(Math.round(seconds / 86_400), 'day', 'days')}`;
+}
+
 const formats = new Map<string, Intl.DateTimeFormat>();
 function format(date: Date, options: Intl.DateTimeFormatOptions): string {
     const key = JSON.stringify(options);

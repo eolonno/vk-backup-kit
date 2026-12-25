@@ -2,21 +2,25 @@
     import { onMount, tick } from 'svelte';
     import Square from '@lucide/svelte/icons/square';
     import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+    import X from '@lucide/svelte/icons/x';
     import { toast } from 'svelte-sonner';
     import Section from '#lib/components/charts/Section.svelte';
     import Empty from '#lib/components/common/Empty.svelte';
     import Note from '#lib/components/common/Note.svelte';
+    import Picker from '#lib/components/common/Picker.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { Button } from '#lib/components/ui/button/index.ts';
     import { duration, moment, percent, t } from '#lib/i18n/index.ts';
     import type {
         ApiError,
         BackupInfo,
+        BackupPlan,
         BackupRun,
         BackupStatus,
         Category,
         JobAction,
     } from '#lib/types/api.ts';
+    import { matcher } from '#lib/utils/filter.ts';
     import type { PageProps } from './$types';
 
     let { data }: PageProps = $props();
@@ -32,6 +36,18 @@
     let trouble = $state<Trouble | null>('asking');
     let runs = $state.raw<BackupRun[] | null>(null);
     let kinds = $state<Category[]>([]);
+    let chats = $state<number[]>([]);
+    /** Only what is limited: an empty list of chats would be refused, because it is not "all". */
+    const choice = $derived({
+        ...(kinds.length && { kinds }),
+        ...(chats.length && { chats }),
+    });
+    const choiceKey = $derived(JSON.stringify(choice));
+    let estimating = $state(false);
+    /** For the choice `of`, and shown only as long as that is the current one. */
+    let plan = $state.raw<{ of: string; fetch: BackupPlan; retry: BackupPlan } | null>(null);
+    let chatBox = $state<HTMLElement>();
+    let scroller = $state<HTMLElement>();
     let sending = $state(false);
     /** The job that was asked to stop. */
     let stopping = $state<number | null>(null);
@@ -58,10 +74,11 @@
         if (loggedIn) headers.set('X-No-Login-Window', '1');
         const signal = AbortSignal.timeout(12_000);
         const response = await fetch(`/api/v1/backup${path}`, { ...init, headers, signal });
-        if (response.ok) loggedIn = true;
+        // An error of the worker comes after the check of the login.
+        if (response.ok || response.status >= 500) loggedIn = true;
         if (response.status === 401) {
             loggedOut = true;
-            [status, trouble] = [null, 'login'];
+            await show(null, 'login');
         }
         return response;
     }
@@ -82,18 +99,23 @@
         card?.focus({ preventScroll: true });
     }
 
+    /** Changes the card. If the button with the focus goes away, the card gets the focus. */
+    async function show(next: BackupStatus | null, why: Trouble | null) {
+        const focused = card?.contains(document.activeElement);
+        [status, trouble] = [next, why];
+        await tick();
+        if (focused && !card?.contains(document.activeElement)) focusCard();
+    }
+
     async function refresh() {
         const mine = ++asked;
         const [next, problem] = await look();
         // A newer answer is already there, or the login was refused meanwhile.
         if (mine < shown || (loggedOut && next)) return;
         shown = mine;
-        const focused = card?.contains(document.activeElement);
-        [status, trouble] = [next, problem];
         // A restarted worker counts its jobs from 1 again.
         if (next?.job?.id !== stopping) stopping = null;
-        await tick();
-        if (focused && !card?.contains(document.activeElement)) focusCard(); // its button is gone
+        await show(next, problem);
         if (!next) return;
         const now = `${next.state} ${next.lastJob?.id} ${next.lastJob?.finishedAt}`;
         if (now === runsOf) return;
@@ -123,7 +145,7 @@
     });
 
     async function reasonOf(response: Response): Promise<string> {
-        if (isLogin(response.status)) return t.backup.troubles.login.title;
+        if (isLogin(response.status)) return t.backup.notDone;
         const { error } = (await response.json()) as ApiError;
         const known = t.backup.refused[error];
         return known ?? (response.status < 500 ? t.backup.refusedOther : t.backup.unsure);
@@ -133,33 +155,84 @@
     async function send(path: 'jobs' | 'stop', body: object): Promise<boolean> {
         sending = true;
         focusCard(); // the pressed button turns off, and would lose the focus
+        const place = scroller?.scrollTop;
+        let accepted = false;
         try {
             const response = await ask(`/${path}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
-            if (response.ok) {
-                card?.scrollIntoView({ block: 'nearest' });
-                return true;
-            }
-            toast.error(await reasonOf(response));
+            accepted = response.ok;
+            if (!accepted) toast.error(await reasonOf(response));
+            // Not if the user has scrolled somewhere else meanwhile.
+            else if (scroller?.scrollTop === place) card?.scrollIntoView({ block: 'nearest' });
         } catch {
             toast.error(t.backup.unsure);
-        } finally {
-            if (!loggedOut) await refresh();
-            sending = false;
         }
-        return false;
+        if (!loggedOut) await refresh();
+        if (accepted && loggedOut) toast.success(t.backup.accepted);
+        sending = false;
+        return accepted;
     }
 
-    function start(action: JobAction, only: Category[] = []) {
-        void send('jobs', only.length ? { action, kinds: only } : { action });
+    function start(action: JobAction) {
+        void send('jobs', { action });
+    }
+
+    function download(action: 'fetch' | 'retry') {
+        plan = null;
+        void send('jobs', { action, ...choice });
     }
 
     async function stop() {
-        stopping = status?.job?.id ?? null;
-        if (!(await send('stop', {}))) stopping = null;
+        const id = status?.job?.id;
+        if (id === undefined) return;
+        stopping = id;
+        if (!(await send('stop', { id }))) stopping = null;
+    }
+
+    async function planOf(action: 'fetch' | 'retry', body: object): Promise<BackupPlan | null> {
+        const response = await ask('/plan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, ...body }),
+        });
+        if (response.ok) return (await response.json()) as BackupPlan;
+        if (response.status !== 401) {
+            const { error } = (await response.json()) as ApiError;
+            toast.error(t.backup.refused[error] ?? t.backup.estimateFailed);
+        }
+        return null;
+    }
+
+    async function estimate() {
+        if (estimating) return;
+        estimating = true;
+        plan = null;
+        const [of, body] = [choiceKey, choice];
+        try {
+            const fetch = await planOf('fetch', body);
+            const retry = fetch && (await planOf('retry', body));
+            if (fetch && retry) plan = { of, fetch, retry };
+        } catch {
+            toast.error(t.backup.estimateFailed);
+        } finally {
+            estimating = false;
+        }
+    }
+
+    function findChats(text: string) {
+        const matches = matcher(text);
+        return data.chats
+            .filter((chat) => !chats.includes(chat.id) && matches(chat.title))
+            .slice(0, 30)
+            .map((chat) => ({ id: chat.id, name: chat.title }));
+    }
+
+    function removeChat(id: number) {
+        chats = chats.filter((chat) => chat !== id);
+        chatBox?.focus({ preventScroll: true }); // the pressed button is gone
     }
 
     const resting = $derived(!!status && ['idle', 'waiting', 'failed'].includes(status.state));
@@ -210,7 +283,7 @@
 {/snippet}
 
 <PageHeader><h1 class="font-semibold">{t.backup.title}</h1></PageHeader>
-<div class="min-h-0 flex-1 scrollbar-slim overflow-y-auto">
+<div bind:this={scroller} class="min-h-0 flex-1 scrollbar-slim overflow-y-auto">
     {#if data.access === 'no_login'}
         <Empty title={t.backup.noLogin.title} hint={t.backup.noLogin.hint} />
     {:else if data.access === 'no_worker'}
@@ -328,11 +401,48 @@
                         {/each}
                     </div>
                 </fieldset>
+                <fieldset class="mt-4 min-w-0" disabled={blocked}>
+                    <legend class="text-sm font-medium">{t.backup.chats}</legend>
+                    <p class="text-sm text-muted-foreground">{t.backup.chatsHint}</p>
+                    <div
+                        bind:this={chatBox}
+                        tabindex="-1"
+                        class="mt-2 flex flex-wrap items-center gap-2 outline-none"
+                    >
+                        <Picker
+                            label={t.backup.chats}
+                            placeholder={t.chats.filter}
+                            none={t.chats.none}
+                            current={chats.length
+                                ? t.backup.chosen(chats.length)
+                                : t.backup.allChats}
+                            value={chats.length ? 'some' : ''}
+                            fixed={[{ value: '', label: t.backup.allChats }]}
+                            find={findChats}
+                            onchoose={(id) => (chats = id ? [...chats, Number(id)] : [])}
+                        />
+                        {#each data.chats.filter(({ id }) => chats.includes(id)) as chat (chat.id)}
+                            <span
+                                class="flex h-11 max-w-full items-center gap-1 rounded-lg bg-muted pl-3 text-sm md:h-9"
+                            >
+                                <span class="truncate">{chat.title}</span>
+                                <button
+                                    type="button"
+                                    class="grid h-full w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
+                                    aria-label={t.backup.remove(chat.title)}
+                                    onclick={() => removeChat(chat.id)}
+                                >
+                                    <X class="size-4" />
+                                </button>
+                            </span>
+                        {/each}
+                    </div>
+                </fieldset>
                 <div class="mt-4 flex flex-wrap items-center gap-2">
                     <Button
                         class="h-11 md:h-9"
                         disabled={blocked}
-                        onclick={() => start('fetch', kinds)}
+                        onclick={() => download('fetch')}
                     >
                         {t.backup.fetch}
                     </Button>
@@ -340,13 +450,42 @@
                         variant="outline"
                         class="h-11 md:h-9"
                         disabled={blocked}
-                        onclick={() => start('retry', kinds)}
+                        onclick={() => download('retry')}
                     >
                         {t.backup.retry}
+                    </Button>
+                    <Button
+                        variant="outline"
+                        class="h-11 md:h-9"
+                        disabled={blocked}
+                        onclick={estimate}
+                    >
+                        {estimating ? t.backup.estimating : t.backup.estimate}
                     </Button>
                     <Button variant="link" class="h-11 md:h-9" href="/stats/coverage">
                         {t.backup.coverage}
                     </Button>
+                </div>
+                <div role="status">
+                    {#if plan?.of === choiceKey}
+                        <div class="mt-3 text-sm" data-testid="estimate">
+                            {#if plan.retry.files}
+                                <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                                    {#each [[t.backup.estimateMissing, plan.fetch], [t.backup.estimateRetry, plan.retry]] as const as [name, { files, seconds }] (name)}
+                                        <dt class="text-muted-foreground">{name}</dt>
+                                        <dd>
+                                            {files
+                                                ? t.backup.estimateFiles(files, seconds)
+                                                : t.backup.estimateNothing}
+                                        </dd>
+                                    {/each}
+                                </dl>
+                                <p class="mt-1 text-muted-foreground">{t.backup.estimateHint}</p>
+                            {:else}
+                                {t.backup.estimateNothing}
+                            {/if}
+                        </div>
+                    {/if}
                 </div>
             </Section>
 
