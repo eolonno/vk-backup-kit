@@ -207,9 +207,7 @@ Used by `vkbackup serve`. See [the viewer](viewer.md).
 | `page_size` | `50` | Messages per request, at most 200 |
 | `prefer_enriched` | `true` | Show the enriched copy of a file if there is one |
 | `timezone` | `export.timezone` | Time zone for display |
-| `allowed_hosts` | `[]` | Names under which the viewer is opened, such as `["vk.example.org"]`. Without a login, only IP addresses, names without a dot and `localhost` work otherwise |
-| `basic_auth_user` | none | Ask for this user name; needs a password as well |
-| `basic_auth_password` | none | Better set through `VKBACKUP_VIEWER_PASSWORD` |
+| `allowed_hosts` | `[]` | Names under which the viewer is opened, such as `["vk.example.org"]`. Only IP addresses, names without a dot and `localhost` work otherwise |
 
 ## `[publish]`
 
@@ -353,4 +351,3 @@ They take precedence over the file.
 | `VKBACKUP_VIEWER_PREFER_ENRICHED` | `viewer.prefer_enriched` |
 | `VKBACKUP_VIEWER_TIMEZONE` | `viewer.timezone` |
 | `VKBACKUP_VIEWER_ALLOWED_HOSTS` | `viewer.allowed_hosts`, separated by commas |
-| `VKBACKUP_VIEWER_USER`, `VKBACKUP_VIEWER_PASSWORD` | `viewer.basic_auth_user`, `viewer.basic_auth_password` |

@@ -300,9 +300,6 @@ export const en = {
             `${count(files, 'thumbnail', 'thumbnails')}, ${used} of ${max}`,
         version: 'Version',
         timezone: 'Time zone',
-        login: 'Login',
-        loginOn: 'Required',
-        loginOff: 'Off. Everyone who can open this page can read the messages.',
         texts: 'Message texts',
         textsOn: 'Included, with search',
         textsOff: 'Not in the catalog',
@@ -312,7 +309,7 @@ export const en = {
         status: 'Result',
         noRuns: 'No runs are recorded.',
         privacy:
-            'The pages only read, and load nothing from other sites. Only the Backup page can start something, and only with a login.',
+            'The pages only read, and load nothing from other sites. Only the Backup page can start something. There is no login: everyone who can open this site can read the messages and start backups, so keep it in a private network.',
     },
     backup: {
         title: 'Backup',
@@ -321,10 +318,6 @@ export const en = {
         stop: 'Stop',
         stopping: 'Stopping…',
         stopHint: 'What is done so far is kept.',
-        noLogin: {
-            title: 'Set a login first',
-            hint: 'Everyone who can open this site could start a backup. Set `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD`, and restart the site.',
-        },
         noWorker: {
             title: 'There is no worker here',
             hint: 'Backups can be started from this page if `vkbackup worker` runs next to the site, and `VKBACKUP_WORKER_SOCKET` is set for both.',
@@ -335,12 +328,7 @@ export const en = {
                 title: 'The worker does not answer',
                 hint: 'Check that it is running, and look at its log. This page tries again by itself.',
             },
-            login: {
-                title: 'The login was not accepted',
-                hint: 'Log in again to go on. After many wrong logins you have to wait for a minute.',
-            },
         },
-        logIn: 'Log in again',
         noScript: 'This page needs JavaScript.',
         soon: { title: 'Starting soon', hint: 'The worker begins the job in a moment.' },
         states: {
@@ -428,8 +416,6 @@ export const en = {
             `${count(files, 'file', 'files')}, ${roughTime(seconds)}`,
         estimateHint:
             'The time covers only the pauses between requests. The downloads take extra time.',
-        accepted: 'The worker has accepted this. Log in again to follow it.',
-        notDone: 'The login was not accepted. Nothing was done.',
         care: 'Archive and stored files',
         import: 'Import now',
         importHint:

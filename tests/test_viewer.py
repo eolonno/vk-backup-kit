@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import dataclasses
 import hashlib
 import http.client
@@ -36,7 +35,6 @@ from vkbackup.indexer import index_export
 from vkbackup.models import Status
 from vkbackup.storage import create_backends
 from vkbackup.viewer import media, queries
-from vkbackup.viewer.login import LoginGuard, client_key
 from vkbackup.viewer.media import (
     BusyError,
     MediaStore,
@@ -705,102 +703,6 @@ def test_the_catalog_is_not_changed(cfg):
     assert path.read_bytes() == before
 
 
-def test_login(make_config, cfg):
-    viewer = {"basic_auth_user": "me", "basic_auth_password": "пароль"}
-    basic = lambda text: "Basic " + base64.b64encode(text.encode()).decode()  # noqa: E731
-    with serving(make_config(viewer=viewer)) as client:
-        assert client.get("/healthz").status == 200  # for the container health check
-        for path in ("/", "/api/chats", f"/media/{sha(VIDEO)}", "/static/app.js"):
-            reply = client.get(path)
-            assert reply.status == 401 and reply.headers["WWW-Authenticate"].startswith("Basic")
-            assert client.get(path, Authorization=basic("me:wrong")).status == 401
-            assert client.get(path, Authorization="Basic %%%").status == 401
-            assert client.get(path, Authorization=basic("me:пароль")).status == 200
-
-
-def test_failed_logins_block_an_address_for_a_while(make_config, cfg):
-    viewer = {"basic_auth_user": "me", "basic_auth_password": "right"}
-    basic = lambda text: "Basic " + base64.b64encode(text.encode()).decode()  # noqa: E731
-    with serving(make_config(viewer=viewer)) as client:
-        for n in range(10):
-            assert client.get("/", Authorization=basic(f"me:{n}")).status == 401
-        reply = client.get("/", Authorization=basic("me:right"))
-        assert reply.status == 429 and 0 < int(reply.headers["Retry-After"]) <= 60
-        assert client.get("/healthz").status == 200
-
-
-def test_login_guard():
-    now = [0.0]
-    guard = LoginGuard("me:right", limit=3, block_s=60, clients=2, clock=lambda: now[0])
-
-    def attempt(client, password):
-        text = base64.b64encode(f"me:{password}".encode()).decode()
-        return guard.check(client, f"Basic {text}")
-
-    for _ in range(9):  # neither of these is guessing
-        assert guard.check("a", None) == "wrong"
-        assert attempt("a", "old") == "wrong"
-    attempt("a", "2")
-    assert attempt("a", "right") == "ok"  # and does not reset the count
-    attempt("a", "3")
-    assert attempt("a", "right") == 60
-    assert attempt("b", "right") == "ok"
-    now[0] = 59.5
-    assert attempt("a", "4") == 1
-    now[0] = 60
-    assert attempt("a", "right") == "ok"
-    attempt("d", "1")
-    now[0] = 100
-    attempt("d", "2")
-    now[0] = 130  # a minute after the first, but not after the last
-    attempt("d", "3")
-    assert attempt("d", "right") == 60
-    now[0] = 200
-    for password in "123":
-        attempt("a", password)
-    attempt("b", "1")
-    attempt("c", "1")  # only two addresses are kept
-    assert attempt("a", "right") == "ok"
-
-
-def test_login_guard_repeats_and_order():
-    now = [0.0]
-    guard = LoginGuard("me:right", limit=3, block_s=60, clients=2, clock=lambda: now[0])
-
-    def attempt(client, password, scheme="Basic"):
-        text = base64.b64encode(f"me:{password}".encode()).decode()
-        return guard.check(client, f"{scheme} {text}")
-
-    assert attempt("a", "right", "Digest") == "wrong"
-    attempt("a", "1")
-    now[0] = 50
-    attempt("a", "1")  # a repeat does not keep the older ones alive
-    now[0] = 60
-    attempt("a", "2")
-    assert attempt("a", "right") == "ok"
-    attempt("b", "1")
-    attempt("a", "3")  # now b is the oldest
-    attempt("c", "1")
-    attempt("a", "4")
-    assert attempt("a", "right") == 60
-
-
-@pytest.mark.parametrize(
-    ("one", "other", "same"),
-    [
-        ("::ffff:10.0.0.1", "10.0.0.1", True),
-        ("fd00:1:2:3::5", "fd00:1:2:3:aaaa::6", True),
-        ("fe80::1%eth0", "fe80::2", True),
-        ("fd00::1:2:3:4:5", "fd00:0:0:1::9", True),
-        ("fd00::1:2:3:4:5", "fd00::2:2:3:4:5", False),
-        ("fd00:1:2:3::5", "fd00:1:2:4::5", False),
-        ("10.0.0.1", "10.0.0.2", False),
-    ],
-)
-def test_one_client_can_have_many_ipv6_addresses(one, other, same):
-    assert (client_key(one) == client_key(other)) == same
-
-
 @pytest.mark.parametrize(
     ("host", "status"),
     [
@@ -840,9 +742,16 @@ def test_odd_requests_are_no_server_errors(client):
     assert "results" in search(client, '"a\0b"')
 
 
-def test_half_a_login_is_refused(make_config, cfg):
-    with pytest.raises(ConfigError, match="set both the user"):
-        ViewerServer(make_config(viewer={"basic_auth_user": "me"}))
+@pytest.mark.parametrize("name", ["VKBACKUP_VIEWER_USER", "VKBACKUP_VIEWER_PASSWORD"])
+def test_a_login_from_an_older_version_is_not_ignored(cfg, monkeypatch, name):
+    """Otherwise an update would open the viewer to everyone without a word."""
+    monkeypatch.setenv(name, "hunter2")
+    with pytest.raises(ConfigError, match=f"{name}: the login was removed") as error:
+        ViewerServer(cfg)
+    assert "hunter2" not in str(error.value)
+    monkeypatch.setenv(name, "")  # as Compose files pass unset variables
+    with serving(cfg) as client:
+        assert client.get("/api/chats").status == 200
 
 
 # -- running it -------------------------------------------------------------------------

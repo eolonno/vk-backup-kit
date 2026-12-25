@@ -112,11 +112,8 @@ enabled = false
 # Default: export.timezone
 # timezone = ""
 # Names under which you open the viewer, such as "vk.example.org". IP addresses, names without a
-# dot and localhost always work, and with a login every name does.
+# dot and localhost always work.
 # allowed_hosts = []
-# Ask for a login. The password can also come from $VKBACKUP_VIEWER_PASSWORD.
-# basic_auth_user = ""
-# basic_auth_password = ""
 
 [publish]
 # A finished copy of the catalog for other programs, replaced after every run.

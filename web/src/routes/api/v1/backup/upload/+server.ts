@@ -1,7 +1,7 @@
 import { AppError, BadRequest, NotFound } from '#lib/server/errors.ts';
 import { handle } from '#lib/server/http/api.ts';
 
-/** `hooks.server.ts` has checked the login and the origin. The worker checks the file. */
+/** `hooks.server.ts` has checked the origin. The worker checks the file. */
 export const POST = handle(async ({ request }, { worker }) => {
     if (!worker) throw new NotFound('there is no worker that takes archives');
     if (request.headers.get('Content-Type') !== 'application/zip')

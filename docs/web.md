@@ -2,13 +2,13 @@
 
 A site for browsing your backup: chats with their photos, voice messages and videos, a gallery per
 chat, search in all messages, and statistics. It lives in [`web/`](../web) and runs on
-[Bun](https://bun.sh). The pages only read. With a login, the Backup page can also start and stop jobs
+[Bun](https://bun.sh). The pages only read. Only the Backup page can also start and stop jobs
 of the worker and take a new archive, see [below](#start-backups-from-the-site).
 
 [`vkbackup serve`](viewer.md) is the smaller alternative that needs nothing but Python.
 
-> **Anyone who can open the site can read your messages.** Keep it on your own computer, your home
-> network or a VPN. Do not publish it on the internet, not even with the built-in login.
+> **Anyone who can open the site can read your messages and start backups.** There is no login. Keep it
+> on your own computer, your home network or a VPN, and never publish it on the internet.
 
 ## Before the first start
 
@@ -41,7 +41,7 @@ All settings are environment variables. Empty ones count as not set.
 | -------------------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
 | `VKBACKUP_CATALOG`                                 | `../state/catalog.sqlite`               | The catalog                                           |
 | `VKBACKUP_STATUS_FILE`                             |                                         | Written by `vkbackup worker`; the setup page shows it |
-| `VKBACKUP_WORKER_SOCKET`                           |                                         | Where `vkbackup worker` takes jobs. Needs a login     |
+| `VKBACKUP_WORKER_SOCKET`                           |                                         | Where `vkbackup worker` takes jobs                    |
 | `VKBACKUP_STORAGE_BACKEND`                         | `local`                                 | `local` or `rclone`                                   |
 | `VKBACKUP_LOCAL_ROOT`                              |                                         | Backup folder, for `local`                            |
 | `VKBACKUP_RCLONE_REMOTE`                           |                                         | For `rclone`, such as `store:Backups/VK`              |
@@ -51,7 +51,6 @@ All settings are environment variables. Empty ones count as not set.
 | `VKBACKUP_TIMEZONE`                                | `UTC+03:00`                             | For all times, such as `Europe/Berlin`                |
 | `VKBACKUP_PREFER_ENRICHED`                         | `true`                                  | Show the copies with added metadata, if there are any |
 | `VKBACKUP_VIEWER_ALLOWED_HOSTS`                    |                                         | Names under which the site is opened, see below       |
-| `VKBACKUP_VIEWER_USER`, `VKBACKUP_VIEWER_PASSWORD` |                                         | Asks for a login. Set both or neither                 |
 | `LOG_LEVEL`                                        | `info`                                  | `debug`, `info`, `warn`, `error` or `silent`          |
 | `HOST`, `PORT`                                     | `0.0.0.0`, `3000` (`8080` in the image) | Address of the server                                 |
 
@@ -61,20 +60,20 @@ In the image, `VKBACKUP_CATALOG_REMOTE` (such as `store:Backups/VK/catalog.sqlit
 catalog at every start if the remote one is newer. It needs a writable `/data`. If the download
 fails, the last catalog is used.
 
-Without a login, the site answers only to IP addresses, names without a dot such as `nas`, and
+The site answers only to IP addresses, names without a dot such as `nas`, and
 `localhost`. If you open it under another name, such as `vk.example.org` or `nas.local`, put that name
 into `VKBACKUP_VIEWER_ALLOWED_HOSTS`; several are separated by commas. This keeps other websites from
-reading your messages through your browser.
+reading your messages and starting backups through your browser.
 
 ## Start backups from the site
 
 The Backup page shows what the worker does, and starts and stops imports, downloads, checks of the
-stored files and updates of the metadata. It needs three things:
+stored files and updates of the metadata. It needs two things:
 
 - `vkbackup worker`, which `compose.yaml` runs next to the site,
-- `VKBACKUP_WORKER_SOCKET` for both, which `compose.yaml` sets as well,
-- a login: set `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD`. Everyone who knows it can start
-  jobs.
+- `VKBACKUP_WORKER_SOCKET` for both, which `compose.yaml` sets as well.
+
+Everyone who can open the site can start jobs. Without the variable, the site only reads.
 
 A download can be limited to some types of files and some chats. **Estimate** tells how many
 files it would request and about how long the pauses between the requests take. It asks VK for nothing.
@@ -102,20 +101,14 @@ those of another website and refuses them.
   about six seconds.
 - Thumbnails are made when they are first seen. From a slow remote, the first look at a gallery takes
   a while.
-- The built-in login is HTTP Basic. Without HTTPS the password can be read on the network.
-- After ten different wrong logins, an address has to wait for a minute, also with the right one.
-  Behind a reverse proxy, and with some Docker setups, all visitors share one address.
-- `ADDRESS_HEADER=X-Real-IP` makes the site use the address in that header. Set it only if visitors
-  can reach the site through the proxy alone, and the proxy replaces the header. Otherwise anyone can
-  send a new address with every guess, and there is no limit.
-- `GET /healthz` answers without a login, for health checks: `ok`, or `setup` until the
+- `GET /healthz` answers under every host name, for health checks: `ok`, or `setup` until the
   first import is finished. A catalog that is lost or cannot be read later is an error.
-- The JSON API under `/api/v1/` has the same data as the pages, and the same login.
-- With `VKBACKUP_WORKER_SOCKET` and a login, `POST /api/v1/backup/jobs` and `/api/v1/backup/stop` start
+- The JSON API under `/api/v1/` has the same data as the pages.
+- With `VKBACKUP_WORKER_SOCKET`, `POST /api/v1/backup/jobs` and `/api/v1/backup/stop` start
   and stop jobs of the worker, and `/api/v1/backup/plan` estimates a download, see
   [configuration.md](configuration.md#worker). They accept JSON, and only from pages of this site.
   `/api/v1/backup/upload` takes a ZIP file as `application/zip` under the same rules.
-  Without a login they are refused. Everything else is read-only.
+  Everything else is read-only.
 
 ## Keyboard
 

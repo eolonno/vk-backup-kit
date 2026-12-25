@@ -25,8 +25,7 @@ images are not available, Docker builds them, which takes a few minutes.
 ## Download the media
 
 The import reads the archive, which has only links to photos, voice messages and files. The worker
-contacts VK only for jobs that you start or plan. To download them, set a login in `.env`, run `docker compose up -d` again, and use
-the Backup page of the site. Or use the terminal:
+contacts VK only for jobs that you start or plan. To download them, use the Backup page of the site. Or use the terminal:
 
 ```bash
 docker compose exec worker vkbackup plan
@@ -61,7 +60,6 @@ explains each setting. The most useful ones:
 | --- | --- |
 | `PUID`, `PGID` | Your user, so that the files belong to you |
 | `WEB_BIND`, `WEB_PORT` | Where the site is reachable |
-| `VKBACKUP_VIEWER_USER`, `VKBACKUP_VIEWER_PASSWORD` | A login |
 | `VKBACKUP_ENRICHED` | Copies with embedded dates, one folder per chat |
 | `VKBACKUP_STORAGE_BACKEND` and the lines below it | Store the files on a server |
 
@@ -130,7 +128,9 @@ To build the images yourself, run `docker compose up -d --build`.
 - **"Permission denied":** `PUID` and `PGID` must own the files in the `backup` folder. If you changed
   them later, run `sudo chown -R "$(id -u):$(id -g)" backup`.
 - **"Unknown host name":** you open the site under a name with a dot. Add it to
-  `VKBACKUP_VIEWER_ALLOWED_HOSTS`, or set a login.
+  `VKBACKUP_VIEWER_ALLOWED_HOSTS`.
+- **"The login was removed":** delete `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD` from `.env`,
+  and make sure that only your own network can reach the site.
 
 ## The small viewer
 

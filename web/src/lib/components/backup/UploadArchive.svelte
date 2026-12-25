@@ -8,12 +8,9 @@
     import type { ApiError } from '#lib/types/api.ts';
 
     interface Props {
-        /** Whether the login has worked on this page, so that the browser need not ask for it. */
-        quiet: () => boolean;
-        onloggedout: () => void;
         onuploaded: () => void;
     }
-    let { quiet, onloggedout, onuploaded }: Props = $props();
+    let { onuploaded }: Props = $props();
 
     let input = $state<HTMLInputElement>();
     let box = $state<HTMLElement>();
@@ -52,13 +49,11 @@
             request.onabort = () => reject(new DOMException('cancelled', 'AbortError'));
             request.open('POST', '/api/v1/backup/upload');
             request.setRequestHeader('Content-Type', 'application/zip');
-            if (quiet()) request.setRequestHeader('X-No-Login-Window', '1');
             request.send(file);
         });
     }
 
     function reasonOf({ status, responseText }: XMLHttpRequest): string {
-        if (status === 401 || status === 429) return t.backup.notDone;
         try {
             const { error } = JSON.parse(responseText) as ApiError;
             const known = t.backup.refused[error];
@@ -84,7 +79,6 @@
                 onuploaded();
             } else {
                 toast.error(reasonOf(request));
-                if (request.status === 401) onloggedout();
             }
         } catch (error) {
             const cancelled = error instanceof DOMException && error.name === 'AbortError';

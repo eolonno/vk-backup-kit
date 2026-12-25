@@ -47,6 +47,7 @@ const schema = z
                 .map((name) => name.trim().replace(/\.$/, '').toLowerCase())
                 .filter(Boolean),
         ),
+        // Removed, but not ignored: an update must not open the site to everyone without a word.
         VKBACKUP_VIEWER_USER: text,
         VKBACKUP_VIEWER_PASSWORD: text,
         LOG_LEVEL: z.preprocess(
@@ -70,8 +71,12 @@ const schema = z
                 'VKBACKUP_VIEWER_ALLOWED_HOSTS',
                 'names such as vk.example.org, without https:// and port',
             );
-        if (!env.VKBACKUP_VIEWER_USER !== !env.VKBACKUP_VIEWER_PASSWORD)
-            need('VKBACKUP_VIEWER_USER', 'set both the user and the password, or neither');
+        for (const name of ['VKBACKUP_VIEWER_USER', 'VKBACKUP_VIEWER_PASSWORD'] as const)
+            if (env[name])
+                need(
+                    name,
+                    'the login was removed; delete this setting, and keep the site in a private network',
+                );
     });
 
 export type StorageConfig =
@@ -81,7 +86,7 @@ export interface Config {
     catalog: string;
     /** Written by `vkbackup worker`, if there is one. */
     statusFile: string | null;
-    /** Where the worker takes jobs. They also need a login. */
+    /** Where the worker takes jobs. */
     workerSocket: string | null;
     storage: StorageConfig;
     cacheDir: string;
@@ -90,7 +95,6 @@ export interface Config {
     preferEnriched: boolean;
     /** Names under which the site may be opened, next to IP addresses and local names. */
     allowedHosts: string[];
-    login: { user: string; password: string } | null;
     logLevel: (typeof LEVELS)[number];
 }
 
@@ -119,10 +123,6 @@ export function parseConfig(env: Record<string, string | undefined>): Config {
         timezone: v.VKBACKUP_TIMEZONE,
         preferEnriched: v.VKBACKUP_PREFER_ENRICHED,
         allowedHosts: v.VKBACKUP_VIEWER_ALLOWED_HOSTS,
-        login:
-            v.VKBACKUP_VIEWER_USER && v.VKBACKUP_VIEWER_PASSWORD
-                ? { user: v.VKBACKUP_VIEWER_USER, password: v.VKBACKUP_VIEWER_PASSWORD }
-                : null,
         logLevel: v.LOG_LEVEL,
     };
 }

@@ -10,6 +10,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import os
 import queue
 import re
 import socket
@@ -29,10 +30,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from vkbackup import __version__
 from vkbackup.catalog import Catalog, describe
-from vkbackup.config import Config
+from vkbackup.config import LOGIN_REMOVED, Config
 from vkbackup.errors import ConfigError, StorageError, VkBackupError
 from vkbackup.storage import create_backends, enriched_name, storage_name
-from vkbackup.viewer.login import LoginGuard
 from vkbackup.viewer.media import (
     BusyError,
     MediaStore,
@@ -135,11 +135,9 @@ class Viewer:
 
     def __init__(self, cfg: Config) -> None:
         viewer = cfg.viewer
-        if bool(viewer.basic_auth_user) != bool(viewer.basic_auth_password):
-            raise ConfigError(
-                "viewer.basic_auth_user: set both the user and the password"
-                " (VKBACKUP_VIEWER_PASSWORD), or neither"
-            )
+        for name in ("VKBACKUP_VIEWER_USER", "VKBACKUP_VIEWER_PASSWORD"):
+            if os.environ.get(name):  # an update must not open the viewer without a word
+                raise ConfigError(f"{name}: {LOGIN_REMOVED}")
         self.tz = cfg.viewer_tz
         self.page_size = viewer.page_size
         self.pool = CatalogPool(cfg.state.dir / "catalog.sqlite")
@@ -160,8 +158,6 @@ class Viewer:
             if Path(entry.name).suffix in _STATIC_TYPES
         }
         self.hosts = frozenset(name.rstrip(".").lower() for name in viewer.allowed_hosts)
-        login = f"{viewer.basic_auth_user}:{viewer.basic_auth_password}"
-        self.login = LoginGuard(login) if viewer.basic_auth_user else None
         self._cache: dict[str, tuple[tuple[int, ...], float, Any]] = {}
         self._cache_lock = threading.Lock()
 
@@ -310,33 +306,10 @@ class Handler(BaseHTTPRequestHandler):
                 q.ping()
             self._json({"status": "ok"})
             return
-        # With a login, a foreign name gets nothing: the browser keeps the password per name.
-        if self.viewer.login is None and not host_allowed(
-            self.headers.get("Host"), self.viewer.hosts
-        ):
+        if not host_allowed(self.headers.get("Host"), self.viewer.hosts):
             self._json(
                 {"error": "unknown host name; add it to viewer.allowed_hosts"},
                 HTTPStatus.FORBIDDEN,
-            )
-            return
-        login = self.viewer.login
-        result = (
-            login.check(self.client_address[0], self.headers.get("Authorization"))
-            if login
-            else "ok"
-        )
-        if isinstance(result, int):
-            self._json(
-                {"error": "too many failed logins; try again later"},
-                HTTPStatus.TOO_MANY_REQUESTS,
-                **{"Retry-After": str(result)},
-            )
-            return
-        if result == "wrong":
-            self._json(
-                {"error": "login required"},
-                HTTPStatus.UNAUTHORIZED,
-                **{"WWW-Authenticate": 'Basic realm="vkbackup", charset="UTF-8"'},
             )
             return
         if path == "/":

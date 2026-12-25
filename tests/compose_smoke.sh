@@ -87,20 +87,15 @@ docker compose up -d web worker
 wait_for "curl -fsS $site/healthz" '"ok"'
 test "$(curl -fsS "$site/api/v1/chats" | grep -o '"title"' | wc -l)" = 3
 
-echo "== jobs need a login, and run in the worker"
-job() { # expected status, options for curl
-    want="$1"
-    shift
-    got="$(curl -s -o /dev/null -w '%{http_code}' "$@" -H "Origin: $site" --json '{"action":"verify"}' "$site/api/v1/backup/jobs")"
-    [ "$got" = "$want" ] || { echo "expected $want, got $got" >&2; return 1; }
+echo "== jobs need a page of this site, and run in the worker"
+job() { # expected status, origin
+    got="$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $2" --json '{"action":"verify"}' "$site/api/v1/backup/jobs")"
+    [ "$got" = "$1" ] || { echo "expected $1, got $got" >&2; return 1; }
 }
-job 403
-printf 'VKBACKUP_VIEWER_USER=me\nVKBACKUP_VIEWER_PASSWORD=right\n' >.env
-docker compose up -d web worker
-wait_for "curl -fsS -u me:right $site/api/v1/backup" '"state":"idle"'
-job 401
-job 202 -u me:right
-wait_for "curl -fsS -u me:right $site/api/v1/backup" '"action":"verify","result":"done"'
+wait_for "curl -fsS $site/api/v1/backup" '"state":"idle"'
+job 403 http://evil.example
+job 202 "$site"
+wait_for "curl -fsS $site/api/v1/backup" '"action":"verify","result":"done"'
 
 echo "== an archive can be uploaded through the site"
 python3 - "$work/New.zip" <<'EOF'
@@ -114,13 +109,18 @@ fx.build(Path(sys.argv[1]), chats)
 with zipfile.ZipFile(sys.argv[1], "a") as archive:  # larger than the usual limit of the server
     archive.writestr("filler.bin", os.urandom(3_000_000))
 EOF
-upload() { # expected status, options for curl
-    want="$1"
-    shift
-    got="$(curl -s -o /dev/null -w '%{http_code}' "$@" -H "Origin: $site" -H 'Content-Type: application/zip' -X POST -T "$work/New.zip" "$site/api/v1/backup/upload")"
-    [ "$got" = "$want" ] || { echo "expected $want, got $got" >&2; return 1; }
+upload() { # expected status, origin
+    got="$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $2" -H 'Content-Type: application/zip' -X POST -T "$work/New.zip" "$site/api/v1/backup/upload")"
+    [ "$got" = "$1" ] || { echo "expected $1, got $got" >&2; return 1; }
 }
-upload 401
-upload 202 -u me:right
-wait_for "curl -fsS -u me:right $site/api/v1/chats" "Chat 14"
+upload 403 http://evil.example
+upload 202 "$site"
+wait_for "curl -fsS $site/api/v1/chats" "Chat 14"
+
+echo "== a login from an older version is not ignored"
+if docker compose run --rm --no-deps -e VKBACKUP_VIEWER_USER=me web >"$work/login.log" 2>&1; then
+    echo "the site started with a login that does not exist any more" >&2
+    exit 1
+fi
+grep -q "the login was removed" "$work/login.log"
 echo "all good"

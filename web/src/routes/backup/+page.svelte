@@ -31,8 +31,8 @@
     /** Types that can have a file behind their link. */
     const KINDS: Category[] = ['photo', 'video', 'voice', 'audio', 'doc', 'other'];
 
-    /** Why there is no status: not asked yet, no answer, or the login was refused. */
-    type Trouble = 'asking' | 'away' | 'login';
+    /** Why there is no status: not asked yet, or no answer. */
+    type Trouble = 'asking' | 'away';
 
     let status = $state.raw<BackupStatus | null>(null);
     let trouble = $state<Trouble | null>('asking');
@@ -66,34 +66,14 @@
     /** What the worker did at the last look. */
     let doing = '';
 
-    /** After a 401 the page asks nothing more until the user logs in again. */
-    let loggedOut = $state(false);
-    /**
-     * Whether the login has worked here. Not before that: the browser may know the login only for
-     * other addresses, and then needs to be asked for it once.
-     */
-    let loggedIn = false;
-
-    const isLogin = (code: number) => code === 401 || code === 429;
-
-    async function ask(path: string, init: RequestInit = {}, limitMs = 12_000) {
-        const headers = new Headers(init.headers);
-        if (loggedIn) headers.set('X-No-Login-Window', '1');
+    function ask(path: string, init: RequestInit = {}, limitMs = 12_000) {
         const signal = AbortSignal.timeout(limitMs);
-        const response = await fetch(`/api/v1/backup${path}`, { ...init, headers, signal });
-        // An error of the worker comes after the check of the login.
-        if (response.ok || response.status >= 500) loggedIn = true;
-        if (response.status === 401) {
-            loggedOut = true;
-            await show(null, 'login');
-        }
-        return response;
+        return fetch(`/api/v1/backup${path}`, { ...init, signal });
     }
 
     async function look(): Promise<[BackupStatus | null, Trouble | null]> {
         try {
             const response = await ask('');
-            if (isLogin(response.status)) return [null, 'login'];
             if (!response.ok) return [null, 'away'];
             const info = (await response.json()) as BackupInfo;
             return [info.status, info.status ? null : 'away'];
@@ -117,8 +97,7 @@
     async function refresh() {
         const mine = ++asked;
         const [next, problem] = await look();
-        // A newer answer is already there, or the login was refused meanwhile.
-        if (mine < shown || (loggedOut && next)) return;
+        if (mine < shown) return; // a newer answer is already there
         shown = mine;
         // A restarted worker counts its jobs from 1 again.
         if (next?.job?.id !== stopping) stopping = null;
@@ -145,7 +124,7 @@
         let timer: ReturnType<typeof setTimeout>;
         let left = false;
         async function poll() {
-            if (!document.hidden && !loggedOut) await refresh();
+            if (!document.hidden) await refresh();
             if (!left) timer = setTimeout(poll, POLL_MS);
         }
         void poll();
@@ -156,10 +135,13 @@
     });
 
     async function reasonOf(response: Response): Promise<string> {
-        if (isLogin(response.status)) return t.backup.notDone;
-        const { error } = (await response.json()) as ApiError;
-        const known = t.backup.refused[error];
-        return known ?? (response.status < 500 ? t.backup.refusedOther : t.backup.unsure);
+        const other = response.status < 500 ? t.backup.refusedOther : t.backup.unsure;
+        try {
+            const { error } = (await response.json()) as ApiError;
+            return t.backup.refused[error] ?? other;
+        } catch {
+            return other; // a proxy in front of the site answers in its own way
+        }
     }
 
     /** Never repeats a request: without a clear answer, the job may have started. */
@@ -181,8 +163,7 @@
         } catch {
             toast.error(t.backup.unsure);
         }
-        if (!loggedOut) await refresh();
-        if (accepted && loggedOut) toast.success(t.backup.accepted);
+        await refresh();
         sending = false;
         return accepted;
     }
@@ -307,9 +288,7 @@
 
 <PageHeader><h1 class="font-semibold">{t.backup.title}</h1></PageHeader>
 <div bind:this={scroller} class="min-h-0 flex-1 scrollbar-slim overflow-y-auto">
-    {#if data.access === 'no_login'}
-        <Empty title={t.backup.noLogin.title} hint={t.backup.noLogin.hint} />
-    {:else if data.access === 'no_worker'}
+    {#if data.access === 'no_worker'}
         <Empty title={t.backup.noWorker.title} hint={t.backup.noWorker.hint} />
     {:else}
         <div class="flex max-w-2xl flex-col gap-10 px-4 py-6 md:px-8 md:py-8">
@@ -341,11 +320,7 @@
                             </p>
                         {/if}
                     </div>
-                    {#if loggedOut}
-                        <Button class="h-11 md:h-9" onclick={() => location.reload()}>
-                            {t.backup.logIn}
-                        </Button>
-                    {:else if status?.job}
+                    {#if status?.job}
                         <Button
                             variant="destructive"
                             class="h-11 md:h-9"
@@ -526,21 +501,14 @@
 
             <Section title={t.backup.care}>
                 <div class="divide-y border-y">
-                    <UploadArchive
-                        quiet={() => loggedIn}
-                        onuploaded={() => void refresh()}
-                        onloggedout={() => {
-                            loggedOut = true;
-                            void show(null, 'login');
-                        }}
-                    />
+                    <UploadArchive onuploaded={() => void refresh()} />
                     {@render task('import', t.backup.import, t.backup.importHint)}
                     {@render task('verify', t.backup.verify, t.backup.verifyHint)}
                     {@render task('metadata', t.backup.metadata, t.backup.metadataHint)}
                 </div>
             </Section>
 
-            <Schedule bind:this={schedule} {ask} {reasonOf} disabled={!status || loggedOut} />
+            <Schedule bind:this={schedule} {ask} {reasonOf} disabled={!status} />
 
             {#if runs}
                 <Section title={t.backup.history}>

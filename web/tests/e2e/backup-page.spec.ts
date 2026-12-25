@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { BACKUP_SOCKET, BACKUP_URL } from '../../playwright.config.ts';
 
 /** A made-up worker, so that the tests decide what happens and nothing is downloaded. */
-test.use({ baseURL: BACKUP_URL, httpCredentials: { username: 'me', password: 'right' } });
+test.use({ baseURL: BACKUP_URL });
 test.describe.configure({ mode: 'default' }); // one after another: they share the socket
 
 const IDLE = {
@@ -280,11 +280,7 @@ test('a late answer does not replace a newer one', async ({ page }) => {
     await page.route('**/api/v1/backup', async (route) => {
         if (!first) return route.continue();
         first = false;
-        // Unlike the browser, this does not send the login by itself.
-        const login = `Basic ${Buffer.from('me:right').toString('base64')}`;
-        const response = await route.fetch({
-            headers: { ...route.request().headers(), authorization: login },
-        });
+        const response = await route.fetch();
         expect(response.status()).toBe(200);
         hold(null);
         await released;
@@ -303,110 +299,6 @@ test('a job that has not begun yet', async ({ page }) => {
     await page.goto('/backup');
     await expect(heading(page, 'Starting soon')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Import now' })).toBeDisabled();
-});
-
-test('a login that is no longer accepted', async ({ page }) => {
-    await page.goto('/backup');
-    await page.route('**/api/v1/backup', (route) =>
-        route.fulfill({ status: 429, json: { error: 'x' } }),
-    );
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-});
-
-test('after a refused login the page waits for the user', async ({ page }) => {
-    await page.goto('/backup');
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
-    let asked = 0;
-    let refused = true;
-    await page.route('**/api/v1/backup', (route) => {
-        asked++;
-        return refused
-            ? route.fulfill({ status: 401, json: { error: 'login required' } })
-            : route.continue();
-    });
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-    await page.waitForTimeout(4500);
-    expect(asked).toBe(1); // each one would open the login window of the browser again
-    refused = false;
-    await card(page).getByRole('button', { name: 'Log in again' }).click();
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
-    await expect.poll(() => asked).toBeGreaterThan(2); // it follows the worker again
-});
-
-test('a login refused while loading the history', async ({ page }) => {
-    await page.route('**/api/v1/backup/runs', (route) =>
-        route.fulfill({ status: 401, json: { error: 'login required' } }),
-    );
-    await page.goto('/backup');
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Import now' })).toBeDisabled();
-});
-
-test('a late answer does not hide a refused login', async ({ page }) => {
-    await page.goto('/backup');
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
-    const { promise: released, resolve: release } = Promise.withResolvers<null>();
-    const { promise: held, resolve: hold } = Promise.withResolvers<null>();
-    await page.route('**/api/v1/backup', async (route) => {
-        hold(null);
-        await released;
-        await route.fulfill({
-            json: {
-                access: 'ready',
-                status: {
-                    version: '0.1.0',
-                    state: 'idle',
-                    error: null,
-                    startedAt: null,
-                    progress: null,
-                    job: null,
-                    lastJob: null,
-                },
-            },
-        });
-    });
-    await page.route('**/api/v1/backup/jobs', (route) =>
-        route.fulfill({ status: 401, json: { error: 'login required' } }),
-    );
-    await held;
-    await page.getByRole('button', { name: 'Import now' }).click();
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-    const answered = page.waitForResponse('**/api/v1/backup');
-    release(null);
-    await answered;
-    await page.waitForTimeout(500);
-    expect(await heading(page, 'The login was not accepted').isVisible()).toBe(true);
-});
-
-test('a login refused while starting a job', async ({ page }) => {
-    await page.goto('/backup');
-    await page.route('**/api/v1/backup/jobs', (route) => {
-        refused = true;
-        return route.fulfill({ status: 401, json: { error: 'login required' } });
-    });
-    let refused = false;
-    let looks = 0;
-    page.on('request', (request) => {
-        if (refused && request.url().endsWith('/api/v1/backup')) looks++;
-    });
-    await page.getByRole('button', { name: 'Import now' }).click();
-    await expect(page.getByText('Nothing was done')).toBeVisible();
-    await expect(card(page).getByRole('button', { name: 'Log in again' })).toBeVisible();
-    await page.waitForTimeout(2600);
-    expect(looks).toBe(0);
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-});
-
-test('the login also works when another page was opened first', async ({ page }) => {
-    await page.goto('/stats/coverage');
-    await page.getByRole('link', { name: 'Backup', exact: true }).click();
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
-    const quiet = page.waitForRequest(
-        (request) =>
-            request.url().endsWith('/api/v1/backup') && !!request.headers()['x-no-login-window'],
-    );
-    await quiet;
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
 });
 
 test('a job after a time without an answer can be stopped', async ({ page }) => {
@@ -585,11 +477,8 @@ const asksBeforeLeaving = (page: Page) =>
 test('uploads an archive', async ({ page }) => {
     await page.goto('/backup');
     await expect(heading(page, 'Nothing is running')).toBeVisible();
-    const sent = page.waitForRequest('**/api/v1/backup/upload');
     const input = page.getByLabel('Archive to upload');
     await input.setInputFiles(archive(3_000_000));
-    // The login has worked already, so the browser must not ask for it in the middle.
-    expect((await sent).headers()['x-no-login-window']).toBe('1');
     await expect(page.getByRole('group', { name: 'Upload an archive' })).toBeFocused();
     await expect(input).toHaveValue(''); // or the same file could not be chosen again
     await expect(page.getByText('The archive was uploaded.')).toBeVisible();
@@ -658,16 +547,6 @@ test('an upload shows its progress and can be cancelled', async ({ page }) => {
     expect(uploads[0]!.complete).toBe(false);
 });
 
-test('a refused login at an upload is shown', async ({ page }) => {
-    await page.goto('/backup');
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
-    await page.route('**/api/v1/backup/upload', (route) =>
-        route.fulfill({ status: 401, json: { error: 'x' } }),
-    );
-    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-});
-
 const TWO_PLANS = [
     { files: 5, seconds: 5 },
     { files: 9, seconds: 9 },
@@ -720,7 +599,6 @@ for (const [code, error, text] of [
     [409, 'plan_slow', 'The estimate takes too long here.'],
     [409, 'plan_busy', 'Another estimate is still running.'],
     [403, 'x', 'The site refused this.'],
-    [429, 'x', 'The login was not accepted.'],
 ] as const)
     test(`says why there is no estimate: ${code} ${error}`, async ({ page }) => {
         await page.goto('/backup');
@@ -730,17 +608,6 @@ for (const [code, error, text] of [
         await page.getByRole('button', { name: 'Estimate' }).click();
         await expect(page.getByText(text)).toBeVisible();
     });
-
-test('the focus stays on the page when the login is refused at an estimate', async ({ page }) => {
-    await page.goto('/backup');
-    await page.route('**/api/v1/backup/plan', (route) =>
-        route.fulfill({ status: 401, json: { error: 'x' } }),
-    );
-    await page.getByRole('button', { name: 'Estimate' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-    await expect(card(page)).toBeFocused();
-});
 
 test('chosen chats are not offered again, and "All" clears the choice', async ({ page }) => {
     await page.goto('/backup');
@@ -773,26 +640,15 @@ test('a failed estimate can be repeated', async ({ page }) => {
     await expect(page.getByTestId('estimate')).toContainText('Nothing to download');
 });
 
-test('no login window after an answer without a worker', async ({ page }) => {
-    let quiet = false;
-    await page.route('**/api/v1/backup', (route) => {
-        quiet = !!route.request().headers()['x-no-login-window'];
-        return route.fulfill({ status: 502, json: { error: 'x' } });
-    });
+test('goes on by itself after a proxy has refused some requests', async ({ page }) => {
     await page.goto('/backup');
-    await expect(heading(page, 'The worker does not answer')).toBeVisible();
-    await expect.poll(() => quiet).toBe(true);
-});
-
-test('the focus stays on the page when Stop disappears at a refused login', async ({ page }) => {
-    status = FETCHING;
-    await page.goto('/backup');
-    await card(page).getByRole('button', { name: 'Stop' }).focus();
+    let refused = true;
     await page.route('**/api/v1/backup', (route) =>
-        route.fulfill({ status: 401, json: { error: 'x' } }),
+        refused ? route.fulfill({ status: 401, body: 'who are you?' }) : route.continue(),
     );
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-    await expect(card(page)).toBeFocused();
+    await expect(heading(page, 'The worker does not answer')).toBeVisible();
+    refused = false;
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
 });
 
 test('the focus is not taken from the rest of the page', async ({ page }) => {
@@ -806,31 +662,13 @@ test('the focus is not taken from the rest of the page', async ({ page }) => {
     await expect(search).toBeFocused();
 });
 
-test('says whether a job was started when the login is refused', async ({ page }) => {
+test('the refusal of a proxy is understood', async ({ page }) => {
     await page.goto('/backup');
-    let refused = false;
-    await page.route('**/api/v1/backup', (route) =>
-        refused ? route.fulfill({ status: 401, json: { error: 'x' } }) : route.continue(),
+    await page.route('**/api/v1/backup/jobs', (route) =>
+        route.fulfill({ status: 401, contentType: 'text/html', body: '<h1>Who are you?</h1>' }),
     );
-    await page.route('**/api/v1/backup/jobs', (route) => {
-        refused = true;
-        return route.fulfill({ status: 202, json: { ok: true } });
-    });
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
     await page.getByRole('button', { name: 'Import now' }).click();
-    await expect(page.getByText('The worker has accepted this.')).toBeVisible();
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-});
-
-test('too many wrong logins do not end the polling', async ({ page }) => {
-    await page.goto('/backup');
-    let blocked = true;
-    await page.route('**/api/v1/backup', (route) =>
-        blocked ? route.fulfill({ status: 429, json: { error: 'x' } }) : route.continue(),
-    );
-    await expect(heading(page, 'The login was not accepted')).toBeVisible();
-    blocked = false;
-    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    await expect(page.getByText('The site refused this.')).toBeVisible();
 });
 
 test('a clear refusal is not called unclear', async ({ page }) => {
@@ -1022,9 +860,7 @@ test('without a clear answer the page looks whether the schedule was saved', asy
     await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
     await page.route('**/api/v1/backup/schedule', async (route) => {
         if (route.request().method() === 'GET') return route.continue();
-        // Playwright does not add the login to this request.
-        const Authorization = `Basic ${Buffer.from('me:right').toString('base64')}`;
-        await route.fetch({ headers: { ...route.request().headers(), Authorization } });
+        await route.fetch();
         await route.fulfill({ status: 502, json: { error: 'x' } });
     });
     const save = schedule(page).getByRole('button', { name: 'Save' });
@@ -1302,14 +1138,6 @@ test('a proxy that refuses a large archive is understood', async ({ page }) => {
     await expect(page.getByText('This archive is larger than allowed.')).toBeVisible();
 });
 
-test('an upload may ask for the login if nothing has worked yet', async ({ page }) => {
-    await page.route('**/api/v1/backup', () => {}); // never answered
-    await page.goto('/backup');
-    const sent = page.waitForRequest('**/api/v1/backup/upload');
-    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
-    expect((await sent).headers()['x-no-login-window']).toBeUndefined();
-});
-
 test('looks at the worker right after an upload', async ({ page }) => {
     await page.goto('/backup');
     await expect(heading(page, 'Nothing is running')).toBeVisible();
@@ -1452,26 +1280,17 @@ test('the schedule cannot be changed while it is being saved', async ({ page }) 
     await expect(often).toBeEnabled();
 });
 
-test('looks at the schedule after a lost connection, but not without the login', async ({
-    page,
-}) => {
+test('looks at the schedule after a lost connection', async ({ page }) => {
     await page.goto('/backup');
     await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
     const looks = countLooks(page);
-    let lost = true;
-    await page.route(SCHEDULE, (route) => {
-        if (route.request().method() === 'GET') return route.continue();
-        return lost ? route.abort() : route.fulfill({ status: 401, json: { error: 'x' } });
-    });
+    await page.route(SCHEDULE, (route) =>
+        route.request().method() === 'GET' ? route.continue() : route.abort(),
+    );
     await saveButton(page).click();
     await expect(page.getByText('No clear answer. Check the schedule')).toBeVisible();
     await expect.poll(looks).toBe(2); // before and after
     await expect(saveButton(page)).toBeEnabled();
-    lost = false;
-    await saveButton(page).click();
-    await expect(saveButton(page)).toBeDisabled();
-    await page.waitForTimeout(500);
-    expect(looks()).toBe(3);
 });
 
 test('says when a row that is being changed was changed elsewhere', async ({ page }) => {

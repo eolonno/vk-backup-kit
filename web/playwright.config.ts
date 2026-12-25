@@ -4,8 +4,6 @@ const PORT = 4174;
 const SETUP_PORT = 4175;
 export const SETUP_URL = `http://127.0.0.1:${SETUP_PORT}`;
 export const SETUP_DATA = 'test-results/.setup';
-const LOGIN_PORT = 4176;
-export const LOGIN_URL = `http://127.0.0.1:${LOGIN_PORT}`;
 const BACKUP_PORT = 4177;
 export const BACKUP_URL = `http://127.0.0.1:${BACKUP_PORT}`;
 export const BACKUP_SOCKET = 'test-results/worker.sock';
@@ -47,16 +45,8 @@ export default defineConfig({
         server(PORT, 'test-results/.data', 'catalog.sqlite'),
         // The catalog appears only during the test.
         server(SETUP_PORT, SETUP_DATA, 'published.sqlite'),
-        server(LOGIN_PORT, 'test-results/.login', 'catalog.sqlite', {
-            VKBACKUP_VIEWER_USER: 'me',
-            VKBACKUP_VIEWER_PASSWORD: 'right',
-            // Each try of the test has an address of its own.
-            ADDRESS_HEADER: 'X-Real-IP',
-        }),
         // `backup-page.spec.ts` answers on the socket.
         server(BACKUP_PORT, 'test-results/.backup', 'catalog.sqlite', {
-            VKBACKUP_VIEWER_USER: 'me',
-            VKBACKUP_VIEWER_PASSWORD: 'right',
             VKBACKUP_WORKER_SOCKET: BACKUP_SOCKET,
         }),
     ],
