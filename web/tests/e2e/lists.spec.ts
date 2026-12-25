@@ -124,6 +124,86 @@ test('an older search that ends first leaves the newer one alone', async ({ page
     await expect(field).toHaveValue('photo1_12');
 });
 
+for (const [address, name, link] of [
+    ['/archive/likes', 'Search in this section', 'Next'],
+    ['/archive/likes', 'Search in this section', /Photos/],
+    ['/people', 'Find a person', 'Friends'],
+] as const) {
+    test(`typing while ${link} loads in ${address} loses no letter`, async ({ page }) => {
+        await page.route(/__data\.json/, async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            await route.continue().catch(() => {}); // a newer search cancelled it
+        });
+        await page.goto(address);
+        await page.locator('main').getByRole('link', { name: link }).click();
+        const field = page.getByRole('searchbox', { name });
+        await field.focus();
+        await page.keyboard.type('photo1_1', { delay: 100 }); // to whatever has the focus
+        await expect(field).toHaveValue('photo1_1');
+        await expect(field).toBeFocused();
+        await expect(page).toHaveURL(/q=photo1_1/);
+    });
+}
+
+test('a search for the same text again keeps the focus', async ({ page }) => {
+    let answers = 0;
+    await page.route(/__data\.json/, async (route) => {
+        const wait = [1200, 1500, 1500][answers++] ?? 0; // the first ends while the third runs
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        await route.continue().catch(() => {}); // a newer search cancelled it
+    });
+    await page.goto('/archive/likes?page=2');
+    const field = page.getByRole('searchbox', { name: 'Search in this section' });
+    for (const [i, text] of ['ph', 'pho', 'ph'].entries()) {
+        await field.fill(text);
+        await expect.poll(() => answers).toBeGreaterThan(Math.min(i, 1));
+    }
+    await expect(page).toHaveURL('/archive/likes?q=ph');
+    await page.waitForTimeout(500);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('ph');
+});
+
+test('the filter that is active leads to the top, also after a search', async ({ page }) => {
+    await page.goto('/archive/likes');
+    await page.getByRole('searchbox', { name: 'Search in this section' }).fill('photo1');
+    await expect(page).toHaveURL('/archive/likes?q=photo1');
+    await page.waitForTimeout(300); // the search has ended
+    const list = page.getByTestId('list');
+    await list.evaluate((node) => node.scrollTo(0, 900));
+    expect(await list.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    // Without the mouse, because Playwright would scroll to the link first.
+    const all = page.locator('main').getByRole('link', { name: 'All', exact: true });
+    await all.evaluate((node: HTMLElement) => node.click());
+    await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBe(0);
+});
+
+test('going back wins over a search that waits, also after a filter', async ({ page }) => {
+    await page.goto('/archive/likes');
+    await page.getByRole('link', { name: 'Next' }).click();
+    await expect(page).toHaveURL('/archive/likes?page=2');
+    let answers = 0;
+    await page.route(/__data\.json/, async (route) => {
+        if (answers++ === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.continue().catch(() => {}); // the filter cancelled it
+    });
+    const field = page.getByRole('searchbox', { name: 'Search in this section' });
+    await field.fill('ph');
+    await expect.poll(() => answers).toBe(1); // the search is on its way
+    await page
+        .locator('main')
+        .getByRole('link', { name: /Photos/ })
+        .click();
+    await expect(page).toHaveURL('/archive/likes?q=ph&group=photo');
+    await field.fill('phzz');
+    await page.evaluate(() => history.back());
+    await expect(page).not.toHaveURL(/group=photo/);
+    const address = page.url();
+    await page.waitForTimeout(600); // longer than a search waits
+    expect(page.url()).toBe(address);
+    expect(address).not.toContain('phzz');
+});
+
 test('"Next" right after typing begins with the new search', async ({ page }) => {
     await page.goto('/archive/likes');
     const field = page.getByRole('searchbox', { name: 'Search in this section' });

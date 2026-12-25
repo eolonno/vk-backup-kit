@@ -101,9 +101,9 @@ export class Clock {
         return dayToIso(Math.floor((ts + this.offset(ts)) / DAY));
     }
 
-    /** Null without a date, or with one that no calendar has. */
+    /** Null without a date, or with one that is not between the years 1000 and 3934. */
     dateOrNull(ts: number): string | null {
-        return ts && Math.abs(ts) < 62_000_000_000 ? this.date(ts) : null;
+        return ts && ts > -30_600_000_000 && ts < 62_000_000_000 ? this.date(ts) : null;
     }
 
     time(ts: number): string {
