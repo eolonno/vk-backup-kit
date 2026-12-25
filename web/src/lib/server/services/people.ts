@@ -45,7 +45,7 @@ const KINDS: Record<PeopleKind, (person: Facts) => boolean> = {
 /** Everyone in the chats and in the other pages of the archive, except the owner. */
 function gather(snapshot: Snapshot): Map<number, Facts> {
     const people = new Map<number, Facts & { named: Map<string, number> }>();
-    const owners = new Set<number | null>([null]);
+    const owners = new Set<number | null>([null, snapshot.owner]);
     const at = (id: number) => {
         let person = people.get(id);
         if (!person) {
@@ -82,10 +82,12 @@ function gather(snapshot: Snapshot): Map<number, Facts> {
             person.chats.push({ chat, messages: sender.messages });
             name(sender.id, sender.name, sender.lastTs);
         }
-        if ((chat.kind === 'dm' || chat.kind === 'community') && !chat.senders.has(chat.id)) {
-            at(chat.id).chats.push({ chat, messages: 0 });
-            if (chat.title !== `#${chat.id}`) name(chat.id, chat.title, -1);
-        }
+        if (chat.kind !== 'dm' && chat.kind !== 'community') continue;
+        const partner = chat.senders.get(chat.id);
+        if (!partner) at(chat.id).chats.push({ chat, messages: 0 });
+        // The two are what a chat without a title is called.
+        if (!partner?.name && chat.title !== `#${chat.id}` && chat.title !== `chat ${chat.id}`)
+            name(chat.id, chat.title, -1);
     }
     for (const entry of snapshot.entries) {
         at(entry.person).entries.push(entry);
@@ -132,7 +134,7 @@ export class PeopleService {
         page?: number;
         size?: number;
     }): Promise<PeoplePage> {
-        const { text = '', kind = 'all', page = 1, size = PAGE } = filter;
+        const { text = '', kind = 'all', size = PAGE } = filter;
         const matches = matcher(text);
         const found = [...(await this.#everyone()).values()]
             .filter((person) => KINDS[kind](person) && person.names.some(matches))
@@ -142,6 +144,8 @@ export class PeopleService {
                     a.names[0]!.localeCompare(b.names[0]!) ||
                     a.id - b.id,
             );
+        const pages = Math.max(1, Math.ceil(found.length / size));
+        const page = Math.min(filter.page ?? 1, pages);
         return {
             people: found.slice((page - 1) * size, page * size).map((person) => ({
                 id: person.id,
@@ -152,7 +156,7 @@ export class PeopleService {
             })),
             total: found.length,
             page,
-            pages: Math.max(1, Math.ceil(found.length / size)),
+            pages,
         };
     }
 

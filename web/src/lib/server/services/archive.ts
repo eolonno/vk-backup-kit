@@ -93,7 +93,7 @@ export class ArchiveService {
         section: SectionId,
         filter: { text?: string; group?: string; old?: boolean; page?: number },
     ): Promise<ArchivePage> {
-        const { text = '', group, old = false, page = 1 } = filter;
+        const { text = '', group, old = false } = filter;
         const all = await this.#rows(section);
         const rows = all.filter((row) => (row.current === 0) === old);
         const groups = new Map<string, ArchivePage['groups'][number]>();
@@ -114,12 +114,14 @@ export class ArchiveService {
                 (group === undefined || row.group_id === group) &&
                 matches([row.title, row.text ?? '', row.extra, row.album, row.url].join('\n')),
         );
+        const pages = Math.max(1, Math.ceil(found.length / PAGE));
+        const page = Math.min(filter.page ?? 1, pages);
         const shown = found.slice((page - 1) * PAGE, page * PAGE);
         return {
             entries: await Promise.all(shown.map((row) => this.#shape(row))),
             total: found.length,
             page,
-            pages: Math.max(1, Math.ceil(found.length / PAGE)),
+            pages,
             old: all.filter((row) => row.current === 0).length,
             groups: [...groups.values()].sort((a, b) => b.entries - a.entries),
         };

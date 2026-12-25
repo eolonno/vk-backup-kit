@@ -15,7 +15,7 @@
 </script>
 
 <header
-    class="z-20 flex shrink-0 flex-wrap items-center gap-x-1 border-b bg-background px-1 md:h-15 md:flex-nowrap md:pr-2"
+    class="z-20 flex shrink-0 flex-wrap items-center gap-x-1 border-b bg-background px-1 md:min-h-15 md:pr-2"
 >
     <IconButton
         label={t.nav.toggleSidebar}
@@ -26,7 +26,7 @@
     <div class="flex h-14 min-w-0 flex-1 items-center gap-3 pl-1">{@render children()}</div>
     {#if tools}
         <div
-            class="order-last -mx-1 flex h-12 w-[calc(100%+0.5rem)] items-center gap-1 border-t px-1 md:order-none md:mx-0 md:w-auto md:border-0 md:px-0"
+            class="order-last -mx-1 flex min-h-12 w-[calc(100%+0.5rem)] items-center gap-1 border-t px-1 md:order-none md:mx-0 md:w-auto md:max-w-full md:border-0 md:px-0"
         >
             {@render tools()}
         </div>

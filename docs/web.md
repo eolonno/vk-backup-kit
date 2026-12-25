@@ -98,8 +98,9 @@ those of another website and refuses them.
 
 ## Good to know
 
-- People lists everyone who wrote to you or is in your friends, requests, subscriptions or gifts. You
-  are not in it yourself. Friends and gifts need an archive that was imported with this version.
+- People lists everyone who wrote in one of your chats or is in your friends, requests, subscriptions
+  or gifts. You are not in it yourself. Friends and gifts need an archive that was imported with this
+  version.
 - Archive has everything else, such as your profile, gifts, comments and likes. What the newest
   archive no longer has is kept behind a link of its own. Phone numbers, email addresses, payments and
   support requests are not shown.

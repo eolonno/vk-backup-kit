@@ -341,7 +341,7 @@ describe('people', () => {
     test('comes in pages', async () => {
         const { people, total, pages } = await app.people.list({ page: 2, size: 3 });
         expect([people.map((p) => p.id), total, pages]).toEqual([[CLARA], 4, 2]);
-        expect((await app.people.list({ page: 9, size: 3 })).people).toEqual([]);
+        expect(await app.people.list({ page: 9, size: 3 })).toMatchObject({ page: 2, pages: 2 });
     });
 
     test('one person has chats, dates and gifts', async () => {
@@ -435,7 +435,8 @@ describe('the archive next to the chats', () => {
         expect(first.entries[0]!.link).toBe('https://vk.com/photo1_0');
         const last = await app.archive.section('likes', { page: 3 });
         expect(last.entries.at(-1)!.link).toBe('https://vk.com/photo1_129');
-        expect((await app.archive.section('likes', { page: 9 })).entries).toEqual([]);
+        const behind = await app.archive.section('likes', { page: 9 });
+        expect([behind.page, behind.entries.length]).toEqual([3, 10]);
     });
 
     test('can be filtered by kind or album', async () => {
