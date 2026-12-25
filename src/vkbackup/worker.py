@@ -666,6 +666,8 @@ class Worker:
 
     def _remember(self, **values: Any) -> None:
         with self._memory_lock:  # new jobs come from another thread
+            if "job" in values:
+                values["job"] = self._job_number  # the next job may have been faster
             self._memory.update(values)
             write_json_atomic(self._memory_path, self._memory)
 

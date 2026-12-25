@@ -121,8 +121,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _length(self, digits: int) -> int:
         """-1 if it is wrong or has more digits."""
-        length = self.headers.get("Content-Length", "0")
-        valid = length.isascii() and length.isdigit() and len(length) <= digits
+        length, *more = self.headers.get_all("Content-Length", ["0"])
+        valid = not more and length.isascii() and length.isdigit() and len(length) <= digits
         return int(length) if valid else -1
 
     def _upload(self) -> None:
@@ -164,6 +164,9 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(min(size, 64 << 10)) if size > 0 else b""
         if self.path not in ("/jobs", "/plan", "/schedule", "/stop"):
             self._answer(404, {"error": "not_found"})
+            return
+        if size < 0 and len(self.headers.get_all("Content-Length", [])) > 1:
+            self._answer(400, {"error": "bad_request"})
             return
         if not 0 <= size <= _MAX_BODY:
             self._answer(413, {"error": "too_large"})
