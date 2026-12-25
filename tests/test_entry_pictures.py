@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -13,6 +14,7 @@ from vkbackup.config import ScopeConfig
 from vkbackup.indexer import index_export
 from vkbackup.models import Status
 from vkbackup.report import estimate
+from vkbackup.sections import Entry
 
 PHOTO = "https://sun9-1.userapi.com/a.jpg?size=1&sign=x"  # in the album and in the profile
 GIFTS = ["https://vk.ru/images/gift/7/256.png", "https://vk.ru/images/gift/8/256.png"]
@@ -73,32 +75,88 @@ def test_a_missing_picture_is_fetched_again(project, pictures):
     assert pictures.calls.count(PHOTO) == 2 and (project.store / path).is_file()
 
 
-def test_a_failed_picture_waits_behind_everything_else(project, pictures):
+def test_a_failed_picture_is_tried_again_but_a_missing_one_is_not(project, pictures):
     pictures.routes[GIFTS[0]] = [(500, b"", {})]
     pictures.routes[GIFTS[1]] = [(404, b"", {})]
-    assert project.run("fetch", "--kinds", "photo") == 2  # four server errors pause the run
-    assert project.run("fetch", "--kinds", "photo") == 2  # everything else comes first now
+    for _ in range(2):  # server errors can pause a run
+        project.run("fetch", "--kinds", "photo")
     statuses = [row[1] for row in project.sql(PICTURES) if row[0] == "gifts"]
     assert sorted(statuses) == ["not_found_or_denied", "retryable"]
     catalog = Catalog(project.root / "state" / "catalog.sqlite")
     try:
         assert of_entries(catalog) == [GIFTS[0]]
-        assert catalog.queue(ScopeConfig())[-1].url == GIFTS[0]
         assert sorted(of_entries(catalog, retry_failed=True)) == GIFTS
     finally:
         catalog.close()
 
 
-def test_the_least_tried_picture_comes_first(pages):
-    first, second, *_ = [ref.att_id for ref in pages.queue(ScopeConfig()) if ref.att_id < 0]
-    for number in (first, first, second):
+def test_new_pictures_come_between_new_and_failed_files(pages):
+    online = [ref.att_id for ref in pages.queue(ScopeConfig()) if ref.url_kind != "none"]
+    files = [number for number in online if number > 0]
+    assert online[len(files) :] == [number for number in online if number < 0]
+    pages.record(files[0], Status.RETRYABLE, "r")
+    assert [ref.att_id for ref in pages.queue(ScopeConfig())][-1] == files[0]
+
+
+def test_every_failed_file_gets_its_turn(pages):
+    numbers = [ref.att_id for ref in pages.queue(ScopeConfig()) if ref.url_kind != "none"]
+    for number in numbers:
         pages.record(number, Status.RETRYABLE, "r")
-    failed = [ref.att_id for ref in pages.queue(ScopeConfig())][-2:]
-    assert failed == [second, first]
+
+    def first() -> int:
+        return next(r.att_id for r in pages.queue(ScopeConfig()) if r.url_kind != "none")
+
+    tried = []
+    for _ in numbers:
+        tried.append(first())
+        pages.record(tried[-1], Status.RETRYABLE, "r")
+    assert sorted(tried) == sorted(numbers)
 
 
-def test_new_pictures_come_before_known_bad_files(pages):
-    assert pages.queue(ScopeConfig())[0].att_id < 0
+OLD, NEW = "https://sun9-1.userapi.com/old.jpg?sign=1", "https://sun9-1.userapi.com/new.jpg?sign=1"
+
+
+@pytest.mark.parametrize(
+    ("entry", "picture", "kept"),
+    [
+        (Entry("profile", title="Photo"), NEW, False),
+        (Entry("gifts", title="Alice", date_text="1 May 2020"), NEW, False),
+        (Entry("profile", title="Photo"), OLD.replace("sign=1", "sign=2"), True),
+        # The link says that it is the same photo, wherever VK keeps it now.
+        (Entry("photos", group="1", url="https://vk.com/photo1_2"), NEW, True),
+    ],
+)
+def test_a_replaced_picture_does_not_keep_the_old_file(catalog, entry, picture, kept):
+    catalog.add_entries(entry.section, [replace(entry, picture=OLD)], complete=True)
+    (number,) = [ref.att_id for ref in catalog.queue(ScopeConfig())]
+    catalog.add_file("a" * 64, 1, "jpg", "image/jpeg", None)
+    catalog.record(number, Status.VERIFIED, "r", sha256="a" * 64)
+    assert catalog.verified_sha_for_url(OLD) == "a" * 64
+    # An older archive changes nothing.
+    older = [replace(entry, picture=NEW)]
+    catalog.add_entries(entry.section, older, complete=True, refresh=False)
+    assert catalog.verified_sha_for_url(OLD) == "a" * 64
+    catalog.add_entries(entry.section, [replace(entry, picture=picture)], complete=True)
+    assert catalog.verified_sha_for_url(picture) == ("a" * 64 if kept else None)
+    assert of_entries(catalog) == ([] if kept else [picture])
+
+
+def test_a_stored_picture_is_found_beside_a_failed_one(pages):
+    same = [ref.att_id for ref in pages.queue(ScopeConfig()) if ref.url == PHOTO]
+    assert len(same) == 2
+    pages.add_file("a" * 64, 1, "jpg", "image/jpeg", None)
+    for failed, stored in (same, same[::-1]):
+        pages.record(stored, Status.VERIFIED, "r", sha256="a" * 64)
+        pages.record(failed, Status.RETRYABLE, "r")
+        assert pages.verified_sha_for_url(PHOTO) == "a" * 64
+
+
+def test_an_estimate_reads_the_stored_pictures_once(pages, make_config):
+    asked = []
+    pages.db.set_trace_callback(asked.append)
+    estimate(make_config(), pages, False, [], [])
+    pages.db.set_trace_callback(None)
+    assert sum("r.att_id < 0" in query for query in asked) == 1
 
 
 @pytest.mark.parametrize(
