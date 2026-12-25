@@ -24,7 +24,7 @@ class Entry:
     album: str = ""  # its title, which can change
     person_id: int | None = None  # negative for a community
     title: str = ""
-    text: str = ""
+    text: str | None = ""  # None: left out because of `export.index_text`
     url: str = ""
     picture: str = ""
     ts_iso: str | None = None
@@ -221,9 +221,9 @@ TEXTS = ("gifts", "comments", "photos", "photo_comments", "wall")
 def entry_key(entry: Entry) -> str:
     """The same for an entry in every archive of an account, whatever else about it changes.
 
-    Entries can be equal, so this alone is not unique. Without the texts that people wrote, because
-    a short one could be guessed from its hash. A person who was deleted in between gives another
-    entry: better twice than one in place of another.
+    This alone is not unique: entries can be equal or differ only in the texts that people wrote.
+    Those are not part of it, because a short one could be guessed from its hash. A person who was
+    deleted in between gives another entry: better twice than one in place of another.
     """
     parts: tuple[object, ...]
     if entry.section == "profile":
@@ -231,7 +231,7 @@ def entry_key(entry: Entry) -> str:
     elif entry.section in _PEOPLE and entry.person_id is not None:
         parts = (entry.person_id,)
     elif entry.url:
-        parts = (entry.group, entry.url)
+        parts = (entry.group, _VK_RE.sub("vk/", entry.url))  # vk.com or vk.ru
     else:
         who = entry.title if entry.person_id is None else entry.person_id
         text = "" if entry.section in TEXTS else entry.text

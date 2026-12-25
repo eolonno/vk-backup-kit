@@ -36,8 +36,9 @@ _REMEMBERED = 1000
 #: With the id of a chat that came from a damaged or unfinished archive: the date of the archive.
 #: An older archive only adds to such a chat.
 PARTIAL = "partial:"
-#: How the pages next to the chats were read last: version of the reader, and the date of the newest
-#: archive. With another version, the worker reads the last archive once more.
+#: How the pages next to the chats were read last: version of the reader, and for each section the
+#: date of the newest archive that had it (`""` for the newest of all). With another version, the
+#: worker reads the last archive once more.
 SECTIONS = "sections"
 SECTIONS_VERSION = 1
 _CLOCK_NS = 300 * 10**9
@@ -103,26 +104,29 @@ def _partial(catalog: Catalog) -> dict[int, int]:
     return dates
 
 
-def sections_state(catalog: Catalog) -> tuple[int, int | None]:
-    """(version of the reader or 0, date of the newest archive)"""
+def sections_state(catalog: Catalog) -> tuple[int, dict[str, int]]:
+    """(version of the reader or 0, section -> date of the newest archive)"""
     try:
-        version, date = json.loads(catalog.get_meta(SECTIONS) or "[0, null]")
-        return int(version), None if date is None else int(date)
-    except (ValueError, TypeError, OverflowError):
-        return 0, None
+        version, dates = json.loads(catalog.get_meta(SECTIONS) or "[0, {}]")
+        return int(version), {str(name): int(date) for name, date in dates.items()}
+    except (ValueError, TypeError, OverflowError, AttributeError):
+        return 0, {}
 
 
 def _index_sections(
     export: VkExport, catalog: Catalog, date: int | None, *, with_text: bool
 ) -> None:
     """Everything next to the chats, in one commit. A page that is damaged costs only itself."""
-    _version, newest = sections_state(catalog)
-    refresh = date is None or newest is None or date >= newest
+    _version, dates = sections_state(catalog)
+
+    def is_newest(section: str = "") -> bool:
+        return date is None or date >= dates.get(section, date)
+
     sections = Sections(export)
     found: dict[str, list[Entry]] = {}
     damaged: set[str] = set()
-    files = []
-    for name in sorted(export.source.names(), key=page_order):
+    files: dict[str, tuple[str, int]] = {}
+    for name in sorted(set(export.source.names()), key=page_order):
         where = place(name)
         if where.state == "chats" or name.endswith("/"):
             continue
@@ -139,16 +143,20 @@ def _index_sections(
         except BadExportError:
             state = "damaged"
             damaged.add(where.section)
-        files.append((name, state, count))
+        # A name in a folder can have bytes that are not UTF-8.
+        files[name.encode("utf-8", "backslashreplace").decode()] = state, count
     for section, entries in found.items():
         if not with_text and section in TEXTS:
-            entries = [replace(entry, text="") for entry in entries]
+            entries = [replace(entry, text=None) for entry in entries]
+        refresh = is_newest(section)
         catalog.add_entries(section, entries, complete=section not in damaged, refresh=refresh)
-    if refresh:
-        catalog.set_coverage(files)
-    catalog.set_meta(SECTIONS, json.dumps([SECTIONS_VERSION, date if refresh else newest]))
+    if is_newest():
+        catalog.set_coverage((name, *read) for name, read in files.items())
+    if date is not None:  # without one, the archive says nothing about which is newer
+        dates |= {section: date for section in ("", *found) if is_newest(section)}
+    catalog.set_meta(SECTIONS, json.dumps([SECTIONS_VERSION, dates]))
     catalog.commit()
-    if problems := sum(state in ("damaged", "unknown") for _name, state, _count in files):
+    if problems := sum(state in ("damaged", "unknown") for state, _count in files.values()):
         log.warning("%d other pages were not read; `vkbackup status` lists them", problems)
     log_event(
         log,

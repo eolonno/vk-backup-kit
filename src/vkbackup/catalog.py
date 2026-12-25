@@ -6,8 +6,8 @@ import json
 import logging
 import sqlite3
 import time
-from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -143,7 +143,7 @@ CREATE TABLE IF NOT EXISTS entries(
     album TEXT NOT NULL,
     person_id INTEGER,
     title TEXT NOT NULL,
-    text TEXT NOT NULL,
+    text TEXT,
     url TEXT NOT NULL,
     picture TEXT NOT NULL,
     ts_iso TEXT,
@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS entries(
     hidden INTEGER NOT NULL,
     UNIQUE(section, key, number)
 );
+CREATE INDEX IF NOT EXISTS idx_entries_section ON entries(section, current, position);
 CREATE INDEX IF NOT EXISTS idx_entries_person ON entries(person_id) WHERE person_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS coverage(
     name TEXT PRIMARY KEY,
@@ -188,6 +189,59 @@ _JOIN = """
     JOIN conversations c ON c.peer_id = a.peer_id
     LEFT JOIN results r ON r.att_id = a.att_id
 """
+
+
+def _match(
+    saved: list[tuple[int, str | None, str]], entries: list[Entry], *, replace: bool
+) -> list[int | None]:
+    """For each entry the id of the saved one that it is, among those with the same key.
+
+    ``saved`` has (id, text, picture). A text never takes the place of another one, except with
+    ``replace``, if there is only one on both sides.
+    """
+    found: list[int | None] = [None] * len(entries)
+    left = dict.fromkeys(range(len(entries)))
+
+    def take(name: Callable[[str | None, str], object], unknown: bool = False) -> None:
+        places: dict[object, deque[int]] = {}
+        for place, (_id, text, picture) in enumerate(saved):
+            if place not in used and (text is None or not unknown):
+                places.setdefault(name(text, picture), deque()).append(place)
+        for number in list(left):
+            if same := places.get(name(entries[number].text, entries[number].picture)):
+                place = same.popleft()
+                used.add(place)
+                found[number] = saved[place][0]
+                del left[number]
+
+    used: set[int] = set()
+    take(lambda text, picture: (text, picture))
+    take(lambda text, _picture: (text,))  # the address of a picture can change
+    take(lambda _text, picture: picture, unknown=True)  # saved without texts
+    take(lambda _text, _picture: None, unknown=True)
+    if replace and left and len(saved) == len(entries) == 1:
+        found[0] = saved[0][0]
+    return found
+
+
+def _entry_values(entry: Entry, position: int, current: bool) -> tuple[object, ...]:
+    return (
+        position,
+        current,
+        entry.group,
+        entry.album,
+        entry.person_id,
+        entry.title,
+        entry.text,
+        entry.url,
+        entry.picture,
+        entry.ts_iso,
+        _unix_time(entry.ts_iso),
+        entry.date_text,
+        entry.extra,
+        json.dumps(entry.attachments, ensure_ascii=False),
+        entry.hidden,
+    )
 
 
 def _marks(values: Sequence[object]) -> str:
@@ -435,42 +489,38 @@ class Catalog:
         If they are ``complete``, all others are no longer current. Without ``refresh``, they come
         from an older archive: only what is missing is added, and it is not current.
         """
+        saved: dict[str, list[tuple[int, str | None, str]]] = {}
+        numbers: Counter[str] = Counter()
+        for id_, key, number, text, picture in self.db.execute(
+            "SELECT id, key, number, text, picture FROM entries WHERE section = ?"
+            " ORDER BY current DESC, number",
+            (section,),
+        ):
+            saved.setdefault(key, []).append((id_, text, picture))
+            numbers[key] = max(numbers[key], number + 1)
         if refresh and complete:
             self.db.execute("UPDATE entries SET current = 0 WHERE section = ?", (section,))
-        update = ", ".join(f"{name} = excluded.{name}" for name in _ENTRY_COLUMNS[3:])
-        numbers: Counter[str] = Counter()
-        rows = []
+        groups: dict[str, list[tuple[int, Entry]]] = {}
         for position, entry in enumerate(entries):
-            key = entry_key(entry)
-            rows.append(
-                (
-                    section,
-                    key,
-                    numbers[key],
-                    position,
-                    refresh,
-                    entry.group,
-                    entry.album,
-                    entry.person_id,
-                    entry.title,
-                    entry.text,
-                    entry.url,
-                    entry.picture,
-                    entry.ts_iso,
-                    _unix_time(entry.ts_iso),
-                    entry.date_text,
-                    entry.extra,
-                    json.dumps(entry.attachments, ensure_ascii=False),
-                    entry.hidden,
-                )
-            )
-            numbers[key] += 1
+            groups.setdefault(entry_key(entry), []).append((position, entry))
+        new, known = [], []
+        for key, group in groups.items():
+            one = group[0][1]
+            replace = section not in TEXTS or (section == "photos" and bool(one.url))
+            ids = _match(saved.get(key, []), [entry for _, entry in group], replace=replace)
+            for (position, entry), id_ in zip(group, ids, strict=True):
+                values = _entry_values(entry, position, refresh)
+                if id_ is None:
+                    new.append((section, key, numbers[key], *values))
+                    numbers[key] += 1
+                elif refresh:
+                    known.append((*values, id_))
         self.db.executemany(
-            f"INSERT INTO entries({', '.join(_ENTRY_COLUMNS)}) VALUES({_marks(_ENTRY_COLUMNS)})"
-            " ON CONFLICT(section, key, number)"
-            f" DO {f'UPDATE SET {update}' if refresh else 'NOTHING'}",
-            rows,
+            f"INSERT INTO entries({', '.join(_ENTRY_COLUMNS)}) VALUES({_marks(_ENTRY_COLUMNS)})",
+            new,
         )
+        update = ", ".join(f"{name} = ?" for name in _ENTRY_COLUMNS[3:])
+        self.db.executemany(f"UPDATE entries SET {update} WHERE id = ?", known)
 
     def set_coverage(self, files: Iterable[tuple[str, str, int]]) -> None:
         """(name, state, entries) of every file of the newest archive that is not a chat."""
@@ -488,7 +538,9 @@ class Catalog:
     def clear_text(self) -> None:
         """Remove all texts that people wrote, also from free pages of the file."""
         entries = self.db.execute(
-            f"UPDATE entries SET text = '' WHERE text <> '' AND section IN ({_marks(TEXTS)})", TEXTS
+            "UPDATE entries SET text = NULL WHERE text IS NOT NULL"
+            f" AND section IN ({_marks(TEXTS)})",
+            TEXTS,
         )
         if entries.rowcount:
             self.set_meta("vacuum_pending", "1")

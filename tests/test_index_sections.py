@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -97,7 +98,8 @@ def test_an_older_archive_only_adds(catalog, save):
     before = coverage(catalog)
     save({FRIENDS: [friend(1, "Ann"), friend(2, "Bob")], GIFTS: [gift("Hi")]}, age=100)
     assert sorted(rows(catalog, "friends")) == [("Ann", 0), ("Robert", 1)]
-    assert rows(catalog, "gifts") == [("Alice", 0)]
+    # Of gifts, it is the newest archive that has any.
+    assert rows(catalog, "gifts") == [("Alice", 1)]
     assert coverage(catalog) == before
     save({FRIENDS: [friend(1, "Anna")]}, age=50)  # newer than the last, not than the newest
     assert ("Ann", 0) in rows(catalog, "friends")
@@ -165,6 +167,145 @@ def test_a_stop_while_saving_leaves_no_half_section(catalog, save, monkeypatch):
     assert rows(catalog, "friends") == [("Ann", 1)]
 
 
+def said(text: str, picture: str = "p.png") -> str:
+    """A gift of the same person in the same minute."""
+    sender = f"{fx.link(f'{VK}id2002', 'Alice')} {DATE}"
+    return fx.item(fx.main(f'<img src="{picture}">'), fx.main(text), fx.small(sender))
+
+
+@pytest.mark.parametrize("ages", [(100, 0), (0, 100)])
+def test_a_text_never_replaces_another(catalog, save, ages):
+    """Entries of one person in the same minute differ only by their text."""
+    archives = {100: [said("Wow"), said("Nice")], 0: [said("Nice")]}
+    for age in ages:
+        save({GIFTS: archives[age]}, age=age)
+    assert sorted(rows(catalog, "gifts", "text, current")) == [("Nice", 1), ("Wow", 0)]
+    save({GIFTS: archives[0]})
+    assert sorted(rows(catalog, "gifts", "text, current")) == [("Nice", 1), ("Wow", 0)]
+
+
+def test_gifts_without_a_text_are_told_apart_by_their_picture(catalog, save):
+    save({GIFTS: [said("", "a.png"), said("", "b.png")]}, age=100)
+    save({GIFTS: [said("", "b.png")]})
+    assert sorted(rows(catalog, "gifts", "picture, current")) == [("a.png", 0), ("b.png", 1)]
+    save({GIFTS: [said("", "a.png"), said("", "c.png")]})  # VK moved one of the pictures
+    assert len(rows(catalog, "gifts")) == 2
+
+
+def add(catalog: Catalog, *entries: Entry, **options) -> None:
+    catalog.add_entries(entries[0].section, entries, **{"complete": True, **options})
+
+
+def test_profile_fields_that_occur_twice(catalog):
+    def school(name: str) -> Entry:
+        return Entry("profile", title="School", text=name)
+
+    add(catalog, school("One"), school("Two"))
+    add(catalog, school("Two"))
+    assert sorted(rows(catalog, "profile", "text, current")) == [("One", 0), ("Two", 1)]
+
+
+def test_what_occurs_once_is_replaced(catalog):
+    for name in ("Old", "New"):
+        add(catalog, Entry("profile", title="City", text=name))
+        add(catalog, Entry("photos", url=f"{VK}photo1_1", text=name))
+        add(catalog, Entry("documents", url=f"{VK}doc1_1", title=name, text=name))
+    for section in ("profile", "photos", "documents"):
+        assert rows(catalog, section, "text, current") == [("New", 1)]
+    add(catalog, Entry("profile", title="City", text="Older"), refresh=False)
+    assert rows(catalog, "profile", "text, current") == [("New", 1)]
+
+
+def test_one_more_equal_entry_is_added(catalog, save):
+    save({GIFTS: [said("Hi")]}, age=100)
+    save({GIFTS: [said("Hi"), said("Hi")]})
+    assert rows(catalog, "gifts", "text, current") == [("Hi", 1), ("Hi", 1)]
+
+
+def test_a_moved_picture_belongs_to_the_current_entry(catalog, save):
+    save({GIFTS: [said("Hi", "a.png"), said("Hi", "b.png")]}, age=100)
+    save({GIFTS: [said("Hi", "b.png")]}, age=50)
+    save({GIFTS: [said("Hi", "c.png")]})
+    assert sorted(rows(catalog, "gifts", "picture, current")) == [("a.png", 0), ("c.png", 1)]
+
+
+def test_switching_texts_off_and_on_adds_nothing(catalog, save):
+    save({GIFTS: [said("", "a.png"), said("Hi", "b.png")]}, age=100)
+    save({GIFTS: [said("", "a.png"), said("Hi", "b.png")]}, export={"index_text": False})
+    assert rows(catalog, "gifts", "text, current") == [(None, 1), (None, 1)]
+    save({GIFTS: [said("", "c.png"), said("Hi", "d.png")]})  # the pictures moved as well
+    assert rows(catalog, "gifts", "text, current") == [("", 1), ("Hi", 1)]
+
+
+def test_photos_without_a_link_are_not_replaced(catalog):
+    for text in ("One", "Two"):
+        add(catalog, Entry("photos", group="1", date_text=DATE, text=text))
+    assert sorted(rows(catalog, "photos", "text, current")) == [("One", 0), ("Two", 1)]
+
+
+def test_comments_under_one_link_are_all_kept(catalog):
+    def comment(text: str) -> Entry:
+        return Entry("comments", url=f"{VK}wall1_1", text=text)
+
+    add(catalog, comment(""))
+    add(catalog, comment("Hi"))
+    add(catalog, comment("Before"), refresh=False)
+    found = sorted(rows(catalog, "comments", "text, current"))
+    assert found == [("", 0), ("Before", 0), ("Hi", 1)]
+
+
+@pytest.mark.parametrize("name", [FRIENDS, "profile/new-thing.html", "style.css"])
+def test_a_file_that_is_twice_in_the_archive(catalog, save, name, monkeypatch):
+    original = indexer.VkExport.__init__
+
+    def init(self, source, *args, **kwargs):
+        names = source.names()
+        source.names = lambda: [*names, name]
+        original(self, source, *args, **kwargs)
+
+    monkeypatch.setattr(indexer.VkExport, "__init__", init)
+    save({FRIENDS: [friend(1, "Ann")], "profile/new-thing.html": [fx.item("x")]})
+    assert rows(catalog, "friends") == [("Ann", 1)] and coverage(catalog)[FRIENDS] == ("read", 1)
+    assert catalog.get_meta("import_running") is None
+
+
+def test_a_file_name_that_is_not_utf8(catalog, make_config, tmp_path):
+    archive = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [fx.Msg(1, "x")])})
+    with zipfile.ZipFile(archive) as packed:
+        packed.extractall(tmp_path / "folder")
+    (tmp_path / "folder" / os.fsdecode(b"caf\xe9.txt")).write_bytes(b"x")
+    index_export(make_config(export={"path": str(tmp_path / "folder")}), catalog)
+    assert coverage(catalog)["caf\\udce9.txt"] == ("unknown", 0)
+
+
+def test_an_archive_without_a_usable_date_keeps_the_newest_one(catalog, save):
+    save({FRIENDS: [friend(1, "Ann")]}, age=100)
+    save({FRIENDS: [friend(1, "Anna")]}, age=-86400)
+    assert rows(catalog, "friends") == [("Anna", 1)]
+    save({FRIENDS: [friend(1, "Old")]}, age=200)
+    assert rows(catalog, "friends") == [("Anna", 1)]
+
+
+@pytest.mark.parametrize("order", [(300, 200, 100), (100, 300, 200), (200, 100, 300)])
+def test_the_order_of_imports_does_not_matter(catalog, save, order):
+    archives = {
+        300: {FRIENDS: [friend(1, "Ann"), friend(2, "Bob")]},
+        200: {FRIENDS: [friend(1, "Anna")]},
+        100: {GIFTS: [gift("Hi")]},
+    }
+    for age in order:
+        save(archives[age], age=age)
+    assert sorted(rows(catalog, "friends")) == [("Anna", 1), ("Bob", 0)]
+
+
+def test_an_archive_with_the_same_date_is_not_older(catalog, save, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    save({FRIENDS: [friend(1, "Ann")]}, age=100)
+    save({FRIENDS: [friend(1, "Anna")]}, age=100)
+    assert rows(catalog, "friends") == [("Anna", 1)]
+
+
 def test_equal_entries_are_all_kept(catalog, save):
     pages = {LIKES: [like(1), like(1), like(2)], "likes/photo/likes1.html": [like(1)]}
     save(pages)
@@ -183,7 +324,9 @@ def test_no_texts_without_index_text(catalog, save):
     save(pages)
     assert rows(catalog, "gifts", "text") == [("Verschwiegenes",)]
     save(pages, export={"index_text": False})
-    assert rows(catalog, "gifts", "title, text, current") == [("Alice", "", 1)]
+    assert rows(catalog, "gifts", "title, text, current") == [("Alice", None, 1)]
+    save(pages, export={"index_text": False})
+    assert rows(catalog, "gifts", "title, text, current") == [("Alice", None, 1)]
     assert rows(catalog, "friends") == [("Ann", 1)]
     assert b"erschwiegenes" not in catalog.path.read_bytes()
     save(pages)  # and back
@@ -237,12 +380,14 @@ def test_what_makes_an_entry_the_same():
         (key("gifts", person_id=1, title="Ann", date_text=DATE, ts_iso="1"),
          key("gifts", person_id=1, title="Anna", date_text=DATE, ts_iso="2", text="edited")),
         (key("comments", url="a", text="x"), key("comments", url="a", text="y")),
+        (key("likes", url="https://vk.com/photo1_1"), key("likes", url="https://vk.ru/photo1_1")),
         (key("gifts", person_id=1, date_text=DATE),
          key("gifts", person_id=1, date_text="4 апр 2022 в 7:05")),  # another language
         (key("gifts", person_id=1, date_text="3 members"), key("gifts", person_id=1)),
     ]  # fmt: skip
     different = [
         (key("photos", group="1", url="a"), key("photos", group="2", url="a")),
+        (key("likes", url="https://vk.com/a"), key("likes", url="https://example.com/a")),
         (key("gifts", person_id=1, date_text=DATE), key("gifts", person_id=1, date_text=LATER)),
         (key("gifts", person_id=1, date_text=DATE), key("gifts", person_id=2, date_text=DATE)),
         (key("gifts", title="Ann"), key("gifts", title="Bob")),
@@ -276,6 +421,19 @@ def test_status_shows_what_was_read(project, capsys):
     assert project.run("status") == 0
     out = capsys.readouterr().out
     assert "unknown" in out and "profile/new-thing.html" in out
+
+
+def test_status_names_damaged_pages(project, capsys, monkeypatch):
+    def entries(self, name):
+        raise indexer.BadExportError("the export is damaged")
+
+    fx.add_sections(project.root / "Archive.zip", {FRIENDS: [friend(1, "Ann")]})
+    monkeypatch.setattr(indexer.Sections, "entries", entries)
+    assert project.run("index") == 0
+    capsys.readouterr()
+    assert project.run("status") == 0
+    out = capsys.readouterr().out
+    assert "damaged" in out and FRIENDS in out
 
 
 # -- the worker imports each archive once, but an older catalog has no sections ----------
