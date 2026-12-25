@@ -47,12 +47,30 @@ const PUBLIC: Record<number, string> = {
     503: 'the catalog cannot be read',
 };
 
+const MAX_JSON = 512 << 10;
+
+/** The server itself has no limit, because of the uploads. */
+async function readLimited(request: Request): Promise<string> {
+    const tooLarge = new AppError(413, 'the request is too large');
+    // Before reading: to stop in the middle would cut the connection instead of answering.
+    if (Number(request.headers.get('Content-Length') ?? 0) > MAX_JSON) throw tooLarge;
+    const decoder = new TextDecoder();
+    let [text, size] = ['', 0];
+    for await (const chunk of request.body ?? []) {
+        size += chunk.byteLength;
+        if (size > MAX_JSON) throw tooLarge;
+        text += decoder.decode(chunk, { stream: true });
+    }
+    return text + decoder.decode();
+}
+
 /** Only JSON: a browser asks first before it sends that to another website. */
 export async function readJson(request: Request): Promise<unknown> {
     const type = request.headers.get('Content-Type') ?? '';
     if (!/^application\/json(?:;|$)/i.test(type)) throw new AppError(415, 'expected JSON');
+    const text = await readLimited(request);
     try {
-        return await request.json();
+        return JSON.parse(text) as unknown;
     } catch {
         throw new BadRequest('not valid JSON');
     }

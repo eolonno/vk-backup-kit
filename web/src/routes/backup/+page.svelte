@@ -4,6 +4,7 @@
     import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
     import X from '@lucide/svelte/icons/x';
     import { toast } from 'svelte-sonner';
+    import UploadArchive from '#lib/components/backup/UploadArchive.svelte';
     import Section from '#lib/components/charts/Section.svelte';
     import Empty from '#lib/components/common/Empty.svelte';
     import Note from '#lib/components/common/Note.svelte';
@@ -514,6 +515,14 @@
 
             <Section title={t.backup.care}>
                 <div class="divide-y border-y">
+                    <UploadArchive
+                        quiet={() => loggedIn}
+                        onuploaded={() => void refresh()}
+                        onloggedout={() => {
+                            loggedOut = true;
+                            void show(null, 'login');
+                        }}
+                    />
                     {@render task('import', t.backup.import, t.backup.importHint)}
                     {@render task('verify', t.backup.verify, t.backup.verifyHint)}
                     {@render task('metadata', t.backup.metadata, t.backup.metadataHint)}

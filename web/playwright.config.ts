@@ -23,6 +23,7 @@ const server = (port: number, data: string, catalog: string, env = {}) => ({
         VKBACKUP_LOCAL_ROOT: `${data}/backup`,
         VKBACKUP_CACHE_DIR: `${data}/cache`,
         LOG_LEVEL: 'warn',
+        BODY_SIZE_LIMIT: 'Infinity', // as in the Dockerfile
         ...env,
     },
     reuseExistingServer: false,
