@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import hashlib
 import json
 import os
@@ -223,9 +224,12 @@ class ZipSource(ExportSource):
         try:
             with self._zip.open(info) as page:  # with a limit, because the stated size can be false
                 return page.read(_MAX_PAGE + 1)
-        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
-            # RuntimeError: protected with a password, or an unknown compression
-            raise BadExportError(f"the export is damaged: {exc}") from exc
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            # RuntimeError: protected with a password, or an unknown compression. The errors
+            # themselves can quote the name of a page, which has the number of a chat.
+            locked = "password" in str(exc)
+            reason = "it has a password" if locked else "a page cannot be unpacked"
+            raise BadExportError(f"the export is damaged: {reason}") from exc
 
     def mtime(self, name: str) -> datetime | None:
         try:
@@ -272,7 +276,9 @@ def open_export(path: Path) -> ExportSource:
         reason = "a file name is damaged" if isinstance(exc, UnicodeDecodeError) else exc
         raise BadExportError(f"cannot open export {path}: {reason}") from exc
     except OSError as exc:
-        raise ExportError(f"cannot open export {path}: {exc}") from exc
+        # An impossible position in the file is damage; anything else can be the disk.
+        kind = BadExportError if exc.errno == errno.EINVAL else ExportError
+        raise kind(f"cannot open export {path}: {exc}") from exc
 
 
 # -- parsing ----------------------------------------------------------------------------

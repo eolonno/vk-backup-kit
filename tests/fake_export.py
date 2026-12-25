@@ -96,8 +96,8 @@ def small(html: str = "") -> str:
     return f'<div class="item__tertiary">{html}</div>'
 
 
-def link(url: str, text: str = "x") -> str:
-    return f'<a href="{url}">{text}</a>'
+def link(url: str, text: str = "") -> str:
+    return f'<a href="{url}">{text or url}</a>'  # VK writes the address itself
 
 
 _AT = "4 Apr 2022 at 7:05 am"
@@ -199,6 +199,7 @@ SECTIONS = {
     ],
     "bookmarks/bookmarks.html": [item(main(link("post/bookmarks0.html", "Posts")))],
     "bookmarks/post/bookmarks0.html": [item(main(link(f"{_VK}wall-55_8")), small())],
+    "bookmarks/video/bookmarks0.html": [item(main(link(f"{_VK}video-55_7", "A film")), small())],
     "bookmarks/product/bookmarks0.html": [],
     "apps/installed-apps.html": [
         item(

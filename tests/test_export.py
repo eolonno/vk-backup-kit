@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import errno
+import os
 import tracemalloc
 import zipfile
 from contextlib import closing
@@ -185,7 +187,7 @@ def test_an_archive_with_a_password_is_a_bad_export(tmp_path):
     data[6] |= 1  # the "encrypted" flag, in the file header and in the directory
     data[data.index(b"PK\x01\x02") + 8] |= 1
     path.write_bytes(data)
-    with open_export(path) as source, pytest.raises(BadExportError):
+    with open_export(path) as source, pytest.raises(BadExportError, match="has a password"):
         source.read("messages/1/messages0.html")
 
 
@@ -401,6 +403,42 @@ def test_an_unknown_zip_version_is_a_bad_export(tmp_path):
     damage_directory(path, 6, b"\xff\x00")  # the version that is needed to unpack it
     with pytest.raises(BadExportError, match="cannot open export"):
         open_export(path)
+
+
+def test_a_wrong_start_of_the_file_list_is_a_bad_export(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    data = bytearray(path.read_bytes())
+    end = data.rindex(b"PK\x05\x06")
+    data[end + 12 : end + 16] = (len(data) * 2).to_bytes(4, "little")  # the size of the list
+    path.write_bytes(data)
+    with pytest.raises(BadExportError, match="cannot open export"):
+        open_export(path)
+
+
+@pytest.mark.parametrize(("code", "damaged"), [(errno.EINVAL, True), (errno.EIO, False)])
+def test_a_failing_disk_is_not_a_bad_export(tmp_path, monkeypatch, code, damaged):
+    """Some versions of Python report an impossible position in the file as EINVAL."""
+
+    def fail(_path):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(export_module, "ZipSource", fail)
+    with pytest.raises(ExportError) as error:
+        open_export(tmp_path / "Archive.zip")
+    assert isinstance(error.value, BadExportError) is damaged
+
+
+@pytest.mark.parametrize("name", [b"\xff\xfe", b"xx"])
+def test_a_page_with_another_name_inside_is_a_bad_export(tmp_path, name):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    data = bytearray(path.read_bytes())
+    data[6:8] = b"\x00\x08"  # of the first file: the name is UTF-8
+    data[30:32] = name
+    path.write_bytes(data)
+    with open_export(path) as source, pytest.raises(BadExportError, match="damaged") as error:
+        for page in source.names():
+            source.read(page)
+    assert "messages" not in str(error.value)  # names of pages have numbers of chats
 
 
 def test_a_broken_file_name_is_a_bad_export(tmp_path):
