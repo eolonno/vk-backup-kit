@@ -193,7 +193,10 @@ _STOPPING = b"\nstopping after the current item; press Ctrl-C again to stop at o
 def _graceful_stop(event: StopFlag) -> Iterator[None]:
     """First Ctrl-C or SIGTERM: finish the current item. Second: stop at once."""
 
-    terminal = sys.stderr.fileno() if sys.stderr is not None and sys.stderr.isatty() else None
+    terminal: int | None = None
+    with suppress(OSError, ValueError, AttributeError):  # closed, replaced or None
+        if sys.stderr.isatty():
+            terminal = sys.stderr.fileno()
 
     def handler(_signum: int, _frame: object) -> None:
         if event.is_set():

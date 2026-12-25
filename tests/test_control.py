@@ -985,3 +985,30 @@ def test_the_status_counts_the_imports(control):
         before = control.status()["imports"]
         control.imported()
         assert control.status()["imports"] == before + 1
+
+
+def test_two_lengths_are_refused(control):
+    """The first one would count, and an empty body stops any job."""
+    with control, closing(socket.socket(socket.AF_UNIX)) as client:
+        client.settimeout(10)
+        client.connect(str(control.path))
+        lengths = b"Content-Length: 0\r\nContent-Length: 9\r\n"
+        client.sendall(b"POST /stop HTTP/1.1\r\n" + lengths + b'\r\n{"id": 1}')
+        assert b" 400 " in client.recv(1000)
+
+
+def test_a_late_save_does_not_bring_back_an_older_number(control, monkeypatch):
+    worker = control.worker
+    monkeypatch.setattr(worker, "_require_catalog", lambda: None)
+    real, late = worker._remember, [True]
+
+    def remember(**values):
+        if late:
+            late.clear()
+            worker._job = None  # the first job has ended, and the next one is faster
+            worker.submit("verify", [], [])
+        real(**values)
+
+    monkeypatch.setattr(worker, "_remember", remember)
+    worker.submit("verify", [], [])
+    assert json.loads(worker._memory_path.read_text())["job"] == worker._job_number
