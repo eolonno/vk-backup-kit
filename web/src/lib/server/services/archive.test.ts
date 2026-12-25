@@ -44,9 +44,13 @@ describe('a damaged row costs only what is damaged', () => {
     );
 
     test.each(['UTC', 'Europe/Minsk'])('an impossible date in %s', async (timezone) => {
-        const rows = [1e15, -1e15].map((ts) => ({ section: 'gifts', ts }));
+        // The year 987 has three digits, and the browser does not read that.
+        const rows = [1e15, -31_000_000_000, -60_000_000_000, -1e15].map((ts) => ({
+            section: 'gifts',
+            ts,
+        }));
         const { entries } = await archive(rows, [], timezone).section('gifts', {});
-        expect(entries.map((e) => e.date)).toEqual([null, null]);
+        expect(entries.map((e) => e.date)).toEqual([null, null, null, null]);
     });
 });
 

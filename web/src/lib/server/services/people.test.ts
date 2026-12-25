@@ -80,7 +80,9 @@ test('a community chat without a word from it belongs to the community', async (
 
 test('an impossible date costs only itself', async () => {
     const service = people([], [entry('friends', 'Ann', { ts: 1e15 })]);
-    expect((await service.profile(ANN)).name).toBe('Ann');
+    const profile = await service.profile(ANN);
+    expect(profile.name).toBe('Ann');
+    expect(JSON.stringify(profile)).not.toContain('NaN');
 });
 
 test('who you follow counts as subscribed', async () => {

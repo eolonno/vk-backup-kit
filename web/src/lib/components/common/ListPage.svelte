@@ -32,11 +32,12 @@
     }: Props = $props();
 
     let box = $state<HTMLElement>();
+    let field = $state<HTMLInputElement>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     /** Where the newest search leads while it runs. An older one that ends must not touch it. */
-    let own: string | undefined;
+    let own: { href: string } | undefined;
 
-    const isOwn = (url: URL | undefined) => own !== undefined && url?.href === own;
+    const isOwn = (url: URL | undefined) => own !== undefined && url?.href === own.href;
 
     function stop() {
         clearTimeout(timer);
@@ -47,9 +48,10 @@
         stop();
         // Another filter is on its way, and this address would still have the one before.
         if (navigating.to && !isOwn(navigating.to.url)) return typed();
-        const mine = new URL(address(text), location.href).href;
+        // An object, because an older search can have the same address.
+        const mine = { href: new URL(address(text), location.href).href };
         own = mine;
-        await goto(mine, { replace: true, reset: false });
+        await goto(mine.href, { replace: true, reset: false });
         if (own === mine) own = undefined;
     }
 
@@ -72,7 +74,9 @@
         const turned =
             from?.url.pathname === to?.url.pathname &&
             from?.url.searchParams.get('page') !== to?.url.searchParams.get('page');
-        if (turned && !typing) box?.focus();
+        // SvelteKit has just taken the focus away, and the next letters would be lost.
+        if (typing) field?.focus({ preventScroll: true });
+        else if (turned) box?.focus();
     });
 
     $effect(() => stop);
@@ -98,6 +102,7 @@
             }}
         >
             <input
+                bind:this={field}
                 type="search"
                 name="q"
                 bind:value={text}
