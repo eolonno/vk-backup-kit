@@ -64,12 +64,18 @@
                     />
                     <span class="min-w-0 flex-1">
                         <span class="flex items-baseline justify-between gap-3 text-sm">
-                            <a
-                                href="/search?chat={chat}&sender={person.own ? 'me' : person.id}"
-                                class="truncate hover:underline"
-                            >
-                                {person.own ? t.you : person.name || t.unknownSender}
-                            </a>
+                            {#if person.own || person.id !== null}
+                                <a
+                                    href={person.own
+                                        ? `/search?chat=${chat}&sender=me`
+                                        : `/people/${person.id}`}
+                                    class="truncate hover:underline"
+                                >
+                                    {person.own ? t.you : person.name || t.unknownSender}
+                                </a>
+                            {:else}
+                                <span class="truncate">{person.name || t.unknownSender}</span>
+                            {/if}
                             <span class="figures whitespace-nowrap">
                                 {number(person.messages)}
                                 <span class="inline-block w-13 text-right text-muted-foreground">

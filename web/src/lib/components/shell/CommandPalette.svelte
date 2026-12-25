@@ -6,6 +6,7 @@
     import House from '@lucide/svelte/icons/house';
     import Info from '@lucide/svelte/icons/info';
     import Search from '@lucide/svelte/icons/search';
+    import Users from '@lucide/svelte/icons/users';
     import Avatar from '#lib/components/common/Avatar.svelte';
     import { featureHref, featuresOf } from '#lib/features/registry.ts';
     import { t } from '#lib/i18n/index.ts';
@@ -23,6 +24,7 @@
             label: `${t.nav.stats}: ${feature.title}`,
             icon: ChartColumn,
         })),
+        { href: '/people', label: t.nav.people, icon: Users },
         { href: '/backup', label: t.nav.backup, icon: HardDriveDownload },
         { href: '/about', label: t.nav.about, icon: Info },
     ];

@@ -1,5 +1,6 @@
 import type { ChatLoader } from '#lib/server/features.ts';
 import type { FileCount } from '#lib/server/repositories/snapshot.ts';
+import { participant } from '#lib/server/services/people.ts';
 import type { Participant } from '#lib/types/api.ts';
 import { dailyCounts, rhythm, type DailyCounts, type Rhythm } from '../activity.ts';
 import { summarize, type CoverageData } from '../coverage/server.ts';
@@ -41,7 +42,8 @@ export const load: ChatLoader<ChatOverviewData> = ({ app: { clock } }, chat) => 
         rhythm: rhythm([chat]),
         participants: [...chat.senders.values()]
             .sort((a, b) => b.messages - a.messages)
-            .slice(0, LISTED),
+            .slice(0, LISTED)
+            .map(participant),
         participantCount: chat.senders.size,
         media: summarize(chat.media.values()),
         files: [...chat.files.values()].sort((a, b) => b.bytes - a.bytes),

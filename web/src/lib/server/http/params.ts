@@ -1,4 +1,4 @@
-import { MEDIA_KINDS, type MediaKind } from '#lib/types/api.ts';
+import { MEDIA_KINDS, PEOPLE_KINDS, type MediaKind, type PeopleKind } from '#lib/types/api.ts';
 import { BadRequest } from '../errors.ts';
 import type { MediaPosition } from '../repositories/media.ts';
 import type { Position } from '../repositories/messages.ts';
@@ -63,4 +63,15 @@ export function searchFilter(query: Query): SearchFilter {
         from: date(query, 'from'),
         to: date(query, 'to'),
     };
+}
+
+export function peopleFilter(query: Query): { text: string; kind: PeopleKind; page: number } {
+    const text = query.get('q') ?? '';
+    if (text.length > 200) throw new BadRequest('q: too long');
+    const kind = (query.get('kind') || 'all') as PeopleKind;
+    if (!PEOPLE_KINDS.includes(kind))
+        throw new BadRequest(`kind: must be one of ${PEOPLE_KINDS.join(', ')}`);
+    const page = integer(query, 'page') ?? 1;
+    if (page < 1) throw new BadRequest('page: must be 1 or more');
+    return { text, kind, page };
 }
