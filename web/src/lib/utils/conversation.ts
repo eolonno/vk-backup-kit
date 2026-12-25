@@ -27,6 +27,8 @@ function together(a: Message | undefined, b: Message | undefined, kind: ChatKind
         !noticeIn(b, kind) &&
         a.own === b.own &&
         a.senderId === b.senderId &&
+        // Without an id, others are known only by their name.
+        (a.senderId !== null || a.own || a.sender === b.sender) &&
         a.date === b.date &&
         Math.abs(b.ts - a.ts) <= WINDOW_SECONDS
     );

@@ -221,8 +221,10 @@ def _match(
 
     used: set[int] = set()
     take(lambda text, picture: (text, picture))
-    take(lambda text, _picture: (text,))  # the address of a picture can change
+    take(lambda text, picture: (text, _file(picture)))  # the address of a picture can change
+    take(lambda text, _picture: (text,))
     take(lambda _text, picture: picture, unknown=True)  # saved without texts
+    take(lambda _text, picture: _file(picture), unknown=True)
     take(lambda _text, _picture: None, unknown=True)
     if replace and left and len(saved) == len(entries) == 1:
         found[0] = saved[0][0]
