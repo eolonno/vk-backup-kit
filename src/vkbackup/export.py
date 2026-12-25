@@ -24,6 +24,7 @@ from lxml import etree
 from lxml import html as lhtml
 
 from vkbackup.errors import BadExportError, ExportError
+from vkbackup.util import files_below
 
 ENCODING = "cp1251"
 GROUP_PEER_BASE = 2_000_000_000
@@ -247,7 +248,10 @@ class DirectorySource(ExportSource):
         self._root = path
 
     def names(self) -> list[str]:
-        return [p.relative_to(self._root).as_posix() for p in self._root.rglob("*") if p.is_file()]
+        try:
+            return [p.relative_to(self._root).as_posix() for p in files_below(self._root)]
+        except OSError as exc:  # its name can have the number of a chat
+            raise ExportError(f"a folder of the export cannot be read: {exc.strerror}") from exc
 
     def read(self, name: str) -> bytes:
         try:

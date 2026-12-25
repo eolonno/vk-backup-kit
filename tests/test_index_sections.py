@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sqlite3
@@ -199,6 +200,31 @@ def test_an_index_page_without_permission_costs_only_itself(catalog, save, monke
     save({name: [], "photos/photo-albums/7.html": [photo]})
     assert len(rows(catalog, "photos")) == 1
     assert coverage(catalog)[name] == ("damaged", 0)
+
+
+@pytest.mark.parametrize("name", ["index.html", "photos/photo-albums.html"])
+def test_a_failing_disk_at_an_index_page_stops_the_import(catalog, save, monkeypatch, name):
+    original = indexer.VkExport.items
+
+    def items(self, page):
+        if page == name:
+            raise OSError(errno.EIO, "Input/output error")
+        return original(self, page)
+
+    monkeypatch.setattr(indexer.VkExport, "items", items)
+    photo = fx.item(fx.main(fx.link(f"{VK}photo1_5")), fx.main("At the sea"))
+    with pytest.raises(OSError, match="Input/output"):
+        save({name: [], "photos/photo-albums/7.html": [photo]})
+    assert rows(catalog, "photos") == []
+
+
+def test_a_failing_disk_at_a_list_of_albums_is_not_hidden():
+    class Export:
+        def items(self, page):
+            raise OSError(errno.EIO, "Input/output error")
+
+    with pytest.raises(OSError, match="Input/output"):
+        indexer.Sections(Export())._album_titles("photos")
 
 
 def test_a_section_page_without_permission_stops_the_import(catalog, save, monkeypatch):

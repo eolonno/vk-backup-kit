@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
 import logging
+import os
 import shutil
 import time
 from pathlib import Path
@@ -21,6 +23,7 @@ from vkbackup.storage import (
     public_name,
 )
 from vkbackup.storage import rclone as rclone_module
+from vkbackup.util import files_below
 
 
 def sha(data: bytes) -> str:
@@ -341,3 +344,49 @@ def test_an_error_of_rclone_hides_options_that_it_escapes(password):
         stderr = f"CRITICAL: Failed to create file system for {shown}: refused"
         message = str(RcloneBackend(remote)._error("lsjson", 1, stderr.encode()))
         assert "HUNTER2" not in message and "refused" in message
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads all")
+def test_a_folder_without_permission_does_not_look_empty(tmp_path):
+    backend = LocalBackend(tmp_path / "store")
+    for name in ("open/a", "closed/b"):
+        path = tmp_path / "store" / name
+        path.parent.mkdir(parents=True)
+        path.write_text("x")
+    closed = tmp_path / "store/closed"
+    closed.chmod(0)
+    try:
+        with pytest.raises(StorageError, match="cannot list"):
+            list(backend.list())
+        assert [s.path for s in backend.list("open")] == ["open/a"]
+    finally:
+        closed.chmod(0o700)
+    assert [s.path for s in backend.list()] == ["closed/b", "open/a"]
+
+
+def test_files_below_a_folder(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    (root / "a/b").mkdir(parents=True)
+    for name in ("one", "a/two", "a/b/three"):
+        (root / name).write_text("x")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/far").write_text("x")
+    (root / "folder-link").symlink_to(tmp_path / "other")  # not followed
+    (root / "file-link").symlink_to(tmp_path / "other/far")
+    (root / "dead").symlink_to(tmp_path / "none")
+    (root / "circle").symlink_to(root / "circle")
+    names = sorted(p.relative_to(root).as_posix() for p in files_below(root))
+    assert names == ["a/b/three", "a/two", "file-link", "one"]
+    assert list(files_below(tmp_path / "none")) == []
+    assert list(files_below(root / "one")) == []
+
+    original = Path.stat
+
+    def failing(self, **options):
+        if self.name == "two":
+            raise OSError(errno.EIO, "Input/output error")
+        return original(self, **options)
+
+    monkeypatch.setattr(Path, "stat", failing)
+    with pytest.raises(OSError, match="Input/output"):
+        list(files_below(root))
