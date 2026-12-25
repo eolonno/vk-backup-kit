@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import shutil
-import threading
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -23,7 +22,7 @@ from vkbackup.metadata import capture_time
 from vkbackup.models import AttachmentRef, Outcome, Status
 from vkbackup.resolvers import Registry, Resolver
 from vkbackup.storage import StorageBackend, storage_name
-from vkbackup.util import human_bytes, human_duration, sha256_file
+from vkbackup.util import StopFlag, human_bytes, human_duration, sha256_file
 
 log = logging.getLogger("vkbackup.fetch")
 
@@ -62,7 +61,7 @@ class Fetcher:
         deriver: Deriver,
         registry: Registry,
         run_id: str,
-        stop: threading.Event | None = None,
+        stop: StopFlag | None = None,
     ) -> None:
         self.cfg = cfg
         self.catalog = catalog
@@ -71,7 +70,7 @@ class Fetcher:
         self.deriver = deriver
         self.registry = registry
         self.run_id = run_id
-        self.stop = stop or threading.Event()
+        self.stop = stop or StopFlag()
         self.stats = FetchStats()
         self.spool = cfg.state.dir / "spool"
         self._layout = Template(cfg.storage.layout, ORIGINAL_VARS, "storage.layout")

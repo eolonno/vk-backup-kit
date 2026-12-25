@@ -40,7 +40,7 @@ from vkbackup.progress import progress_path
 from vkbackup.publish import IMPORT_RUNNING, is_uploaded
 from vkbackup.report import estimate
 from vkbackup.storage import RcloneBackend, create_backends
-from vkbackup.util import now_iso, write_json_atomic
+from vkbackup.util import StopFlag, now_iso, write_json_atomic
 
 log = logging.getLogger("vkbackup.worker")
 
@@ -108,14 +108,14 @@ class Worker:
         config_path: Path,
         *,
         clock: Callable[[], float] = time.monotonic,
-        stop: threading.Event | None = None,
+        stop: StopFlag | None = None,
     ) -> None:
         self._use(cfg)
         cfg.state.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.config_path = config_path
         self.catalog = cfg.state.dir / "catalog.sqlite"
         self.clock = clock
-        self.stop = stop or threading.Event()
+        self.stop = stop or StopFlag()
         self._memory_path = cfg.state.dir / "worker.json"
         self._memory = self._read_memory()
         self._seen: tuple[Fingerprint, float] | None = None  # the newest archive, and since when
