@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { parseConfig } from './config/index.ts';
 import { hostAllowed } from './http/host.ts';
 import { contentType, etagMatches, parseRange } from './http/file.ts';
-import { mediaKinds, messagePosition, searchFilter } from './http/params.ts';
+import { mediaKinds, messagePosition, peopleFilter, searchFilter } from './http/params.ts';
 import { redact } from './log/index.ts';
 import { pageLink, reasonFor } from './db/meaning.ts';
 import { Limit } from './storage/limit.ts';
@@ -349,4 +349,12 @@ describe('thumbnail cache', () => {
         await expect(cache.put('../../x', new Uint8Array(1))).rejects.toThrow();
         await expect(cache.get('../../x')).rejects.toThrow();
     });
+});
+
+test('the filter of the people list', () => {
+    const filter = (text: string) => peopleFilter(new URLSearchParams(text));
+    expect(filter('')).toEqual({ text: '', kind: 'all', page: 1 });
+    expect(filter('q=a&kind=friends&page=2')).toEqual({ text: 'a', kind: 'friends', page: 2 });
+    for (const wrong of ['kind=x', 'page=0', 'page=-1', 'page=1.5', `q=${'a'.repeat(201)}`])
+        expect(() => filter(wrong)).toThrow();
 });

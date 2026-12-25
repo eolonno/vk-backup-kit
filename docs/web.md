@@ -1,7 +1,7 @@
 # The web app
 
 A site for browsing your backup: chats with their photos, voice messages and videos, a gallery per
-chat, search in all messages, and statistics. It lives in [`web/`](../web) and runs on
+chat, search in all messages, people, and statistics. It lives in [`web/`](../web) and runs on
 [Bun](https://bun.sh). The pages only read. Only the Backup page can also start and stop jobs
 of the worker and take a new archive, see [below](#start-backups-from-the-site).
 
@@ -98,6 +98,8 @@ those of another website and refuses them.
 
 ## Good to know
 
+- People lists everyone who wrote to you or is in your friends, requests, subscriptions or gifts. You
+  are not in it yourself. Friends and gifts need an archive that was imported with this version.
 - After a start or a new catalog, the counts are read once. With a million messages this takes
   about six seconds.
 - Thumbnails are made when they are first seen. From a slow remote, the first look at a gallery takes

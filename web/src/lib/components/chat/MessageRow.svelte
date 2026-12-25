@@ -86,7 +86,13 @@
             >
                 {#if named}
                     <p class="px-3 pt-1.5 text-[0.8125rem] font-semibold text-muted-foreground">
-                        {author}
+                        {#if message.senderId !== null && !own}
+                            <a href="/people/{message.senderId}" class="hover:underline">
+                                {author}
+                            </a>
+                        {:else}
+                            {author}
+                        {/if}
                     </p>
                 {/if}
                 {#if album.length}

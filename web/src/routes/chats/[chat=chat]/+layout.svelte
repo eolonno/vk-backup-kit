@@ -34,7 +34,13 @@
 <PageHeader>
     <Avatar id={chat.id} name={chat.title} class="size-9 text-xs" />
     <div class="min-w-0">
-        <h1 class="truncate leading-tight font-semibold">{chat.title}</h1>
+        <h1 class="truncate leading-tight font-semibold">
+            {#if chat.kind === 'dm' || chat.kind === 'community'}
+                <a href="/people/{chat.id}" class="hover:underline">{chat.title}</a>
+            {:else}
+                {chat.title}
+            {/if}
+        </h1>
         <p class="truncate text-xs text-muted-foreground">
             {t.kinds[chat.kind]}, {t.chats.messages(chat.messages)}
         </p>
