@@ -55,17 +55,19 @@ def sections(tmp_path) -> Iterator[Sections]:
         ("likes/photo/likes0.html", [Entry("likes", group="photo", url=f"{VK}photo-55_9")]),
         ("likes/wall/likes0.html", [Entry("likes", group="wall", url=f"{VK}wall-55_9")]),
         ("photos/photo-albums/-6.html",
-         [Entry("photos", group="Profile photos", text="At the sea", url=f"{VK}photo1001_5",
+         [Entry("photos", group="-6", album="Profile photos", text="At the sea", url=f"{VK}photo1001_5",
                 picture=PHOTO, ts_iso=AT)]),
         ("photos/photo-comments/5/comments0.html",
          [Entry("photo_comments", group="5", person_id=2002, title="Alice Example", text="Wow!",
                 ts_iso=AT)]),
         ("video/video-albums/-2.html",
-         [Entry("videos", group="Uploaded", title="My film", url=f"{VK}video1001_3",
+         [Entry("videos", group="-2", album="Uploaded", title="My film", url=f"{VK}video1001_3",
                 extra="1:05 | 9 views", ts_iso=AT)]),
         ("audio/audio-albums/7/audios0.html",
-         [Entry("music", group="Mine", title="Band — Song", extra="3:21")]),
+         [Entry("music", group="7", album="Mine", title="Band — Song", extra="3:21")]),
         ("bookmarks/post/bookmarks0.html", [Entry("bookmarks", group="post", url=f"{VK}wall-55_8")]),
+        ("bookmarks/video/bookmarks0.html",
+         [Entry("bookmarks", group="video", title="A film", url=f"{VK}video-55_7")]),
         ("bookmarks/product/bookmarks0.html", []),
         ("apps/installed-apps.html",
          [Entry("apps", title="Chess", url=f"{VK}app77",
@@ -84,15 +86,29 @@ def test_the_profile_has_no_contact_data(sections):
         Entry("profile", title="Photo", picture=PHOTO),
         Entry("profile", title="Full name", text="Olga Owner"),
         Entry("profile", title="School", text="Minsk, School № 9"),
+        *(
+            Entry("profile", title=label, hidden=True)
+            for label in ("Mobile", "Alt. phone", "Phone number", "Email", "Linked device")
+        ),
     ]
 
 
-@pytest.mark.parametrize("label", ["Телефон", "Мобильный", "Доп. телефон", "Эл. почта", "E-mail"])
-def test_contact_data_is_also_known_in_russian(tmp_path, label):
-    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
-    page = {"profile/page-info.html": [fx.item(fx.small(label), "<div>SECRET</div>")]}
-    with open_export(fx.add_sections(path, page)) as source:
-        assert Sections(VkExport(source, TZ)).entries("profile/page-info.html") == []
+@pytest.mark.parametrize(
+    "label",
+    ["Телефон", "Моб. тел.", "Электронный адрес", "Skype", "Telegram", "Kontakt", "Устройства", ""],
+)
+def test_only_the_label_of_an_unknown_field_is_kept(tmp_path, label):
+    entry = fx.item(fx.small(label), "<div>SECRET</div>", '<img src="SECRET">')
+    assert read(tmp_path, "profile/page-info.html", entry) == [
+        Entry("profile", title=label, hidden=True)
+    ]
+
+
+@pytest.mark.parametrize("parts", [("<div>+375 SECRET</div>",), (fx.small("+375 00 1"),)])
+def test_a_number_in_place_of_a_label_is_not_kept(tmp_path, parts):
+    assert read(tmp_path, "profile/page-info.html", fx.item(*parts)) == [
+        Entry("profile", hidden=True)
+    ]
 
 
 def test_every_file_of_an_archive_has_a_place(sections):
@@ -103,7 +119,23 @@ def test_every_file_of_an_archive_has_a_place(sections):
 
 
 @pytest.mark.parametrize(
-    "name", ["profile/new-thing.html", "clips/clips0.html", "likes/photo/other.html", "x.html", ""]
+    "name",
+    [
+        "profile/blacklist.htmlx",
+        "payments/new.html",
+        "ads/new.html",
+        "sessions/x.html",
+        "index.html\n",
+        "index.htmlx",
+        "profile/gifts.htmlx",
+        "messages/1/messages0.htmlx",
+        "../index.html",
+        "profile/new-thing.html",
+        "clips/clips0.html",
+        "likes/photo/other.html",
+        "x.html",
+        "",
+    ],
 )
 def test_a_file_that_nobody_knows_is_not_hidden(name):
     assert place(name).state == "unknown"
@@ -123,7 +155,7 @@ def test_an_album_without_a_title_keeps_its_number(tmp_path):
     name = "photos/photo-albums/-6.html"
     with open_export(fx.add_sections(path, {name: fx.SECTIONS[name]})) as source:
         (entry,) = Sections(VkExport(source, TZ)).entries(name)
-    assert entry.group == "-6"
+    assert (entry.group, entry.album) == ("-6", "")
 
 
 def test_a_person_with_an_impossible_number_keeps_the_name(tmp_path):
@@ -132,7 +164,7 @@ def test_a_person_with_an_impossible_number_keeps_the_name(tmp_path):
     page = {"profile/friends0.html": [fx.item(fx.main(fx.link(url, "Alice")), fx.small("soon"))]}
     with open_export(fx.add_sections(path, page)) as source:
         found = Sections(VkExport(source, TZ)).entries("profile/friends0.html")
-    assert found == [Entry("friends", title="Alice", url=url)]
+    assert found == [Entry("friends", title="Alice", url=url, date_text="soon")]
 
 
 def read(tmp_path, name: str, *entries: str) -> list[Entry]:
@@ -174,4 +206,49 @@ def test_an_album_with_an_empty_title_keeps_its_number(tmp_path):
         albums: [fx.item(fx.main(fx.link("photo-albums/-6.html", " "))), fx.item(fx.main("x"))],
     }
     with open_export(fx.add_sections(path, pages)) as source:
-        assert Sections(VkExport(source, TZ)).entries(name)[0].group == "-6"
+        assert Sections(VkExport(source, TZ)).entries(name)[0].album == ""
+
+
+def test_people_without_a_link_keep_their_name(tmp_path):
+    date = "4 Apr 2022 at 7:05 am"
+    for name, entry, wanted in [
+        ("profile/friends0.html", fx.item(fx.main("DELETED"), fx.small(date)),
+         Entry("friends", title="DELETED", ts_iso=AT)),
+        ("profile/subscriptions0.html", fx.item(fx.main("Gone")),
+         Entry("subscriptions", title="Gone")),
+        ("profile/gifts.html", fx.item(fx.main(), fx.main("Hi"), fx.small(f"Unknown sender {date}")),
+         Entry("gifts", title="Unknown sender", text="Hi", ts_iso=AT)),
+        ("photos/photo-comments/5/comments0.html",
+         fx.item(fx.main(f'<div class="reply-header">DELETED {date}</div>'), fx.main("Wow")),
+         Entry("photo_comments", group="5", title="DELETED", text="Wow", ts_iso=AT)),
+    ]:  # fmt: skip
+        assert read(tmp_path, name, entry) == [wanted]
+
+
+def test_a_comment_without_an_address_keeps_its_text(tmp_path):
+    assert read(tmp_path, "comments/comments.html", fx.item(fx.main("Only text"))) == [
+        Entry("comments", text="Only text")
+    ]
+
+
+def test_the_link_of_an_attachment_is_not_the_address(tmp_path):
+    attached = (
+        '<div class="attachment"><div class="attachment__description">Photo</div>'
+        f"{fx.link(f'{VK}photo5_6')}</div>"
+    )
+    assert read(tmp_path, "wall/wall0.html", fx.item(fx.main(f"Hello{attached}"))) == [
+        Entry("wall", text="Hello", attachments=(("Photo", f"{VK}photo5_6"),))
+    ]
+
+
+def test_a_date_that_cannot_be_read_is_kept_as_it_is(tmp_path):
+    entry = fx.item(fx.main(fx.link(f"{VK}story1_1")), fx.small("le 4 avril 2022"))
+    assert read(tmp_path, "profile/stories.html", entry) == [
+        Entry("stories", url=f"{VK}story1_1", date_text="le 4 avril 2022")
+    ]
+
+
+def test_an_emoji_is_not_the_picture_of_a_gift(tmp_path):
+    text = 'Hi <img class="emoji" src="/emoji/1.png" alt="😀">'
+    (gift,) = read(tmp_path, "profile/gifts.html", fx.item(fx.main(), fx.main(text)))
+    assert (gift.text, gift.picture) == ("Hi 😀", "")

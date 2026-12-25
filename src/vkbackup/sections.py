@@ -17,15 +17,18 @@ class Entry:
     """One line of a section. The parts that a section does not have are empty."""
 
     section: str
-    group: str = ""  # an album, or the kind of a like or bookmark
+    group: str = ""  # the number of an album or photo, or the kind of a like or bookmark
+    album: str = ""  # its title, which can change
     person_id: int | None = None  # negative for a community
     title: str = ""
     text: str = ""
     url: str = ""
     picture: str = ""
     ts_iso: str | None = None
+    date_text: str = ""  # only if the date cannot be read
     extra: str = ""
     attachments: tuple[tuple[str, str], ...] = ()  # description and link
+    hidden: bool = False  # left out on purpose; only the title says what it was
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,15 +65,111 @@ _INDEX = (
     r"|bookmarks/bookmarks\.html|photos/photo-albums\.html|video/video-albums\.html"
     r"|audio/audio-albums\.html"
 )
-#: Left out on purpose: contact data, money, and what VK keeps for itself.
+#: Left out on purpose: contact data, money, and what VK keeps for itself. Each file by its name, so
+#: that a new one is noticed.
 _SKIPPED = (
-    r"(?:payments|sessions|verification|ads)/.*|other/(?:bans|support|external-contacts)\.html"
-    r"|other/external-contacts/.*|profile/(?:phone-changes|email-changes|blacklist)\.html"
+    r"payments/(?:cards-info|money-transfer|(?:payments|votes|app-votes)-history"
+    r"|payments-subscriptions)\.html"
+    r"|ads/(?:geo-points|interests|offices|retargeting)\.html"
+    r"|sessions/sessions\d+\.html|verification/verification\.html"
+    r"|other/(?:bans|support|external-contacts)\.html"
+    r"|other/external-contacts/archive_external_contacts_\w+\.html"
+    r"|profile/(?:phone-changes|email-changes|blacklist)\.html"
 )
-#: The same in the profile, in the languages that the parser knows.
-_CONTACT_RE = re.compile(
-    r"phone|mobile|e-?mail|device|телефон|мобильн|почт|устройств", re.IGNORECASE
+#: Fields of the profile that may be shown. All others can be contact data, so only their label is
+#: kept. The labels are in the language of the account.
+_PROFILE = frozenset(
+    {
+        "about me",
+        "activities",
+        "birthday",
+        "children",
+        "city",
+        "company",
+        "country",
+        "facebook",
+        "favorite books",
+        "favorite games",
+        "favorite movies",
+        "favorite music",
+        "favorite quotes",
+        "favorite tv shows",
+        "full name",
+        "gender",
+        "grandchildren",
+        "grandparents",
+        "hobbies",
+        "hometown",
+        "important in others",
+        "inspired by",
+        "instagram",
+        "interests",
+        "languages",
+        "livejournal",
+        "military service",
+        "parents",
+        "personal priority",
+        "photo",
+        "political views",
+        "registration date",
+        "relationship",
+        "religion",
+        "school",
+        "siblings",
+        "status message",
+        "twitter",
+        "university",
+        "views on alcohol",
+        "views on smoking",
+        "website",
+        "world view",
+        "бабушки и дедушки",
+        "братья и сестры",
+        "братья и сёстры",
+        "вдохновляют",
+        "веб-сайт",
+        "внуки",
+        "военная служба",
+        "войсковая часть",
+        "вуз",
+        "главное в жизни",
+        "главное в людях",
+        "город",
+        "дата регистрации",
+        "дата рождения",
+        "день рождения",
+        "дети",
+        "деятельность",
+        "интересы",
+        "компания",
+        "любимая музыка",
+        "любимые игры",
+        "любимые книги",
+        "любимые телешоу",
+        "любимые фильмы",
+        "любимые цитаты",
+        "место работы",
+        "мировоззрение",
+        "о себе",
+        "отношение к алкоголю",
+        "отношение к курению",
+        "пол",
+        "политические предпочтения",
+        "полное имя",
+        "родители",
+        "родной город",
+        "сайт",
+        "семейное положение",
+        "статус",
+        "страна",
+        "университет",
+        "фото",
+        "фотография",
+        "школа",
+        "языки",
+    }
 )
+_VK_RE = re.compile(r"^(?:https?://)?(?:m\.)?vk\.(?:com|ru)/")
 _ALBUM_RE = re.compile(r"^(?:photo|video|audio)-albums/(-?\w+)(?:/audios\d+)?\.html$")
 _ALBUM_LISTS = {
     "photos": "photos/photo-albums.html",
@@ -112,8 +211,9 @@ class _Item:
         return "\n".join(text for part in self.smalls if (text := line_text(part)))
 
     def picture(self) -> str:
-        image = self.node.find(".//img[@src]")
-        return "" if image is None else image.get("src").strip()
+        """In the first part. Images in the others are emoji."""
+        image = self.mains[0].find(".//img[@src]") if self.mains else None
+        return _src(image)
 
     def attachments(self) -> tuple[tuple[str, str], ...]:
         found = []
@@ -129,9 +229,17 @@ def _url(link: Any) -> str:
     return "" if link is None else link.get("href").strip()
 
 
+def _src(image: Any) -> str:
+    return "" if image is None else image.get("src").strip()
+
+
+def _link_title(link: Any) -> str:
+    """The text of a link, unless it is only the address again."""
+    text = line_text(link)
+    return "" if _VK_RE.sub("", text) in _url(link) else text
+
+
 def _person(link: Any) -> dict[str, Any]:
-    if link is None:
-        return {}
     return {"person_id": person_id(_url(link)), "title": line_text(link)}
 
 
@@ -146,15 +254,14 @@ class Sections:
         where = place(name)
         if where.state != "section":
             raise ValueError("not a section")
-        group = where.group
+        album = ""
         if where.section in _ALBUM_LISTS:
-            group = self._album_titles(where.section).get(group, group)
+            album = self._album_titles(where.section).get(where.group, "")
         read = _READERS[where.section]
         found = []
         for node in self.export.items(name):
             parts = read(self, _Item(node))
-            if parts is not None:
-                found.append(Entry(where.section, group, **parts))
+            found.append(Entry(where.section, where.group, album, **parts))
         return found
 
     def _album_titles(self, section: str) -> dict[str, str]:
@@ -171,70 +278,85 @@ class Sections:
                     titles.setdefault(match[1], line_text(link))
         return self._albums[section]
 
-    def _date(self, text: str | None) -> str | None:
-        return parse_timestamp(" ".join((text or "").split()), self.export.tz)[1]
+    def _date(self, text: str | None) -> dict[str, Any]:
+        text = " ".join((text or "").split())
+        moment = parse_timestamp(text, self.export.tz)[1]
+        return {"ts_iso": moment} if moment else {"date_text": text}
 
-    def _below(self, item: _Item) -> str | None:
+    def _below(self, item: _Item) -> dict[str, Any]:
         """The date at the end of most entries."""
-        return self._date(line_text(item.smalls[-1])) if item.smalls else None
+        return self._date(line_text(item.smalls[-1])) if item.smalls else {}
 
-    # -- one reader per kind of page; None leaves an entry out --------------------------
+    def _signed(self, part: Any) -> dict[str, Any]:
+        """A person with a date behind the name, which can be anything."""
+        if part is None:
+            return {}
+        link = part.find(".//a[@href]")
+        if link is not None:
+            return {**_person(link), **self._date(link.tail)}
+        text = line_text(part)
+        found, moment = parse_timestamp(text, self.export.tz)
+        return {"title": text.replace(found or "", "").strip(), "ts_iso": moment}
 
-    def _profile(self, item: _Item) -> dict[str, Any] | None:
+    # -- one reader per kind of page ----------------------------------------------------
+
+    def _profile(self, item: _Item) -> dict[str, Any]:
         label = line_text(item.smalls[0]) if item.smalls else ""
-        if _CONTACT_RE.search(label):
-            return None
+        if label.lower() not in _PROFILE:
+            # Without a label, this can be the value itself.
+            return {"title": "" if re.search(r"[\d@]", label) else label, "hidden": True}
         values = item.node.xpath("./div[not(@class)]")
         text = body_text(values[0]) if values else ""
-        return {"title": label, "text": text, "picture": item.picture()}
+        return {"title": label, "text": text, "picture": _src(item.node.find("./img[@src]"))}
 
     def _names(self, item: _Item) -> dict[str, Any]:
-        return {"text": item.main(0), "ts_iso": self._below(item)}
+        return {"text": item.main(0), **self._below(item)}
 
     def _people(self, item: _Item) -> dict[str, Any]:
-        link = item.link()
-        return {**_person(link), "url": _url(link), "ts_iso": self._below(item)}
+        return {**self._person(item), **self._below(item)}
 
     def _subscriptions(self, item: _Item) -> dict[str, Any]:
+        return {**self._person(item), "extra": item.notes()}
+
+    def _person(self, item: _Item) -> dict[str, Any]:
         link = item.link()
-        return {**_person(link), "url": _url(link), "extra": item.notes()}
+        if link is None:  # deleted
+            return {"title": item.main(0)}
+        return {**_person(link), "url": _url(link)}
 
     def _gifts(self, item: _Item) -> dict[str, Any]:
-        sender = item.smalls[-1].find(".//a[@href]") if item.smalls else None
-        # The date is next to the name, which can be anything.
-        date = self._below(item) if sender is None else self._date(sender.tail)
-        return {
-            **_person(sender),
-            "text": item.main(1),
-            "picture": item.picture(),
-            "ts_iso": date,
-        }
+        sender = self._signed(item.smalls[-1] if item.smalls else None)
+        return {**sender, "text": item.main(1), "picture": item.picture()}
 
     def _links(self, item: _Item) -> dict[str, Any]:
-        return {"url": _url(item.link()), "ts_iso": self._below(item)}
+        link = item.link()
+        title = item.main(0) if link is None else _link_title(link)
+        return {"title": title, "url": _url(link), **self._below(item)}
 
     def _documents(self, item: _Item) -> dict[str, Any]:
         return {**self._links(item), "title": item.main(0)}
 
     def _comments(self, item: _Item) -> dict[str, Any]:
+        texts = list(range(len(item.mains)))
+        # The last part is the address, if there is nothing else in it.
+        link = item.link(-1)
+        if link is not None and line_text(link) == line_text(item.mains[-1]):
+            texts.pop()
+        else:
+            link = None
         return {
-            "text": item.main(0) if len(item.mains) > 1 else "",
-            "url": _url(item.link(-1)),
-            "ts_iso": self._below(item),
+            "text": "\n".join(text for n in texts if (text := item.main(n))),
+            "url": _url(link),
             "attachments": item.attachments(),
+            **self._below(item),
         }
 
     def _photos(self, item: _Item) -> dict[str, Any]:
         return {**self._links(item), "text": item.main(1), "picture": item.picture()}
 
     def _photo_comments(self, item: _Item) -> dict[str, Any]:
-        author = item.link()
-        return {
-            **_person(author),
-            "text": item.main(1),
-            "ts_iso": None if author is None else self._date(author.tail),
-            "attachments": item.attachments(),
-        }
+        author = self._signed(item.mains[0] if item.mains else None)
+        return {**author, "text": item.main(1), "attachments": item.attachments()}
 
     def _videos(self, item: _Item) -> dict[str, Any]:
         return {**self._links(item), "title": item.main(1), "extra": item.main(2)}
@@ -251,7 +373,7 @@ class Sections:
         return {"title": item.main(0), "url": url, "extra": item.notes()}
 
 
-_READERS: dict[str, Callable[[Sections, _Item], dict[str, Any] | None]] = {
+_READERS: dict[str, Callable[[Sections, _Item], dict[str, Any]]] = {
     "profile": Sections._profile,
     "names": Sections._names,
     "friends": Sections._people,
