@@ -154,6 +154,7 @@ describe('the worker', () => {
             { retry: { every: 'week', on: 8, time: '03:00' } },
             { retry: { every: 'month', on: 29, time: '03:00' } },
             { retry: { ...daily, session: true } },
+            JSON.parse('{"__proto__": {"every": "day", "time": "03:00"}}'),
         ])
             await expect(worker.setSchedule(bad)).rejects.toMatchObject({ status: 400 });
         expect(seen).toEqual([]);

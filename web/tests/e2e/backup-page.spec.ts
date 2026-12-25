@@ -1069,7 +1069,7 @@ test('a late answer does not bring back an old schedule', async ({ page }) => {
     };
     await expect.poll(() => looks).toBe(2); // this look is slow
     await schedule(page).getByRole('button', { name: 'Save' }).click();
-    await expect.poll(() => looks).toBe(3);
+    await expect.poll(() => posts.length).toBe(1);
     await expect(schedule(page).getByRole('button', { name: 'Save' })).toBeDisabled();
     const late = page.waitForResponse('**/api/v1/backup/schedule');
     release(null);
@@ -1319,4 +1319,168 @@ test('looks at the worker right after an upload', async ({ page }) => {
     status = { ...IDLE, state: 'importing' };
     await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
     await expect(heading(page, 'Importing an archive')).toBeVisible();
+});
+
+const SCHEDULE = '**/api/v1/backup/schedule';
+const saveButton = (page: Page) => schedule(page).getByRole('button', { name: 'Save' });
+
+test('an old tab does not overwrite a schedule from elsewhere', async ({ page }) => {
+    await page.goto('/backup');
+    const verify = row(page, 'Check stored files').getByLabel('How often');
+    const retry = row(page, 'Try failed files again').getByLabel('How often');
+    await verify.selectOption('Every day');
+    planned!.schedule = { retry: { every: 'week', on: 3, time: '05:15' } };
+    await saveButton(page).click();
+    await expect(page.getByText('The schedule was changed elsewhere.')).toBeVisible();
+    expect(posts).toEqual([]);
+    await expect(retry).toHaveValue('week');
+    await expect(verify).toHaveValue('day');
+    await saveButton(page).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]!.body).toEqual({
+        retry: { every: 'week', on: 3, time: '05:15' },
+        verify: { every: 'day', time: '03:00' },
+    });
+});
+
+test('a job that was turned off elsewhere stays off', async ({ page }) => {
+    planned!.schedule = { retry: { every: 'day', on: 0, time: '05:15' } };
+    await page.goto('/backup');
+    const retry = row(page, 'Try failed files again').getByLabel('How often');
+    await expect(retry).toHaveValue('day');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    planned!.schedule = {};
+    status = { ...IDLE, imports: 1 }; // the page loads the schedule again
+    await expect(retry).toHaveValue('never');
+    await saveButton(page).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]!.body).toEqual({ verify: { every: 'day', time: '03:00' } });
+});
+
+test('nothing is saved if the schedule cannot be checked first', async ({ page }) => {
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    await page.route(SCHEDULE, (route) =>
+        route.request().method() === 'GET'
+            ? route.fulfill({ status: 502, json: { error: 'x' } })
+            : route.continue(),
+    );
+    await saveButton(page).click();
+    await expect(page.getByText('nothing was saved')).toBeVisible();
+    expect(posts).toEqual([]);
+    await expect(saveButton(page)).toBeEnabled();
+});
+
+test('a failed look after saving is repeated', async ({ page }) => {
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    let failed = false;
+    await page.route(SCHEDULE, (route) => {
+        if (route.request().method() !== 'GET' || !posts.length || failed) return route.continue();
+        failed = true;
+        return route.fulfill({ status: 502, json: { error: 'x' } });
+    });
+    await saveButton(page).click();
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+    await expect.poll(() => failed).toBe(true);
+    await expect(saveButton(page)).toBeDisabled();
+});
+
+test('a schedule that does not come holds up nothing else', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(schedule(page)).toBeVisible();
+    await page.route(SCHEDULE, () => {}); // never answered
+    status = FETCHING;
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    status = IDLE;
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+});
+
+test('a next time that has passed is replaced', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-03-09T02:00:00Z') });
+    planned = {
+        schedule: { verify: { every: 'day', on: 0, time: '05:15' } },
+        next: { verify: '2026-03-09T05:15:00+03:00' },
+        timezone: 'UTC+03:00',
+    };
+    await page.goto('/backup');
+    await expect(schedule(page)).toContainText('Next: 9 Mar 2026');
+    planned = { ...planned, next: { verify: '2026-03-10T05:15:00+03:00' } };
+    await page.clock.fastForward('20:00');
+    await expect(schedule(page)).toContainText('Next: 10 Mar 2026');
+});
+
+/** Counts how often the page asks for the schedule. */
+function countLooks(page: Page): () => number {
+    let looks = 0;
+    page.on('request', (r) => {
+        if (r.url().endsWith('/backup/schedule') && r.method() === 'GET') looks++;
+    });
+    return () => looks;
+}
+
+test('asks for the schedule only when something has changed', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.goto('/backup');
+    await expect(schedule(page)).toBeVisible();
+    await page.waitForTimeout(5000);
+    expect(looks()).toBe(1);
+});
+
+test('asks less and less often for a schedule that cannot be read', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.route(SCHEDULE, (route) => route.fulfill({ status: 502, json: { error: 'x' } }));
+    await page.goto('/backup');
+    await expect.poll(looks).toBeGreaterThan(1);
+    await page.waitForTimeout(7000);
+    expect(looks()).toBeLessThanOrEqual(3);
+});
+
+test('the schedule cannot be changed while it is being saved', async ({ page }) => {
+    await page.goto('/backup');
+    const often = row(page, 'Check stored files').getByLabel('How often');
+    await often.selectOption('Every day');
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    await page.route(SCHEDULE, async (route) => {
+        if (route.request().method() === 'POST') await released;
+        await route.continue();
+    });
+    await saveButton(page).click();
+    await expect(often).toBeDisabled();
+    release(null);
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+    await expect(often).toBeEnabled();
+});
+
+test('looks at the schedule after a lost connection, but not without the login', async ({
+    page,
+}) => {
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    const looks = countLooks(page);
+    let lost = true;
+    await page.route(SCHEDULE, (route) => {
+        if (route.request().method() === 'GET') return route.continue();
+        return lost ? route.abort() : route.fulfill({ status: 401, json: { error: 'x' } });
+    });
+    await saveButton(page).click();
+    await expect(page.getByText('No clear answer. Check the schedule')).toBeVisible();
+    await expect.poll(looks).toBe(2); // before and after
+    await expect(saveButton(page)).toBeEnabled();
+    lost = false;
+    await saveButton(page).click();
+    await expect(saveButton(page)).toBeDisabled();
+    await page.waitForTimeout(500);
+    expect(looks()).toBe(3);
+});
+
+test('says when a row that is being changed was changed elsewhere', async ({ page }) => {
+    await page.goto('/backup');
+    const verify = row(page, 'Check stored files').getByLabel('How often');
+    await verify.selectOption('Every day');
+    planned!.schedule = { verify: { every: 'week', on: 3, time: '05:15' } };
+    status = { ...IDLE, imports: 1 }; // the page loads the schedule again
+    await expect(page.getByText('The schedule was changed elsewhere.')).toBeVisible();
+    await expect(verify).toHaveValue('day');
+    expect(posts).toEqual([]);
 });

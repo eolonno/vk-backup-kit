@@ -463,6 +463,9 @@ export const en = {
             'The worker can start these jobs by itself. Trying again downloads from VK what is not stored yet, without your VK login.',
         scheduleZone: (zone: string) => `Times are in ${zone}. A missed job starts later, once.`,
         scheduleSaved: 'The schedule was saved.',
+        scheduleConflict:
+            'The schedule was changed elsewhere. Check it, and save again if it is still right.',
+        scheduleUnchecked: 'The worker did not answer, so nothing was saved. Try again.',
         scheduleUnsure: 'No clear answer. Check the schedule before you try again.',
         often: 'How often',
         every: { never: 'Never', day: 'Every day', week: 'Every week', month: 'Every month' },

@@ -36,9 +36,10 @@
     let asked = 0;
 
     const labels = { retry: t.backup.retry, verify: t.backup.verify };
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const rules = $derived(rulesOf(drafts));
     const savedRules = $derived(rulesOf(draftsOf(saved?.schedule ?? {})));
-    const changed = $derived(JSON.stringify(rules) !== JSON.stringify(savedRules));
+    const changed = $derived(!same(rules, savedRules));
     const complete = $derived(PLANNED_ACTIONS.every((action) => rules[action]?.time !== ''));
 
     function draftsOf(from: ScheduleRules): Record<PlannedAction, Draft> {
@@ -65,33 +66,88 @@
         return result;
     }
 
-    /** Keeps what the user has changed and not saved yet. False if it must be tried again. */
-    export async function load(): Promise<boolean> {
+    type Look = 'same' | 'changed' | 'conflict' | 'failed' | 'login' | 'late';
+    /**
+     * Loads the schedule. Rows that the user has changed and not saved yet stay as they are; it is
+     * a conflict if one of them was changed elsewhere too.
+     */
+    async function load(): Promise<Look> {
         const mine = ++asked;
         try {
             const response = await ask('/schedule');
-            if (!response.ok) return false;
+            if (response.status === 401 || response.status === 429) return 'login';
+            if (!response.ok) return 'failed';
             const next = (await response.json()) as BackupSchedule | null;
-            if (mine !== asked) return true;
-            const keep = changed;
+            if (mine !== asked) return 'late';
+            const [before, mineNow] = [savedRules, rules];
+            const fresh = draftsOf(next?.schedule ?? {});
+            const after = rulesOf(fresh);
+            let conflict = false;
+            for (const action of PLANNED_ACTIONS) {
+                if (same(mineNow[action], before[action])) drafts[action] = fresh[action];
+                else if (!same(after[action], before[action]))
+                    conflict ||= !same(after[action], mineNow[action]);
+            }
             saved = next;
-            if (!keep) drafts = draftsOf(next?.schedule ?? {});
-            return true;
+            loadedAt = Date.now();
+            if (conflict) return 'conflict';
+            return same(before, after) ? 'same' : 'changed';
         } catch {
-            return false;
+            return mine === asked ? 'failed' : 'late';
         }
+    }
+
+    /** What the worker had done when the schedule was loaded. Null if it must be loaded again. */
+    let loadedOf: string | null = null;
+    let loadedAt = 0;
+    let loading = false;
+    let failures = 0;
+    let waitUntil = 0;
+
+    /** A planned time has passed, for example while another job runs. Not at every look. */
+    function outdated(): boolean {
+        const now = Date.now();
+        return (
+            now - loadedAt > 30_000 &&
+            Object.values(saved?.next ?? {}).some((iso) => Date.parse(iso) < now)
+        );
+    }
+
+    /** Called at every look at the worker, with what it does. Loads the schedule if necessary. */
+    export async function follow(doing: string) {
+        if (loading || saving || Date.now() < waitUntil) return;
+        if (doing === loadedOf && !outdated()) return;
+        loading = true;
+        const look = await load();
+        loading = false;
+        if (look === 'late') return;
+        if (look === 'failed' || look === 'login') {
+            waitUntil = Date.now() + Math.min(60_000, 2000 * 2 ** failures++);
+            return;
+        }
+        [loadedOf, failures] = [doing, 0];
+        if (look === 'conflict') toast.warning(t.backup.scheduleConflict);
     }
 
     /** Only while it belongs to what is shown. The text has the time of the zone in it already. */
     function nextOf(action: PlannedAction): string {
         const iso = saved?.next[action];
-        const same = JSON.stringify(rules[action]) === JSON.stringify(savedRules[action]);
-        return iso && same ? moment(`${iso.slice(0, 19)}Z`, 'UTC') : '';
+        return iso && same(rules[action], savedRules[action])
+            ? moment(`${iso.slice(0, 19)}Z`, 'UTC')
+            : '';
     }
 
-    async function save() {
-        saving = true;
-        box?.focus({ preventScroll: true }); // the pressed button turns off
+    async function send() {
+        // All rows are sent, so an old page must not bring back or remove what it has not seen.
+        const look = await load();
+        if (look === 'changed' || look === 'conflict') {
+            toast.warning(t.backup.scheduleConflict);
+            return;
+        }
+        if (look !== 'same') {
+            toast.error(look === 'login' ? t.backup.notDone : t.backup.scheduleUnchecked);
+            return;
+        }
         try {
             const response = await ask('/schedule', {
                 method: 'POST',
@@ -101,11 +157,17 @@
             if (response.ok) toast.success(t.backup.scheduleSaved);
             else if (response.status < 500) toast.error(await reasonOf(response));
             else toast.error(t.backup.scheduleUnsure);
-            if (response.status !== 401) await load();
+            if (response.status === 401) return;
         } catch {
             toast.error(t.backup.scheduleUnsure);
-            await load();
         }
+        if ((await load()) === 'failed') loadedOf = null; // `follow` tries again
+    }
+
+    async function save() {
+        saving = true;
+        box?.focus({ preventScroll: true }); // the pressed button turns off
+        await send();
         saving = false;
     }
 

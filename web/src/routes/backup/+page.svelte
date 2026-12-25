@@ -62,8 +62,6 @@
     let shown = 0;
     /** What the worker had done when the history was loaded. */
     let runsOf = '';
-    /** The same for the schedule: a job that has started changes its next time. */
-    let scheduleOf = '';
     let schedule = $state<Schedule>();
     /** What the worker did at the last look. */
     let doing = '';
@@ -130,7 +128,7 @@
         const now = `${state} ${job?.id} ${lastJob?.id} ${lastJob?.finishedAt} ${imports}`;
         if (doing && doing !== now) dropPlan(); // there may be other files now
         doing = now;
-        if (now !== scheduleOf && (await schedule?.load())) scheduleOf = now;
+        void schedule?.follow(now); // a job that has started changes its next time
         if (now === runsOf) return;
         try {
             const response = await ask('/runs');

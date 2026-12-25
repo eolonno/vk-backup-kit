@@ -191,7 +191,9 @@ export class WorkerClient {
     /** Replaces all rules; `{}` turns the schedule off. */
     async setSchedule(rules: unknown): Promise<void> {
         const { success, data } = rulesSchema.safeParse(rules);
-        if (!success) throw new BadRequest('unknown schedule');
+        // `__proto__` would be left out, and "nothing" turns everything off.
+        if (!success || Object.keys(data).length !== Object.keys(rules as object).length)
+            throw new BadRequest('unknown schedule');
         await this.#ask('/schedule', okSchema, { body: data });
     }
 
