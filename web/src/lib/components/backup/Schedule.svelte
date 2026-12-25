@@ -14,7 +14,7 @@
     interface Props {
         ask: (path: string, init?: RequestInit) => Promise<Response>;
         reasonOf: (response: Response) => Promise<string>;
-        /** Without the worker or the login nothing can be saved. */
+        /** Without the worker nothing can be saved. */
         disabled: boolean;
     }
     let { ask, reasonOf, disabled }: Props = $props();
@@ -66,7 +66,7 @@
         return result;
     }
 
-    type Look = 'same' | 'changed' | 'conflict' | 'failed' | 'login' | 'late';
+    type Look = 'same' | 'changed' | 'conflict' | 'failed' | 'late';
     /**
      * Loads the schedule. Rows that the user has changed and not saved yet stay as they are; it is
      * a conflict if one of them was changed elsewhere too.
@@ -75,7 +75,6 @@
         const mine = ++asked;
         try {
             const response = await ask('/schedule');
-            if (response.status === 401 || response.status === 429) return 'login';
             if (!response.ok) return 'failed';
             const next = (await response.json()) as BackupSchedule | null;
             if (mine !== asked) return 'late';
@@ -121,7 +120,7 @@
         const look = await load();
         loading = false;
         if (look === 'late') return;
-        if (look === 'failed' || look === 'login') {
+        if (look === 'failed') {
             waitUntil = Date.now() + Math.min(60_000, 2000 * 2 ** failures++);
             return;
         }
@@ -145,7 +144,7 @@
             return;
         }
         if (look !== 'same') {
-            toast.error(look === 'login' ? t.backup.notDone : t.backup.scheduleUnchecked);
+            toast.error(t.backup.scheduleUnchecked);
             return;
         }
         try {
@@ -157,7 +156,6 @@
             if (response.ok) toast.success(t.backup.scheduleSaved);
             else if (response.status < 500) toast.error(await reasonOf(response));
             else toast.error(t.backup.scheduleUnsure);
-            if (response.status === 401) return;
         } catch {
             toast.error(t.backup.scheduleUnsure);
         }

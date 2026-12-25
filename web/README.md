@@ -30,7 +30,7 @@ bun run dev
 
 ```text
 src/
-  hooks.server.ts        login, who may change something, headers, request log
+  hooks.server.ts        who may read and change something, headers, request log
   routes/                pages, and the JSON API under api/v1/
   lib/
     server/

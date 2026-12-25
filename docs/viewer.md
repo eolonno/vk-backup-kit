@@ -12,8 +12,8 @@ vkbackup serve     # http://127.0.0.1:8080/
 `--host` and `--port` override the config.
 
 > **Everyone who can open the page can read your messages.** Keep the viewer on your computer or your
-> home network. For access from outside, use a VPN or a reverse proxy that asks for a login. Never
-> put it on the open internet.
+> home network. For access from outside, use a VPN. There is no login, so never put it on the open
+> internet.
 
 ## What you can do
 
@@ -41,16 +41,11 @@ They are in the [`[viewer]`](configuration.md#viewer) section. The ones you are 
 [viewer]
 host = "0.0.0.0"            # reachable from your network
 timezone = "Europe/Berlin"  # default: the time zone of the export
-basic_auth_user = "me"      # with the password in VKBACKUP_VIEWER_PASSWORD
 ```
 
-Without a login, the viewer answers only to IP addresses, names without a dot such as `nas`, and
+The viewer answers only to IP addresses, names without a dot such as `nas`, and
 `localhost`, so that other websites cannot read your messages through your browser. If you open it
 under another name, add that name to `allowed_hosts`.
-
-The login is sent without encryption unless a proxy adds HTTPS. It keeps out other people in your
-network, and is not enough for the internet. After ten different wrong logins, an address has to wait
-for a minute, also with the right one. Behind a reverse proxy, all visitors share its address.
 
 If you do not want message texts in the catalog, set `export.index_text = false` and run
 `vkbackup index`. The viewer then shows media without texts, and search finds nothing.
@@ -113,4 +108,4 @@ update, upload it again and restart the container.
   scripts that are not part of the viewer. HTML, SVG and similar files are only offered as downloads.
 - Requests are not logged, because they contain search texts and chat ids.
 
-`/healthz` replies without a login, for monitoring.
+`/healthz` replies under every host name, for monitoring.

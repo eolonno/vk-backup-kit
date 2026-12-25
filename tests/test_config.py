@@ -82,11 +82,11 @@ INVALID = [
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize("value", [12345, ["12345"]])
-def test_errors_do_not_show_a_password(tmp_path, value):
-    with pytest.raises(ConfigError, match="basic_auth_password: expected a string") as error:
-        build(tmp_path, viewer={"basic_auth_password": value})
-    assert "12345" not in str(error.value)
+@pytest.mark.parametrize("key", ["basic_auth_user", "basic_auth_password"])
+def test_the_removed_login_is_explained(tmp_path, key):
+    with pytest.raises(ConfigError, match=f"viewer.{key}: the login was removed") as error:
+        build(tmp_path, viewer={key: "hunter2"})
+    assert "hunter2" not in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -215,13 +215,11 @@ def test_viewer_settings_from_the_environment(tmp_path):
         "VKBACKUP_VIEWER_PORT": "9000",
         "VKBACKUP_VIEWER_CACHE_DIR": "/cache",
         "VKBACKUP_VIEWER_PREFER_ENRICHED": "false",
-        "VKBACKUP_VIEWER_PASSWORD": "12345",
     }
     cfg = build(tmp_path, env)
     assert cfg.storage.options == {"remote": "cloud:VK"}
     assert cfg.viewer.port == 9000 and cfg.viewer.cache_dir == Path("/cache")
-    assert not cfg.viewer.prefer_enriched and cfg.viewer.basic_auth_password == "12345"
-    assert "12345" not in repr(cfg)
+    assert not cfg.viewer.prefer_enriched
     with_file = {"storage": {"options": {"path": "backup"}}}
     env = {"VKBACKUP_STORAGE_BACKEND": "rclone", "VKBACKUP_RCLONE_REMOTE": "cloud:VK"}
     assert build_config(with_file, tmp_path, env).storage.options == {"remote": "cloud:VK"}

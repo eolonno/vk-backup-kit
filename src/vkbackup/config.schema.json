@@ -655,7 +655,7 @@
           ]
         },
         "allowed_hosts": {
-          "description": "Names under which you open the viewer. IP addresses, names without a dot and localhost always work, and with a login every name does.",
+          "description": "Names under which you open the viewer. IP addresses, names without a dot and localhost always work.",
           "type": "array",
           "default": [],
           "items": {
@@ -667,14 +667,6 @@
               "vk.example.org"
             ]
           ]
-        },
-        "basic_auth_user": {
-          "description": "Ask for this user name; needs a password as well.",
-          "type": "string"
-        },
-        "basic_auth_password": {
-          "description": "Better set through VKBACKUP_VIEWER_PASSWORD.",
-          "type": "string"
         }
       }
     },
