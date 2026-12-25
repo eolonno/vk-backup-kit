@@ -370,3 +370,42 @@ def test_pages_are_read_in_the_order_of_their_numbers(tmp_path):
     with open_export(path) as source:
         pages = [(peer, page) for peer, page, _name in VkExport(source, TZ).pages]
     assert pages == [(-5, 0), (2002, 0), (2002, 50), (2002, 100)]
+
+
+def test_text_before_the_header_is_not_part_of_a_message():
+    node = export_module.lhtml.fragment_fromstring("<div>before<div>header</div>after</div>")
+    assert export_module.message_text(node) == "after"
+    assert export_module.body_text(node) == "before\nheader\nafter"
+
+
+@pytest.mark.parametrize("description", ["File", "Audio file", "Photo", "Link"])
+def test_a_broken_link_does_not_block_the_archive(tmp_path, description):
+    message = fx.Msg(1, "7:00:00 am on 4 Apr 2022", attachments=[(description, "http://[x")])
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [message])})
+    with open_export(path) as source:
+        export = VkExport(source, TZ)
+        ((found,),) = (m.attachments for m in export.messages(export.pages[0][2]))
+    assert (found.type, found.url, found.url_kind) == (description, "http://[x", "external")
+
+
+def damage_directory(path, offset: int, value: bytes) -> None:
+    """Changes the first entry in the list of files at the end of a ZIP file."""
+    data = bytearray(path.read_bytes())
+    start = data.index(b"PK\x01\x02") + offset
+    data[start : start + len(value)] = value
+    path.write_bytes(data)
+
+
+def test_an_unknown_zip_version_is_a_bad_export(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    damage_directory(path, 6, b"\xff\x00")  # the version that is needed to unpack it
+    with pytest.raises(BadExportError, match="cannot open export"):
+        open_export(path)
+
+
+def test_a_broken_file_name_is_a_bad_export(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    damage_directory(path, 8, b"\x00\x08")  # the names are UTF-8
+    damage_directory(path, 46, b"\xff\xfe")  # and this one is not
+    with pytest.raises(BadExportError, match="cannot open export"):
+        open_export(path)

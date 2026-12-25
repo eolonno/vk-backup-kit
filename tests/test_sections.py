@@ -1,0 +1,177 @@
+"""The pages of an archive next to the chats. All people and texts are invented."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import timedelta, timezone
+
+import pytest
+
+from tests import fake_export as fx
+from vkbackup.export import VkExport, open_export
+from vkbackup.sections import Entry, Sections, place
+
+TZ = timezone(timedelta(hours=3))
+AT = "2022-04-04T07:05:00+03:00"
+VK = "https://vk.ru/"
+PHOTO = "https://sun9-1.userapi.com/a.jpg?size=1&sign=x"
+
+
+@pytest.fixture
+def sections(tmp_path) -> Iterator[Sections]:
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(fx.add_sections(path)) as source:
+        yield Sections(VkExport(source, TZ))
+
+
+@pytest.mark.parametrize(
+    ("name", "entries"),
+    [
+        ("profile/name-changes.html", [Entry("names", text="Olga Old to Olga Owner", ts_iso=AT)]),
+        ("profile/friends0.html",
+         [Entry("friends", person_id=2002, title="Alice Example", url=f"{VK}id2002", ts_iso=AT)]),
+        ("profile/friends-requests0.html",
+         [Entry("requests", person_id=3003, title="Bob Example", url=f"{VK}id3003")]),
+        ("profile/friends-idols0.html",
+         [Entry("idols", person_id=4004, title="Star Example", url=f"{VK}id4004")]),
+        ("profile/subscriptions0.html",
+         [Entry("subscriptions", person_id=-55, title="Cats", url=f"{VK}public55"),
+          Entry("subscriptions", person_id=-56, title="Dogs", url=f"{VK}club56", extra="Closed"),
+          Entry("subscriptions", title="Named page", url=f"{VK}some_name")]),
+        ("profile/gifts.html",
+         [Entry("gifts", person_id=2002, title="Alice Example", text="Happy day!\n- Alice",
+                picture=f"{VK}images/gift/7/256.png", ts_iso=AT),
+          Entry("gifts", person_id=-56, title="Dogs",
+                picture=f"{VK}images/gift/8/256.png", ts_iso=AT)]),
+        ("profile/stories.html", [Entry("stories", url=f"{VK}story1001_1", ts_iso=AT)]),
+        ("profile/documents.html",
+         [Entry("documents", title="plan.pdf", url=f"{VK}doc1001_2", ts_iso=AT)]),
+        ("comments/comments.html",
+         [Entry("comments", text="Nice", url=f"{VK}wall-55_1?reply=2", ts_iso=AT),
+          Entry("comments", url=f"{VK}wall-55_1?reply=3", ts_iso=AT,
+                attachments=(("Photo", f"{VK}photo5_6"),))]),
+        ("comments/comments100.html",
+         [Entry("comments", text="Old one", url=f"{VK}wall2002_1?reply=4", ts_iso=AT)]),
+        ("likes/photo/likes0.html", [Entry("likes", group="photo", url=f"{VK}photo-55_9")]),
+        ("likes/wall/likes0.html", [Entry("likes", group="wall", url=f"{VK}wall-55_9")]),
+        ("photos/photo-albums/-6.html",
+         [Entry("photos", group="Profile photos", text="At the sea", url=f"{VK}photo1001_5",
+                picture=PHOTO, ts_iso=AT)]),
+        ("photos/photo-comments/5/comments0.html",
+         [Entry("photo_comments", group="5", person_id=2002, title="Alice Example", text="Wow!",
+                ts_iso=AT)]),
+        ("video/video-albums/-2.html",
+         [Entry("videos", group="Uploaded", title="My film", url=f"{VK}video1001_3",
+                extra="1:05 | 9 views", ts_iso=AT)]),
+        ("audio/audio-albums/7/audios0.html",
+         [Entry("music", group="Mine", title="Band — Song", extra="3:21")]),
+        ("bookmarks/post/bookmarks0.html", [Entry("bookmarks", group="post", url=f"{VK}wall-55_8")]),
+        ("bookmarks/product/bookmarks0.html", []),
+        ("apps/installed-apps.html",
+         [Entry("apps", title="Chess", url=f"{VK}app77",
+                extra="Install date: unknown\nAccess to friends")]),
+        ("wall/wall0.html",
+         [Entry("wall", text="Hello\nwall", url=f"{VK}wall1001_1", ts_iso=AT,
+                attachments=(("Photo", f"{VK}photo5_6"),))]),
+    ],
+)  # fmt: skip
+def test_reads_a_section(sections, name, entries):
+    assert sections.entries(name) == entries
+
+
+def test_the_profile_has_no_contact_data(sections):
+    assert sections.entries("profile/page-info.html") == [
+        Entry("profile", title="Photo", picture=PHOTO),
+        Entry("profile", title="Full name", text="Olga Owner"),
+        Entry("profile", title="School", text="Minsk, School № 9"),
+    ]
+
+
+@pytest.mark.parametrize("label", ["Телефон", "Мобильный", "Доп. телефон", "Эл. почта", "E-mail"])
+def test_contact_data_is_also_known_in_russian(tmp_path, label):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    page = {"profile/page-info.html": [fx.item(fx.small(label), "<div>SECRET</div>")]}
+    with open_export(fx.add_sections(path, page)) as source:
+        assert Sections(VkExport(source, TZ)).entries("profile/page-info.html") == []
+
+
+def test_every_file_of_an_archive_has_a_place(sections):
+    states = {name: place(name).state for name in sections.export.source.names()}
+    assert "unknown" not in states.values()
+    secret = {n for n, entries in fx.SECTIONS.items() if "SECRET" in "".join(entries)}
+    assert {n for n in secret if states[n] != "skipped"} == {"profile/page-info.html"}
+
+
+@pytest.mark.parametrize(
+    "name", ["profile/new-thing.html", "clips/clips0.html", "likes/photo/other.html", "x.html", ""]
+)
+def test_a_file_that_nobody_knows_is_not_hidden(name):
+    assert place(name).state == "unknown"
+
+
+def test_nothing_that_is_left_out_can_be_read(sections):
+    for name in sections.export.source.names():
+        if place(name).state != "section":
+            with pytest.raises(ValueError, match="not a section"):
+                sections.entries(name)
+        else:
+            assert "SECRET" not in repr(sections.entries(name))
+
+
+def test_an_album_without_a_title_keeps_its_number(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    name = "photos/photo-albums/-6.html"
+    with open_export(fx.add_sections(path, {name: fx.SECTIONS[name]})) as source:
+        (entry,) = Sections(VkExport(source, TZ)).entries(name)
+    assert entry.group == "-6"
+
+
+def test_a_person_with_an_impossible_number_keeps_the_name(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    url = f"{VK}id{'9' * 30}"
+    page = {"profile/friends0.html": [fx.item(fx.main(fx.link(url, "Alice")), fx.small("soon"))]}
+    with open_export(fx.add_sections(path, page)) as source:
+        found = Sections(VkExport(source, TZ)).entries("profile/friends0.html")
+    assert found == [Entry("friends", title="Alice", url=url)]
+
+
+def read(tmp_path, name: str, *entries: str) -> list[Entry]:
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    with open_export(fx.add_sections(path, {name: list(entries)})) as source:
+        return Sections(VkExport(source, TZ)).entries(name)
+
+
+def test_a_name_that_looks_like_a_date_is_not_the_date(tmp_path):
+    name = "1 Jan 2001 at 1:00 am"
+    sender = fx.link(f"{VK}id2002", name) + " 4 Apr 2022 at 7:05 am"
+    (gift,) = read(tmp_path, "profile/gifts.html", fx.item(fx.main(), fx.main(), fx.small(sender)))
+    assert (gift.title, gift.ts_iso) == (name, AT)
+
+
+def test_a_gift_without_a_sender_keeps_its_date(tmp_path):
+    entry = fx.item(fx.main(), fx.main("Hi"), fx.small("4 Apr 2022 at 7:05 am"))
+    assert read(tmp_path, "profile/gifts.html", entry) == [Entry("gifts", text="Hi", ts_iso=AT)]
+
+
+def test_a_comment_without_a_text_part(tmp_path):
+    entry = fx.item(fx.main(fx.link(f"{VK}wall-55_1", "address")))
+    found = read(tmp_path, "comments/comments.html", entry)
+    assert found == [Entry("comments", url=f"{VK}wall-55_1")]
+
+
+@pytest.mark.parametrize("name", [n for n in fx.SECTIONS if place(n).state == "section"])
+@pytest.mark.parametrize("parts", [(), (fx.main(),), (fx.small(),), (fx.main("a"), fx.small("b"))])
+def test_an_incomplete_entry_does_not_end_the_import(tmp_path, name, parts):
+    (entry,) = read(tmp_path, name, fx.item(*parts))
+    assert entry.section == place(name).section and entry.ts_iso is None
+
+
+def test_an_album_with_an_empty_title_keeps_its_number(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    name, albums = "photos/photo-albums/-6.html", "photos/photo-albums.html"
+    pages = {
+        name: fx.SECTIONS[name],
+        albums: [fx.item(fx.main(fx.link("photo-albums/-6.html", " "))), fx.item(fx.main("x"))],
+    }
+    with open_export(fx.add_sections(path, pages)) as source:
+        assert Sections(VkExport(source, TZ)).entries(name)[0].group == "-6"
