@@ -141,7 +141,10 @@ def _index_sections(
                 count = len(export.items(name))
                 state = "unknown" if count else "empty"
             elif where.state == "index" and name.endswith(".html"):
-                export.items(name)  # only to see whether it can be read
+                try:
+                    export.items(name)  # only to see whether it can be read
+                except PermissionError:  # nothing in it is needed
+                    state = "damaged"
         except BadExportError:
             state = "damaged"
             damaged.add(where.section)
