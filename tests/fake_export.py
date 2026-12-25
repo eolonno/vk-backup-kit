@@ -13,6 +13,7 @@ ALICE = 2002
 TEAM = 2_000_000_001
 TIME_CURRENT = 1_700_000_000  # 2023-11-14 22:13:20 UTC
 ZIP_TIME = (2023, 11, 15, 1, 13, 20)  # three hours ahead
+META = ""  # more HTML for the head of each page, before the real page data
 
 
 @dataclass
@@ -51,7 +52,7 @@ def page(messages: list[Msg]) -> bytes:
         json.dumps({"user_id": OWNER, "time_current": TIME_CURRENT}).encode()
     )
     html = (
-        '<!DOCTYPE html><html><head><meta charset="windows-1251">'
+        f'<!DOCTYPE html><html><head><meta charset="windows-1251">{META}'
         f'<meta name="jd" content="{meta.decode().rstrip("=")}"></head><body>'
         f"{''.join(m.html() for m in messages)}</body></html>"
     )

@@ -14,7 +14,7 @@ from typing import Any
 
 from vkbackup.config import ScopeConfig
 from vkbackup.errors import VkBackupError
-from vkbackup.export import Message
+from vkbackup.export import Message, whole_number
 from vkbackup.models import AttachmentRef, Occurrence, Status, StoredFile
 from vkbackup.util import now_iso
 
@@ -171,7 +171,7 @@ def _statements(script: str) -> Iterator[str]:
 def _order_key(message: Message) -> tuple[int, int]:
     """(Unix time or 0, numeric message id): the order of messages within a chat."""
     ts = int(datetime.fromisoformat(message.ts_iso).timestamp()) if message.ts_iso else 0
-    return ts, int(message.msg_id) if message.msg_id.isdecimal() else 0
+    return ts, max(0, whole_number(message.msg_id) or 0)
 
 
 def is_damage(exc: sqlite3.Error) -> bool:
