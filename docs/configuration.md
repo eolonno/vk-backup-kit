@@ -248,6 +248,7 @@ and `publish.upload` is on. It needs `publish.path`. By itself it never makes a 
 | `socket` | none | Unix socket where other programs can start and stop jobs, see below |
 | `poll_s` | `5.0` | Seconds between two looks at the folder, from 1 to 86400 |
 | `settle_s` | `30.0` | An archive must be unchanged for this long before it is imported |
+| `max_upload_mb` | `10000` | Largest archive that can be uploaded through the socket |
 
 You can run other commands next to it. The worker waits until they are finished. It uses changes in the
 config file without a restart, except for `state.dir`, `worker.socket` and `[logging]`.
@@ -263,7 +264,12 @@ curl --unix-socket worker.sock http://worker/runs
 curl --unix-socket worker.sock http://worker/plan --json '{"action": "fetch", "kinds": ["photo"]}'
 curl --unix-socket worker.sock http://worker/jobs --json '{"action": "fetch", "kinds": ["photo"]}'
 curl --unix-socket worker.sock http://worker/stop -X POST
+curl --unix-socket worker.sock http://worker/upload -T Archive.zip -X POST -H 'Content-Type: application/zip'
 ```
+
+`/upload` puts an archive into `import_dir` under a new name, and it is imported like any other. One
+upload is possible at a time. Status 409 has one of these errors: `busy`, `not_zip`, `no_space` or
+`not_writable`. An upload that is cut off, or gets no data for a minute, leaves nothing behind.
 
 `/stop` ends the running job. With `{"id": 1}`, the number from `/status`, it ends only that job and
 otherwise answers `no_job`.
@@ -320,6 +326,7 @@ They take precedence over the file.
 | `VKBACKUP_IMPORT_DIR` | `worker.import_dir` |
 | `VKBACKUP_STATUS_FILE` | `worker.status_file` |
 | `VKBACKUP_WORKER_SOCKET` | `worker.socket` |
+| `VKBACKUP_WORKER_MAX_UPLOAD_MB` | `worker.max_upload_mb` |
 | `VKBACKUP_VIEWER_HOST`, `VKBACKUP_VIEWER_PORT` | `viewer.host`, `viewer.port` |
 | `VKBACKUP_VIEWER_CACHE_DIR` | `viewer.cache_dir` |
 | `VKBACKUP_VIEWER_THUMB_CACHE_MB` | `viewer.thumb_cache_mb` |

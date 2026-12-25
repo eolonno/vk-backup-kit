@@ -63,7 +63,10 @@ test "$(stat -c "%u %a" "$work/backup/catalog/catalog.sqlite")" = "$PUID 600"
 wait_for "docker compose ps worker" "(healthy)"
 
 echo "== the site can change nothing and does not see the state"
-docker compose exec -T web sh -c '! touch /published/x && ! touch /backup/x && ! ls /data/catalog.sqlite' 2>/dev/null
+docker compose exec -T web sh -c '! touch /published/x && ! touch /backup/x && ! ls /data/catalog.sqlite && ! ls /import' 2>/dev/null
+
+echo "== the worker can write uploads into the import folder"
+docker compose exec -T worker sh -c 'touch /import/.probe && rm /import/.probe'
 
 echo "== another user can take over"
 PUID=1234 docker compose up -d web worker

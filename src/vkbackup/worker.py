@@ -40,6 +40,7 @@ from vkbackup.progress import progress_path
 from vkbackup.publish import IMPORT_RUNNING, is_uploaded
 from vkbackup.report import estimate
 from vkbackup.storage import RcloneBackend, create_backends
+from vkbackup.upload import Body, Uploads
 from vkbackup.util import StopFlag, now_iso, write_json_atomic
 
 log = logging.getLogger("vkbackup.worker")
@@ -139,6 +140,7 @@ class Worker:
             self._job_number = max(self._job_number, last)
         self._job_begun = False
         self._planning = threading.Lock()
+        self._uploads = Uploads()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
         self._imports = 0
         #: Archives that were there when the user stopped an import, by name, and since when.
@@ -170,6 +172,7 @@ class Worker:
 
     def run(self) -> None:
         with self._control():
+            self._uploads.clean(self.import_dir)
             log_event(log, "worker_started", "worker started; waiting for archives")
             while not self.stop.is_set():
                 try:
@@ -313,6 +316,15 @@ class Worker:
                 self._stop_job.set()
             else:
                 self._end_job("stopped")
+
+    def upload_limit(self) -> int:
+        return self.cfg.worker.max_upload_mb * 1_000_000
+
+    def upload(self, body: Body) -> None:
+        """Put an archive into the import folder. It is imported like any other."""
+        size = body.left
+        self._uploads.receive(self.import_dir, body)
+        log_event(log, "archive_uploaded", "an archive was uploaded", bytes=size)
 
     def _begin_job(self) -> dict[str, Any] | None:
         with self._lock:
