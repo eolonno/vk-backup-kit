@@ -50,6 +50,7 @@ All notable changes are listed here. The format follows
   refused, instead of filling the memory.
 - Damaged numbers and page data in an archive no longer end an import with a traceback, which made the
   worker try the same archive again and again.
+- One invalid link, or a damaged list of files in the ZIP, no longer does the same.
 
 ## [0.1.0] - 2026-12-23
 

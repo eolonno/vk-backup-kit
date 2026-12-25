@@ -1,0 +1,273 @@
+"""The pages of an export next to the chats: profile, friends, gifts, comments, likes and so on."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from vkbackup.export import VkExport, body_text, line_text, parse_timestamp, person_id
+
+State = Literal["section", "chats", "index", "skipped", "unknown"]
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """One line of a section. The parts that a section does not have are empty."""
+
+    section: str
+    group: str = ""  # an album, or the kind of a like or bookmark
+    person_id: int | None = None  # negative for a community
+    title: str = ""
+    text: str = ""
+    url: str = ""
+    picture: str = ""
+    ts_iso: str | None = None
+    extra: str = ""
+    attachments: tuple[tuple[str, str], ...] = ()  # description and link
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    state: State
+    section: str = ""
+    group: str = ""
+
+
+#: A named group ``group`` says what the entries of one file have in common.
+_SECTIONS = {
+    "profile": r"profile/page-info\.html",
+    "names": r"profile/name-changes\.html",
+    "friends": r"profile/friends\d+\.html",
+    "requests": r"profile/friends-requests\d+\.html",
+    "idols": r"profile/friends-idols\d+\.html",
+    "subscriptions": r"profile/subscriptions\d+\.html",
+    "gifts": r"profile/gifts\.html",
+    "stories": r"profile/stories\.html",
+    "documents": r"profile/documents\.html",
+    "comments": r"comments/comments\d*\.html",
+    "likes": r"likes/(?P<group>\w+)/likes\d+\.html",
+    "photos": r"photos/photo-albums/(?P<group>-?\w+)\.html",
+    "photo_comments": r"photos/photo-comments/(?P<group>-?\w+)/comments\d+\.html",
+    "videos": r"video/video-albums/(?P<group>-?\w+)\.html",
+    "music": r"audio/audio-albums/(?P<group>-?\w+)/audios\d+\.html",
+    "bookmarks": r"bookmarks/(?P<group>\w+)/bookmarks\d+\.html",
+    "apps": r"apps/installed-apps\.html",
+    "wall": r"wall/wall\d+\.html",
+}
+#: These only lead to other pages.
+_INDEX = (
+    r"index\.html|style\.css|messages/index-messages\.html|likes/likes\.html"
+    r"|bookmarks/bookmarks\.html|photos/photo-albums\.html|video/video-albums\.html"
+    r"|audio/audio-albums\.html"
+)
+#: Left out on purpose: contact data, money, and what VK keeps for itself.
+_SKIPPED = (
+    r"(?:payments|sessions|verification|ads)/.*|other/(?:bans|support|external-contacts)\.html"
+    r"|other/external-contacts/.*|profile/(?:phone-changes|email-changes|blacklist)\.html"
+)
+#: The same in the profile, in the languages that the parser knows.
+_CONTACT_RE = re.compile(
+    r"phone|mobile|e-?mail|device|телефон|мобильн|почт|устройств", re.IGNORECASE
+)
+_ALBUM_RE = re.compile(r"^(?:photo|video|audio)-albums/(-?\w+)(?:/audios\d+)?\.html$")
+_ALBUM_LISTS = {
+    "photos": "photos/photo-albums.html",
+    "videos": "video/video-albums.html",
+    "music": "audio/audio-albums.html",
+}
+
+
+def place(name: str) -> Place:
+    """Where a file of the export belongs. No file is left out without a word."""
+    for section, pattern in _SECTIONS.items():
+        if match := re.fullmatch(pattern, name):
+            return Place("section", section, match.groupdict().get("group") or "")
+    if re.fullmatch(r"messages/-?\d+/messages\d+\.html", name):
+        return Place("chats")
+    if re.fullmatch(_INDEX, name):
+        return Place("index")
+    return Place("skipped" if re.fullmatch(_SKIPPED, name) else "unknown")
+
+
+class _Item:
+    """One entry of a page: up to four main parts, and small ones below."""
+
+    def __init__(self, node: Any) -> None:
+        self.node = node
+        self.mains = node.xpath('./div[@class="item__main"]')
+        self.smalls = node.xpath('./div[@class="item__tertiary"]')
+
+    def main(self, number: int) -> str:
+        return body_text(self.mains[number]) if number < len(self.mains) else ""
+
+    def link(self, number: int = 0) -> Any:
+        """The first link in a main part."""
+        if not -len(self.mains) <= number < len(self.mains):
+            return None
+        return self.mains[number].find(".//a[@href]")
+
+    def notes(self) -> str:
+        return "\n".join(text for part in self.smalls if (text := line_text(part)))
+
+    def picture(self) -> str:
+        image = self.node.find(".//img[@src]")
+        return "" if image is None else image.get("src").strip()
+
+    def attachments(self) -> tuple[tuple[str, str], ...]:
+        found = []
+        for part in self.node.xpath('.//div[@class="attachment"]'):
+            about = part.find('.//div[@class="attachment__description"]')
+            found.append(
+                ("" if about is None else line_text(about), _url(part.find(".//a[@href]")))
+            )
+        return tuple(found)
+
+
+def _url(link: Any) -> str:
+    return "" if link is None else link.get("href").strip()
+
+
+def _person(link: Any) -> dict[str, Any]:
+    if link is None:
+        return {}
+    return {"person_id": person_id(_url(link)), "title": line_text(link)}
+
+
+class Sections:
+    """Reads the sections of an export, one page at a time."""
+
+    def __init__(self, export: VkExport) -> None:
+        self.export = export
+        self._albums: dict[str, dict[str, str]] = {}
+
+    def entries(self, name: str) -> list[Entry]:
+        where = place(name)
+        if where.state != "section":
+            raise ValueError("not a section")
+        group = where.group
+        if where.section in _ALBUM_LISTS:
+            group = self._album_titles(where.section).get(group, group)
+        read = _READERS[where.section]
+        found = []
+        for node in self.export.items(name):
+            parts = read(self, _Item(node))
+            if parts is not None:
+                found.append(Entry(where.section, group, **parts))
+        return found
+
+    def _album_titles(self, section: str) -> dict[str, str]:
+        if section not in self._albums:
+            titles = self._albums[section] = {}
+            try:
+                items = self.export.items(_ALBUM_LISTS[section])
+            except KeyError:
+                items = []
+            for item in items:
+                link = item.find(".//a[@href]")
+                match = _ALBUM_RE.match(_url(link))
+                if match and line_text(link):
+                    titles.setdefault(match[1], line_text(link))
+        return self._albums[section]
+
+    def _date(self, text: str | None) -> str | None:
+        return parse_timestamp(" ".join((text or "").split()), self.export.tz)[1]
+
+    def _below(self, item: _Item) -> str | None:
+        """The date at the end of most entries."""
+        return self._date(line_text(item.smalls[-1])) if item.smalls else None
+
+    # -- one reader per kind of page; None leaves an entry out --------------------------
+
+    def _profile(self, item: _Item) -> dict[str, Any] | None:
+        label = line_text(item.smalls[0]) if item.smalls else ""
+        if _CONTACT_RE.search(label):
+            return None
+        values = item.node.xpath("./div[not(@class)]")
+        text = body_text(values[0]) if values else ""
+        return {"title": label, "text": text, "picture": item.picture()}
+
+    def _names(self, item: _Item) -> dict[str, Any]:
+        return {"text": item.main(0), "ts_iso": self._below(item)}
+
+    def _people(self, item: _Item) -> dict[str, Any]:
+        link = item.link()
+        return {**_person(link), "url": _url(link), "ts_iso": self._below(item)}
+
+    def _subscriptions(self, item: _Item) -> dict[str, Any]:
+        link = item.link()
+        return {**_person(link), "url": _url(link), "extra": item.notes()}
+
+    def _gifts(self, item: _Item) -> dict[str, Any]:
+        sender = item.smalls[-1].find(".//a[@href]") if item.smalls else None
+        # The date is next to the name, which can be anything.
+        date = self._below(item) if sender is None else self._date(sender.tail)
+        return {
+            **_person(sender),
+            "text": item.main(1),
+            "picture": item.picture(),
+            "ts_iso": date,
+        }
+
+    def _links(self, item: _Item) -> dict[str, Any]:
+        return {"url": _url(item.link()), "ts_iso": self._below(item)}
+
+    def _documents(self, item: _Item) -> dict[str, Any]:
+        return {**self._links(item), "title": item.main(0)}
+
+    def _comments(self, item: _Item) -> dict[str, Any]:
+        return {
+            "text": item.main(0) if len(item.mains) > 1 else "",
+            "url": _url(item.link(-1)),
+            "ts_iso": self._below(item),
+            "attachments": item.attachments(),
+        }
+
+    def _photos(self, item: _Item) -> dict[str, Any]:
+        return {**self._links(item), "text": item.main(1), "picture": item.picture()}
+
+    def _photo_comments(self, item: _Item) -> dict[str, Any]:
+        author = item.link()
+        return {
+            **_person(author),
+            "text": item.main(1),
+            "ts_iso": None if author is None else self._date(author.tail),
+            "attachments": item.attachments(),
+        }
+
+    def _videos(self, item: _Item) -> dict[str, Any]:
+        return {**self._links(item), "title": item.main(1), "extra": item.main(2)}
+
+    def _music(self, item: _Item) -> dict[str, Any]:
+        def part(name: str) -> str:
+            found = item.node.xpath(f'.//*[contains(@class, "audio__{name}")]')
+            return line_text(found[0]) if found else ""
+
+        return {"title": part("title"), "extra": part("duration")}
+
+    def _apps(self, item: _Item) -> dict[str, Any]:
+        url = _url(item.node.find(".//a[@href]"))
+        return {"title": item.main(0), "url": url, "extra": item.notes()}
+
+
+_READERS: dict[str, Callable[[Sections, _Item], dict[str, Any] | None]] = {
+    "profile": Sections._profile,
+    "names": Sections._names,
+    "friends": Sections._people,
+    "requests": Sections._people,
+    "idols": Sections._people,
+    "subscriptions": Sections._subscriptions,
+    "gifts": Sections._gifts,
+    "stories": Sections._links,
+    "documents": Sections._documents,
+    "comments": Sections._comments,
+    "likes": Sections._links,
+    "photos": Sections._photos,
+    "photo_comments": Sections._photo_comments,
+    "videos": Sections._videos,
+    "music": Sections._music,
+    "bookmarks": Sections._links,
+    "apps": Sections._apps,
+    "wall": Sections._comments,
+}
