@@ -192,6 +192,8 @@ Rules:
 - After changing the template or prefix, run `vkbackup organize`. It moves and copies, but never
   deletes. If you change the prefix, the copies below the old one stay, and `metadata` creates new
   ones.
+- `organize` stops if it cannot read a folder below the prefix. If the copies have a disk of their
+  own, keep a prefix, because `lost+found` at the top of a disk is often closed.
 
 An enriched video needs free space for a temporary copy in the state folder, twice the size of the
 file if the storage is remote.

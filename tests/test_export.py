@@ -115,8 +115,12 @@ def test_unpacked_folder_works_like_the_zip(archive, tmp_path):
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads all")
-@pytest.mark.parametrize("name", ["messages", "messages/2002", "photos"])
-def test_a_folder_without_permission_is_not_left_out(archive, tmp_path, name):
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [("messages", "messages"), ("messages/2002", "messages"), ("photos", "photos"),
+     (".Trash-1000/files", ".Trash-1000"), ("2002", None), ("-2002/x", None), (".", None)],
+)  # fmt: skip
+def test_a_folder_without_permission_is_not_left_out(archive, tmp_path, name, shown):
     folder = tmp_path / "unpacked"
     zipfile.ZipFile(archive).extractall(folder)
     closed = folder / name
@@ -125,13 +129,15 @@ def test_a_folder_without_permission_is_not_left_out(archive, tmp_path, name):
     try:
         with (
             open_export(folder) as source,
-            pytest.raises(ExportError, match="a folder of the export cannot be read") as error,
+            pytest.raises(ExportError, match="of the export cannot be read") as error,
         ):
             VkExport(source, TZ)
     finally:
         closed.chmod(0o700)
     assert not isinstance(error.value, BadExportError)  # it can work the next time
     assert "2002" not in str(error.value)  # the number of a chat
+    where = f"the folder {shown!r}" if shown else "a folder"
+    assert str(error.value).startswith(f"{where} of the export cannot be read: ")
 
 
 def test_an_unpacked_folder_has_the_same_names_as_the_zip(archive, tmp_path):
