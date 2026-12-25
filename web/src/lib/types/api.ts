@@ -278,7 +278,7 @@ export interface ArchivePage {
     pages: number;
     /** How many entries of the section the newest archive no longer has. */
     old: number;
-    /** Pictures that no download has asked for yet, of all current or all old entries. */
+    /** Pictures that no download has asked for yet, of the entries in `total`. */
     pending: number;
     /** Albums, or kinds of likes and bookmarks, of all current or all old entries. */
     groups: { id: string; title: string; entries: number }[];

@@ -299,7 +299,7 @@ export const en = {
             story: 'Stories',
         } as Record<string, string>,
         kinds: 'Kinds and albums',
-        openPicture: 'Open the picture',
+        openPicture: (of: string) => (of ? `Open the picture: ${of}` : 'Open the picture'),
         pending: (n: number) =>
             `${count(n, 'picture', 'pictures')} ${n === 1 ? 'is' : 'are'} not downloaded yet`,
         all: 'All',
