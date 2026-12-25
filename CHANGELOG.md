@@ -32,7 +32,8 @@ All notable changes are listed here. The format follows
 - `--chats` for `plan` and `fetch`: only the chats with these numbers. Jobs of the worker can have them
   too, and `/plan` on its socket says how large a download would be.
 - `/upload` on the socket of the worker puts an archive into the import folder, up to
-  `worker.max_upload_mb`. In `compose.yaml` the worker can now write to that folder.
+  `worker.max_upload_mb`. In `compose.yaml` the worker can now write to that folder. The Backup page
+  has a button for it.
 - Commands end cleanly on SIGTERM, and a run that was killed is no longer listed as running.
 - A limit on failed logins, in the web app and in `vkbackup serve`: after ten different wrong ones, an
   address has to wait for a minute.
