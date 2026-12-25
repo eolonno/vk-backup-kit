@@ -145,6 +145,57 @@ for (const [address, name, link] of [
     });
 }
 
+test('someone who leaves the field while a page loads is not called back', async ({ page }) => {
+    await page.route(/__data\.json/, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await route.continue().catch(() => {}); // a newer search cancelled it
+    });
+    await page.goto('/archive/likes');
+    await page.locator('main').getByRole('link', { name: 'Next' }).click();
+    const field = page.getByRole('searchbox', { name: 'Search in this section' });
+    await field.focus();
+    await page.keyboard.type('ph');
+    await page.keyboard.press('Tab');
+    await expect(field).not.toBeFocused();
+    await expect(page).toHaveURL(/page=2/);
+    await page.waitForTimeout(100);
+    expect(await field.evaluate((node) => node === document.activeElement)).toBe(false);
+    await expect(page).toHaveURL('/archive/likes?q=ph'); // the search still runs
+});
+
+test('letters typed after the page has arrived are not lost', async ({ page }) => {
+    await page.route(/__data\.json/, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await route.continue().catch(() => {}); // a newer search cancelled it
+    });
+    await page.goto('/archive/likes');
+    await page.locator('main').getByRole('link', { name: 'Next' }).click();
+    const field = page.getByRole('searchbox', { name: 'Search in this section' });
+    await field.focus(); // nothing is typed yet
+    await expect(page).toHaveURL(/page=2/);
+    await page.waitForTimeout(100);
+    await page.keyboard.type('photo1');
+    await expect(field).toHaveValue('photo1');
+    await expect(page).toHaveURL('/archive/likes?q=photo1');
+});
+
+test('the field gets the focus back only for the page that took it', async ({ page }) => {
+    await page.route(/__data\.json/, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await route.continue().catch(() => {});
+    });
+    await page.goto('/archive/likes');
+    const main = page.locator('main');
+    await main.getByRole('link', { name: 'Next' }).click();
+    const field = page.getByRole('searchbox', { name: 'Search in this section' });
+    await field.focus();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(field).toBeFocused();
+    await main.getByRole('link', { name: 'Previous' }).click();
+    await expect(page).not.toHaveURL(/page=2/);
+    await expect(page.getByTestId('list')).toBeFocused();
+});
+
 test('a search for the same text again keeps the focus', async ({ page }) => {
     let answers = 0;
     await page.route(/__data\.json/, async (route) => {

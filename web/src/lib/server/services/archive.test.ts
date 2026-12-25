@@ -52,6 +52,15 @@ describe('a damaged row costs only what is damaged', () => {
         const { entries } = await archive(rows, [], timezone).section('gifts', {});
         expect(entries.map((e) => e.date)).toEqual([null, null, null, null]);
     });
+
+    test('an old date is still a date', async () => {
+        const rows = [Date.UTC(1001, 0, 1) / 1000, Date.UTC(1905, 5, 7) / 1000].map((ts) => ({
+            section: 'gifts',
+            ts,
+        }));
+        const { entries } = await archive(rows, [], 'UTC').section('gifts', {});
+        expect(entries.map((e) => e.date).sort()).toEqual(['1001-01-01', '1905-06-07']);
+    });
 });
 
 test('nothing of a contact field but its name leaves the catalog', async () => {

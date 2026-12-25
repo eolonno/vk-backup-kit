@@ -2,7 +2,7 @@
     A list with a search and pages. The address is its state: every change goes through it.
 -->
 <script lang="ts">
-    import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+    import { afterNavigate, beforeNavigate, goto, onNavigate } from '$app/navigation';
     import { navigating } from '$app/state';
     import type { Snippet } from 'svelte';
     import { t } from '#lib/i18n/index.ts';
@@ -36,6 +36,8 @@
     let timer: ReturnType<typeof setTimeout> | undefined;
     /** Where the newest search leads while it runs. An older one that ends must not touch it. */
     let own: { href: string } | undefined;
+    /** Whether the field had the focus just before SvelteKit took it away. */
+    let held = false;
 
     const isOwn = (url: URL | undefined) => own !== undefined && url?.href === own.href;
 
@@ -66,6 +68,10 @@
         stop();
     });
 
+    onNavigate(() => {
+        held = field !== undefined && document.activeElement === field;
+    });
+
     afterNavigate(({ from, to, type }) => {
         if (isOwn(to?.url) || type === 'enter') return;
         const typing = timer !== undefined;
@@ -74,8 +80,8 @@
         const turned =
             from?.url.pathname === to?.url.pathname &&
             from?.url.searchParams.get('page') !== to?.url.searchParams.get('page');
-        // SvelteKit has just taken the focus away, and the next letters would be lost.
-        if (typing) field?.focus({ preventScroll: true });
+        // Without the focus the next letters would be lost. Someone who has left is not called back.
+        if (held) field?.focus({ preventScroll: true });
         else if (turned) box?.focus();
     });
 
