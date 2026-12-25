@@ -12,6 +12,7 @@ import zipfile
 import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -310,9 +311,12 @@ def message_text(node: Any) -> str:
 
 
 def _find(page: Any, path: str) -> Any:
-    """Search a whole page. The parser gives up if it has too many elements."""
+    """Search a whole page. The parser gives up if it has too many elements.
+
+    Texts are plain ones: the default kind knows its element, and so keeps the page in memory.
+    """
     try:
-        return page.xpath(path)
+        return page.xpath(path, smart_strings=False)
     except etree.XPathError as exc:
         raise BadExportError("the export has a page that cannot be read") from exc
 
@@ -354,7 +358,7 @@ class VkExport:
 
     def _owner_id(self) -> int:
         for _name, data in self._page_meta():
-            if "user_id" in data:
+            with suppress(KeyError, TypeError, ValueError, OverflowError):
                 return int(data["user_id"])
         raise BadExportError("cannot find the account id in the export (no usable 'jd' metadata)")
 
@@ -442,7 +446,10 @@ def infer_timezone(export: VkExport) -> str | None:
         mtime, current = export.source.mtime(name), data.get("time_current")
         if mtime is None or not isinstance(current, int | float) or mtime.year <= 1980:
             continue
-        diff = mtime - datetime.fromtimestamp(current, UTC).replace(tzinfo=None)
+        try:
+            diff = mtime - datetime.fromtimestamp(current, UTC).replace(tzinfo=None)
+        except (ValueError, OverflowError, OSError):  # damaged
+            continue
         half_hours = round(diff / timedelta(minutes=30))
         if abs(half_hours) > 28:
             continue
