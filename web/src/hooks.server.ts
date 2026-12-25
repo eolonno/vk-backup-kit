@@ -113,10 +113,13 @@ async function loginProblem(event: Parameters<Handle>[0]['event']): Promise<Resp
     const header = event.request.headers.get('Authorization');
     const result = guard.check(clientAddress(event), header, login);
     if (result === 'ok') return null;
-    if (result === 'wrong')
-        return problem(401, 'login required', event, {
-            'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"',
-        });
+    if (result === 'wrong') {
+        // The Backup page asks every few seconds. Each answer with this header would open the login
+        // window of the browser again, so the page shows a button instead.
+        const quiet = event.request.headers.has('X-No-Login-Window');
+        const ask = { 'WWW-Authenticate': 'Basic realm="vkbackup", charset="UTF-8"' };
+        return problem(401, 'login required', event, quiet ? {} : ask);
+    }
     return problem(429, 'too many failed logins; try again later', event, {
         'Retry-After': String(result.retryAfter),
     });

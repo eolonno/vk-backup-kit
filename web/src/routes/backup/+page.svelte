@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import Square from '@lucide/svelte/icons/square';
     import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
     import { toast } from 'svelte-sonner';
@@ -43,10 +43,27 @@
     /** What the worker had done when the history was loaded. */
     let runsOf = '';
 
+    /** After a 401 the page asks nothing more until the user logs in again. */
+    let loggedOut = $state(false);
+    /**
+     * Whether the login has worked here. Not before that: the browser may know the login only for
+     * other addresses, and then needs to be asked for it once.
+     */
+    let loggedIn = false;
+
     const isLogin = (code: number) => code === 401 || code === 429;
 
-    function ask(path: string): Promise<Response> {
-        return fetch(`/api/v1/backup${path}`, { signal: AbortSignal.timeout(12_000) });
+    async function ask(path: string, init: RequestInit = {}): Promise<Response> {
+        const headers = new Headers(init.headers);
+        if (loggedIn) headers.set('X-No-Login-Window', '1');
+        const signal = AbortSignal.timeout(12_000);
+        const response = await fetch(`/api/v1/backup${path}`, { ...init, headers, signal });
+        if (response.ok) loggedIn = true;
+        if (response.status === 401) {
+            loggedOut = true;
+            [status, trouble] = [null, 'login'];
+        }
+        return response;
     }
 
     async function look(): Promise<[BackupStatus | null, Trouble | null]> {
@@ -61,15 +78,23 @@
         }
     }
 
+    function focusCard() {
+        card?.focus({ preventScroll: true });
+    }
+
     async function refresh() {
         const mine = ++asked;
         const [next, problem] = await look();
-        if (mine < shown) return; // a newer answer is already there
+        // A newer answer is already there, or the login was refused meanwhile.
+        if (mine < shown || (loggedOut && next)) return;
         shown = mine;
+        const focused = card?.contains(document.activeElement);
         [status, trouble] = [next, problem];
-        if (!next) return;
         // A restarted worker counts its jobs from 1 again.
-        if (next.job?.id !== stopping) stopping = null;
+        if (next?.job?.id !== stopping) stopping = null;
+        await tick();
+        if (focused && !card?.contains(document.activeElement)) focusCard(); // its button is gone
+        if (!next) return;
         const now = `${next.state} ${next.lastJob?.id} ${next.lastJob?.finishedAt}`;
         if (now === runsOf) return;
         try {
@@ -87,7 +112,7 @@
         let timer: ReturnType<typeof setTimeout>;
         let left = false;
         async function poll() {
-            if (!document.hidden) await refresh();
+            if (!document.hidden && !loggedOut) await refresh();
             if (!left) timer = setTimeout(poll, POLL_MS);
         }
         void poll();
@@ -107,20 +132,22 @@
     /** Never repeats a request: without a clear answer, the job may have started. */
     async function send(path: 'jobs' | 'stop', body: object): Promise<boolean> {
         sending = true;
-        card?.focus(); // the pressed button turns off, and would lose the focus
+        focusCard(); // the pressed button turns off, and would lose the focus
         try {
-            const response = await fetch(`/api/v1/backup/${path}`, {
+            const response = await ask(`/${path}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
-                signal: AbortSignal.timeout(12_000),
             });
-            if (response.ok) return true;
+            if (response.ok) {
+                card?.scrollIntoView({ block: 'nearest' });
+                return true;
+            }
             toast.error(await reasonOf(response));
         } catch {
             toast.error(t.backup.unsure);
         } finally {
-            await refresh();
+            if (!loggedOut) await refresh();
             sending = false;
         }
         return false;
@@ -200,6 +227,7 @@
                 aria-label={t.backup.now}
                 data-testid="backup-status"
             >
+                <noscript><p class="mb-3 text-sm">{t.backup.noScript}</p></noscript>
                 <div class="flex flex-wrap items-start gap-4">
                     <div class="min-w-56 flex-1" role="status" aria-live="polite">
                         <h2
@@ -217,7 +245,11 @@
                             </p>
                         {/if}
                     </div>
-                    {#if status?.job}
+                    {#if loggedOut}
+                        <Button class="h-11 md:h-9" onclick={() => location.reload()}>
+                            {t.backup.logIn}
+                        </Button>
+                    {:else if status?.job}
                         <Button
                             variant="destructive"
                             class="h-11 md:h-9"

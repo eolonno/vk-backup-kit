@@ -337,9 +337,11 @@ export const en = {
             },
             login: {
                 title: 'The login was not accepted',
-                hint: 'Reload the page to log in again. After many wrong logins you have to wait for a minute.',
+                hint: 'Log in again to go on. After many wrong logins you have to wait for a minute.',
             },
         },
+        logIn: 'Log in again',
+        noScript: 'This page needs JavaScript.',
         soon: { title: 'Starting soon', hint: 'The worker begins the job in a moment.' },
         states: {
             starting: { title: 'The worker is starting', hint: '' },
