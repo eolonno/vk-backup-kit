@@ -23,11 +23,37 @@ let refuse: string | null = null;
 let posts: { path: string; body: unknown }[] = [];
 let plans: { files: number; seconds: number }[] = [];
 let planDelay = 0;
+/** Bytes of the archives that arrived, and whether the worker stops reading in the middle. */
+let uploads: { bytes: number; complete: boolean }[] = [];
+let standStill = false;
+/** Refuses at the first bytes, as the worker does when the disk is full. */
+let refuseEarly = false;
 let server: Server;
 
 test.beforeEach(async () => {
     [status, runs, refuse, posts, plans, planDelay] = [IDLE, [], null, [], [], 0];
+    [uploads, standStill, refuseEarly] = [[], false, false];
     server = createServer((request, response) => {
+        if (request.url === '/upload') {
+            const upload = { bytes: 0, complete: false };
+            uploads.push(upload);
+            if (refuseEarly) {
+                response.writeHead(409, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify({ error: 'no_space' }));
+                request.resume();
+                return;
+            }
+            request.on('data', (chunk: Buffer) => {
+                upload.bytes += chunk.length;
+                if (standStill) request.pause();
+            });
+            request.on('close', () => (upload.complete = request.complete));
+            request.on('end', () => {
+                response.writeHead(refuse ? 409 : 202, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify(refuse ? { error: refuse } : { ok: true }));
+            });
+            return;
+        }
         let body = '';
         request.on('data', (chunk) => (body += chunk));
         request.on('end', () => {
@@ -522,6 +548,102 @@ test('an estimate for an old choice is not shown', async ({ page }) => {
     await page.waitForTimeout(500);
     await expect(page.getByTestId('estimate')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Estimate' })).toBeEnabled();
+});
+
+const archive = (size: number, head = 'PK\x03\x04') => ({
+    name: 'Архив.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.concat([Buffer.from(head, 'latin1'), Buffer.alloc(size - head.length)]),
+});
+
+/** Whether the browser would warn before the page is closed. */
+const asksBeforeLeaving = (page: Page) =>
+    page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
+test('uploads an archive', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    const sent = page.waitForRequest('**/api/v1/backup/upload');
+    const input = page.getByLabel('Archive to upload');
+    await input.setInputFiles(archive(3_000_000));
+    // The login has worked already, so the browser must not ask for it in the middle.
+    expect((await sent).headers()['x-no-login-window']).toBe('1');
+    await expect(page.getByRole('group', { name: 'Upload an archive' })).toBeFocused();
+    await expect(input).toHaveValue(''); // or the same file could not be chosen again
+    await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+    expect(uploads).toEqual([{ bytes: 3_000_000, complete: true }]);
+    expect(posts).toEqual([]);
+    await expect(page.getByRole('progressbar', { name: 'Uploading' })).toHaveCount(0);
+});
+
+test('an upload is possible while a job runs', async ({ page }) => {
+    status = FETCHING;
+    await page.goto('/backup');
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+});
+
+test('another file is not sent at all', async ({ page }) => {
+    await page.goto('/backup');
+    const input = page.getByLabel('Archive to upload');
+    await input.setInputFiles(archive(1000, 'MZ'));
+    await expect(page.getByText('This is not a ZIP file.')).toBeVisible();
+    expect(uploads).toEqual([]);
+    await input.setInputFiles(archive(1000)); // and the next try works
+    await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+});
+
+for (const [error, text] of [
+    ['busy', 'Another upload is still running.'],
+    ['not_zip', 'This is not a ZIP file.'],
+    ['no_space', 'There is not enough space'],
+    ['not_writable', 'The worker cannot write'],
+] as const)
+    test(`says why an upload was refused: ${error}`, async ({ page }) => {
+        refuse = error;
+        await page.goto('/backup');
+        await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+        await expect(page.getByText(text)).toBeVisible();
+    });
+
+test('the reason arrives although a large file is refused at once', async ({ page }) => {
+    refuseEarly = true;
+    await page.goto('/backup');
+    const reason = page.getByText('There is not enough space');
+    for (let n = 0; n < 3; n++) {
+        await expect(reason).toHaveCount(0, { timeout: 10_000 }); // the message of the last round
+        await page.getByLabel('Archive to upload').setInputFiles(archive(10_000_000));
+        await expect(reason).toBeVisible();
+        await expect(page.getByRole('progressbar', { name: 'Uploading' })).toHaveCount(0);
+    }
+    expect(uploads).toHaveLength(3);
+});
+
+test('an upload shows its progress and can be cancelled', async ({ page }) => {
+    standStill = true;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(archive(40_000_000));
+    await expect(page.getByRole('progressbar', { name: 'Uploading' })).toBeVisible();
+    await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    expect(await asksBeforeLeaving(page)).toBe(true);
+    await page.getByRole('button', { name: 'Cancel the upload' }).click();
+    await expect(page.getByRole('progressbar', { name: 'Uploading' })).toHaveCount(0);
+    await expect(page.getByText('The upload was cancelled.')).toBeVisible();
+    expect(await asksBeforeLeaving(page)).toBe(false);
+    server.closeIdleConnections();
+    await expect.poll(() => uploads.length).toBe(1);
+    expect(uploads[0]!.complete).toBe(false);
+});
+
+test('a refused login at an upload is shown', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    await page.route('**/api/v1/backup/upload', (route) =>
+        route.fulfill({ status: 401, json: { error: 'x' } }),
+    );
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(heading(page, 'The login was not accepted')).toBeVisible();
 });
 
 const TWO_PLANS = [
