@@ -104,6 +104,50 @@ describe('the worker', () => {
         expect(seen).toEqual([]);
     });
 
+    test('gets the chosen chats, and never an empty choice', async () => {
+        answer = () => Response.json({ ok: true }, { status: 202 });
+        await worker.start({ action: 'fetch', kinds: ['photo'], chats: [5, -7] });
+        expect(seen.map(({ body }) => body)).toEqual([
+            '{"action":"fetch","kinds":["photo"],"chats":[5,-7]}',
+        ]);
+        seen = [];
+        for (const chats of [[], null, 5, ['5'], [1.5], [true], Array<number>(2001).fill(1)]) {
+            const job = { action: 'fetch', chats };
+            await expect(worker.start(job)).rejects.toMatchObject({ status: 400 });
+            await expect(worker.plan(job)).rejects.toMatchObject({ status: 400 });
+        }
+        const other = { action: 'verify', chats: [5] };
+        await expect(worker.start(other)).rejects.toMatchObject({ status: 400 });
+        expect(seen).toEqual([]);
+    });
+
+    test('estimates a download', async () => {
+        answer = () => Response.json({ files: 252, seconds: 378, later: 1 });
+        expect(await worker.plan({ action: 'retry', chats: [5] })).toEqual({
+            files: 252,
+            seconds: 378,
+        });
+        expect(seen).toEqual([
+            { method: 'POST', path: '/plan', body: '{"action":"retry","chats":[5]}' },
+        ]);
+        await expect(worker.plan({ action: 'verify' })).rejects.toMatchObject({ status: 400 });
+        answer = () => Response.json({ error: 'plan_failed' }, { status: 409 });
+        await expect(worker.plan({ action: 'fetch' })).rejects.toMatchObject({
+            status: 409,
+            message: 'plan_failed',
+        });
+    });
+
+    test('stops only the job that is meant', async () => {
+        answer = () => Response.json({ ok: true }, { status: 202 });
+        await worker.stop({ id: 1798160000 });
+        expect(seen.map(({ body }) => body)).toEqual(['{"id":1798160000}']);
+        seen = [];
+        for (const bad of [null, [], { id: '1' }, { id: 1.5 }, { job: 1 }])
+            await expect(worker.stop(bad)).rejects.toMatchObject({ status: 400 });
+        expect(seen).toEqual([]);
+    });
+
     test('says why a job is not possible now', async () => {
         answer = () => Response.json({ error: 'busy' }, { status: 409 });
         await expect(worker.stop()).rejects.toMatchObject({ status: 409, message: 'busy' });

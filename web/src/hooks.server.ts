@@ -33,8 +33,8 @@ const HEADERS = {
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 const COMPRESSIBLE = /^(?:text\/html|application\/json|text\/plain)/;
 
-/** The only addresses that change something. They need a login. */
-const CHANGING = new Set(['/api/v1/backup/jobs', '/api/v1/backup/stop']);
+/** The only addresses that take a POST. They need a login. */
+const CHANGING = new Set(['/api/v1/backup/jobs', '/api/v1/backup/plan', '/api/v1/backup/stop']);
 
 export const handle: Handle = async ({ event, resolve }) => {
     const started = performance.now();

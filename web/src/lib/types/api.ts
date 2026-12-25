@@ -218,6 +218,12 @@ export interface BackupRun {
     result: string;
 }
 
+/** Files to request from VK, and about how long the pauses between them take. */
+export interface BackupPlan {
+    files: number;
+    seconds: number;
+}
+
 export interface BackupInfo {
     /** Whether jobs can be started here. Without a login nobody can. */
     access: 'ready' | 'no_worker' | 'no_login';
