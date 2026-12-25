@@ -251,7 +251,7 @@ def _entry_values(entry: Entry, position: int, current: bool) -> tuple[object, .
 
 def _file(url: str) -> str:
     """The path of an address. The server and the signature can be others in every archive."""
-    return url.partition("?")[0].partition("://")[2].partition("/")[2]
+    return url.partition("?")[0].partition("://")[2].partition("/")[2] or url
 
 
 def _marks(values: Sequence[object]) -> str:
@@ -518,7 +518,7 @@ class Catalog:
         groups: dict[str, list[tuple[int, Entry]]] = {}
         for position, entry in enumerate(entries):
             groups.setdefault(entry_key(entry), []).append((position, entry))
-        new, known, texts, albums, replaced = [], [], [], [], []
+        new, known, texts, albums, moved, replaced = [], [], [], [], [], []
         for key, group in groups.items():
             one = group[0][1]
             replace = section not in TEXTS or (section == "photos" and bool(one.url))
@@ -530,9 +530,11 @@ class Catalog:
                     numbers[key] += 1
                 elif refresh:
                     known.append((*values, id_))
-                    # Without a link of its own, another address can be another picture.
+                    # Without a link of its own, another file can be another picture.
                     if not entry.url and _file(entry.picture) != _file(pictures[id_]):
                         replaced.append((-id_,))
+                    elif entry.picture != pictures[id_]:
+                        moved.append((-id_,))
                 else:
                     if entry.text is not None:
                         texts.append((entry.text, id_))
@@ -547,6 +549,8 @@ class Catalog:
         update = ", ".join(special.get(name, f"{name} = ?") for name in _ENTRY_COLUMNS[3:])
         self.db.executemany(f"UPDATE entries SET {update} WHERE id = ?", known)
         self.db.executemany("DELETE FROM results WHERE att_id = ?", replaced)
+        # What failed at the old address can work at the new one.
+        self.db.executemany("DELETE FROM results WHERE att_id = ? AND sha256 IS NULL", moved)
         # What is missing comes back, also from an older archive.
         self.db.executemany("UPDATE entries SET text = ? WHERE id = ? AND text IS NULL", texts)
         self.db.executemany("UPDATE entries SET album = ? WHERE id = ? AND album = ''", albums)

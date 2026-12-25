@@ -9,7 +9,7 @@ import pytest
 
 from tests import fake_export as fx
 from tests.conftest import jpeg
-from vkbackup.catalog import Catalog
+from vkbackup.catalog import Catalog, _file
 from vkbackup.config import ScopeConfig
 from vkbackup.indexer import index_export
 from vkbackup.models import Status
@@ -141,6 +141,41 @@ def test_a_replaced_picture_does_not_keep_the_old_file(catalog, entry, picture, 
     catalog.add_entries(entry.section, [replace(entry, picture=picture)], complete=True)
     assert catalog.verified_sha_for_url(picture) == ("a" * 64 if kept else None)
     assert of_entries(catalog) == ([] if kept else [picture])
+
+
+@pytest.mark.parametrize("link", ["", "https://vk.com/photo1_2"])
+@pytest.mark.parametrize(
+    ("picture", "asked"),
+    [
+        (OLD, False),
+        (OLD.replace("sign=1", "sign=2"), True),
+        (OLD.replace("sun9-1", "sun9-2"), True),
+        (NEW, True),
+    ],
+)
+def test_a_failed_picture_gets_a_new_chance_with_a_new_address(catalog, link, picture, asked):
+    entry = Entry("photos", group="1", url=link, date_text="1 May 2020", picture=OLD)
+    catalog.add_entries("photos", [entry], complete=True)
+    (number,) = [ref.att_id for ref in catalog.queue(ScopeConfig())]
+    catalog.record(number, Status.NOT_FOUND_OR_DENIED, "r")
+    catalog.add_entries("photos", [replace(entry, picture=NEW)], complete=True, refresh=False)
+    assert of_entries(catalog) == []  # an older archive changes nothing
+    catalog.add_entries("photos", [replace(entry, picture=picture)], complete=True)
+    assert of_entries(catalog) == ([picture] if asked else [])
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ("https://a.vk.com/1/x.jpg?s=1", "https://b.vk.com/1/x.jpg?s=2", True),
+        ("https://a.vk.com/1/x.jpg", "https://a.vk.com/2/x.jpg", False),
+        ("//a.vk.com/x.jpg", "//a.vk.com/y.jpg", False),
+        ("https://a.vk.com", "https://b.vk.com", False),
+        ("", "https://a.vk.com", False),
+    ],
+)
+def test_when_two_addresses_are_the_same_file(one, other, same):
+    assert (_file(one) == _file(other)) is same
 
 
 def test_a_stored_picture_is_found_beside_a_failed_one(pages):
