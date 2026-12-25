@@ -15,9 +15,11 @@ All notable changes are listed here. The format follows
   Version 0.1.0 cannot open an upgraded catalog.
 - `index` also saves the pages next to the chats: profile, friends, gifts, comments, photos, likes,
   bookmarks, music and more. Contact data, payments, bans and support requests are left out, and
-  `status` lists pages that were not read. The viewers do not show these entries yet. Existing
+  `status` lists pages that were not read. Existing
   catalogs are upgraded; the worker reads the last archive once more, if it is still in its folder.
   Update the worker and both viewers together.
+- People in the web app: everyone in the archive with search, and a page per person with their chats,
+  gifts, comments, earlier names and since when you are friends. Names in chats lead there.
 - `open_range` for storage backends, with a default for existing plugins.
 - `compose.yaml` with the web app and the worker, and ready-made images. See
   [docs/docker.md](docs/docker.md).

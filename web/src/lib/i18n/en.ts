@@ -1,4 +1,11 @@
-import type { Category, ChatKind, MediaKind, Reason, WorkerStatus } from '#lib/types/api.ts';
+import type {
+    Category,
+    ChatKind,
+    MediaKind,
+    PeopleKind,
+    Reason,
+    WorkerStatus,
+} from '#lib/types/api.ts';
 import { count, number, roughTime } from './format.ts';
 
 const kinds: Record<ChatKind, string> = {
@@ -114,6 +121,7 @@ export const en = {
         chats: 'Chats',
         search: 'Search',
         stats: 'Statistics',
+        people: 'People',
         about: 'About this backup',
         aboutShort: 'About',
         backup: 'Backup',
@@ -213,6 +221,41 @@ export const en = {
         findPerson: 'Find a person',
         findChat: 'Find a chat',
         people: 'People',
+    },
+    people: {
+        title: 'People',
+        kind: 'Which people',
+        kinds: {
+            all: 'All',
+            friends: 'Friends',
+            requests: 'Requests',
+            communities: 'Communities',
+        } satisfies Record<PeopleKind, string>,
+        find: 'Find a person',
+        count: (n: number) => count(n, 'result', 'results'),
+        none: 'Nobody matches',
+        silent: 'No messages',
+        isFriend: 'friend',
+        pages: 'Pages',
+        pageOf: (page: number, pages: number) => `Page ${number(page)} of ${number(pages)}`,
+        person: 'Person',
+        friend: 'Friends',
+        friendSince: (date: string) => `Friends since ${date}`,
+        formerFriend: 'No longer a friend',
+        request: 'Friend request',
+        subscribed: 'You are subscribed',
+        otherNames: 'Also known as',
+        search: 'Search their messages',
+        noMessages: 'No messages in this archive.',
+        written: 'Messages from them',
+        first: 'First message',
+        last: 'Latest message',
+        chats: 'Chats',
+        gifts: 'Gifts to you',
+        giftOnly: 'Gift without a message',
+        textLeftOut: 'The text is not in the catalog',
+        comments: 'Comments on your photos',
+        notCurrent: 'No longer in the newest archive',
     },
     stats: {
         title: 'Statistics',

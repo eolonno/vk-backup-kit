@@ -10,6 +10,8 @@ import {
     OWNER,
     TEAM,
     type Fixture,
+    CLARA,
+    SHOP,
 } from '../../../tests/fixture/build.ts';
 import { createApp, type App } from './app.ts';
 import { parseConfig } from './config/index.ts';
@@ -308,6 +310,98 @@ describe('statistics', () => {
         ]);
         expect(stats).toMatchObject({ activeDays: 2, longestStreak: 2, lastDate: '2022-06-02' });
         await expect(loadFeature(app, 'chat', 'coverage', TEAM)).rejects.toThrow('no such');
+    });
+});
+
+describe('people', () => {
+    const names = async (filter: Parameters<App['people']['list']>[0]) =>
+        (await app.people.list(filter)).people.map((person) => person.name);
+
+    test('lists everyone the archive knows, the most active first', async () => {
+        const { people, total } = await app.people.list({});
+        expect(people.map((p) => [p.id, p.messages, p.friend])).toEqual([
+            [ALICE, 207, true],
+            [BORIS, 3, false],
+            [SHOP, 1, false],
+            [CLARA, 0, false],
+        ]);
+        expect(total).toBe(4);
+        expect(people[0]).toMatchObject({ name: 'Alice Example', lastDate: '2022-06-01' });
+        expect(people[3]).toMatchObject({ name: 'Clara Quiet', lastDate: null });
+    });
+
+    test('can be searched and filtered', async () => {
+        expect(await names({ text: 'примеров бор' })).toEqual(['Борис Примеров']);
+        expect(await names({ text: 'alice before' })).toEqual(['Alice Example']); // an old name
+        expect(await names({ kind: 'friends' })).toEqual(['Alice Example']);
+        expect(await names({ kind: 'communities' })).toEqual(['Sample Shop']);
+        expect(await names({ text: 'nobody' })).toEqual([]);
+    });
+
+    test('comes in pages', async () => {
+        const { people, total, pages } = await app.people.list({ page: 2, size: 3 });
+        expect([people.map((p) => p.id), total, pages]).toEqual([[CLARA], 4, 2]);
+        expect((await app.people.list({ page: 9, size: 3 })).people).toEqual([]);
+    });
+
+    test('one person has chats, dates and gifts', async () => {
+        const alice = await app.people.profile(ALICE);
+        expect(alice).toMatchObject({
+            name: 'Alice Example',
+            otherNames: ['Alice Before'],
+            messages: 207,
+            firstDate: '2020-01-01',
+            lastDate: '2022-06-01',
+            friend: { current: true, since: '2017-08-09' },
+            link: 'https://vk.com/id2002',
+        });
+        expect(alice.chats.map((c) => [c.id, c.messages])).toEqual([
+            [ALICE, 206],
+            [TEAM, 1],
+        ]);
+        expect(alice.gifts).toEqual([
+            { text: '', date: '2020-01-01', current: true },
+            { text: 'Happy <b>birthday</b>', date: '2018-01-01', current: true },
+        ]);
+    });
+
+    test('knows former friends, requests and communities', async () => {
+        expect((await app.people.profile(BORIS)).friend).toEqual({
+            current: false,
+            since: '2016-01-02',
+        });
+        expect(await app.people.profile(CLARA)).toMatchObject({
+            messages: 0,
+            firstDate: null,
+            chats: [],
+            friend: null,
+            request: true,
+        });
+        expect(await app.people.profile(SHOP)).toMatchObject({
+            subscribed: true,
+            link: 'https://vk.com/club5005',
+        });
+    });
+
+    test('a chat without a message still belongs to its person', async () => {
+        const boris = await app.people.profile(BORIS);
+        expect(boris.chats.map((c) => [c.id, c.messages])).toEqual([
+            [TEAM, 3],
+            [BORIS, 0],
+        ]);
+    });
+
+    test('participants of a chat have no times', async () => {
+        const { data } = await loadFeature(app, 'chat', undefined, TEAM);
+        for (const person of (data as ChatOverviewData).participants)
+            expect(Object.keys(person).sort()).toEqual(['id', 'messages', 'name', 'own']);
+        for (const person of await app.people.find('', TEAM))
+            expect(Object.keys(person).sort()).toEqual(['id', 'messages', 'name', 'own']);
+    });
+
+    test('someone unknown is an error', async () => {
+        await expect(app.people.profile(123456)).rejects.toThrow('no such person');
+        await expect(app.people.profile(TEAM)).rejects.toThrow('no such person');
     });
 });
 

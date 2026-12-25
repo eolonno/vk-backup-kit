@@ -4,6 +4,7 @@
     import HardDriveDownload from '@lucide/svelte/icons/hard-drive-download';
     import Info from '@lucide/svelte/icons/info';
     import Search from '@lucide/svelte/icons/search';
+    import Users from '@lucide/svelte/icons/users';
     import X from '@lucide/svelte/icons/x';
     import { Virtualizer } from 'virtua/svelte';
     import { t } from '#lib/i18n/index.ts';
@@ -18,6 +19,7 @@
     const LINKS = [
         { href: '/search', label: t.nav.search, icon: Search },
         { href: '/stats', label: t.nav.stats, icon: ChartColumn },
+        { href: '/people', label: t.nav.people, icon: Users },
         { href: '/backup', label: t.nav.backup, icon: HardDriveDownload },
         { href: '/about', label: t.nav.aboutShort, icon: Info },
     ];
@@ -61,7 +63,7 @@
             <a
                 {href}
                 aria-current={page.url.pathname.startsWith(href) ? 'page' : undefined}
-                class="flex h-12 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary lg:h-9 lg:flex-row lg:gap-1.5 lg:text-[0.8125rem]"
+                class="flex h-12 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary"
             >
                 <Icon class="size-4" />
                 {label}

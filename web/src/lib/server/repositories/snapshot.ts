@@ -11,6 +11,21 @@ export interface Sender {
     name: string;
     own: boolean;
     messages: number;
+    /** Unix times of the dated messages; 0 if there are none. */
+    firstTs: number;
+    lastTs: number;
+}
+
+/** What the archive says about a person outside of the chats, such as a friend or a gift. */
+export interface PersonEntry {
+    section: string;
+    person: number;
+    name: string;
+    /** Null if the texts were left out of the catalog. */
+    text: string | null;
+    ts: number;
+    /** Whether the newest archive still has it. */
+    current: boolean;
 }
 
 export interface MediaCount {
@@ -53,6 +68,8 @@ export interface Snapshot {
     chats: ChatFacts[];
     byId: Map<number, ChatFacts>;
     hasText: boolean;
+    /** In the order of the archive. */
+    entries: PersonEntry[];
     /** Unique stored files of the whole archive. */
     files: FileCount[];
     /** Results derived from this snapshot. */
@@ -130,9 +147,19 @@ async function build(db: Database, clock: Clock, stamp: string): Promise<Snapsho
                 sender.name = row.sender_name ?? sender.name; // people rename themselves
             } else {
                 const name = row.sender_name ?? '';
-                chat.senders.set(row.sender_id, { id: row.sender_id, name, own, messages: 1 });
+                chat.senders.set(row.sender_id, {
+                    id: row.sender_id,
+                    name,
+                    own,
+                    messages: 1,
+                    firstTs: 0,
+                    lastTs: 0,
+                });
             }
             if (!row.ts) return;
+            const dated = chat.senders.get(row.sender_id)!;
+            dated.firstTs ||= row.ts;
+            dated.lastTs = row.ts;
             chat.firstTs ||= row.ts;
             chat.lastTs = row.ts;
             const { day, hour, weekday } = clock.parts(row.ts);
@@ -198,12 +225,20 @@ async function build(db: Database, clock: Clock, stamp: string): Promise<Snapsho
             }
         },
     );
+    const entries = db
+        .query<Omit<PersonEntry, 'current'> & { current: number }, []>(
+            `SELECT section, person_id AS person, title AS name, text, ts, current FROM entries
+             WHERE person_id IS NOT NULL AND NOT hidden ORDER BY section, position, id`,
+        )
+        .all()
+        .map((row) => ({ ...row, current: row.current === 1 }));
     return {
         stamp,
         builtMs: Math.round(performance.now() - started),
         chats,
         byId,
         hasText,
+        entries,
         files: [...files.values()],
         memo: new Map(),
     };

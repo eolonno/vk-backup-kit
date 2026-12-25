@@ -51,7 +51,7 @@ export async function createApp(config: Config): Promise<App> {
         messages: new MessageRepository(catalog, clock, dimensions),
         mediaList,
         chats: new ChatService(snapshots, clock),
-        people: new PeopleService(snapshots),
+        people: new PeopleService(snapshots, clock),
         search: new SearchService(new SearchRepository(clock), catalog, clock),
         media: new MediaService(mediaList, storage, thumbs, config),
         setup: new SetupService(catalog, config.statusFile),

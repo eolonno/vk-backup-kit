@@ -13,6 +13,8 @@ export const ALICE = 2002;
 export const BORIS = 3003;
 export const TEAM = 2_000_000_001;
 export const SHOP = -5005;
+/** Asked to be a friend, and never wrote anything. */
+export const CLARA = 4004;
 
 const SCHEMA = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
@@ -380,6 +382,47 @@ export async function buildFixture(root: string): Promise<Fixture> {
             }
         }
     }
+    const entry = (
+        section: string,
+        person: number | null,
+        title: string,
+        at: string | null,
+        more: { text?: string | null; url?: string; current?: number; hidden?: number } = {},
+    ) => {
+        const iso = at && `${at}+03:00`;
+        const position = db.query('SELECT COUNT(*) AS n FROM entries').get() as { n: number };
+        insert(
+            'entries',
+            null,
+            section,
+            `${section}-${position.n}`,
+            0,
+            position.n,
+            more.current ?? 1,
+            '',
+            '',
+            person,
+            title,
+            more.text === undefined ? '' : more.text,
+            more.url ?? '',
+            '',
+            iso,
+            iso ? Date.parse(iso) / 1000 : 0,
+            at ?? '',
+            '',
+            '[]',
+            more.hidden ?? 0,
+        );
+    };
+    entry('friends', ALICE, 'Alice Example', '2017-08-09T10:00:00');
+    entry('friends', BORIS, 'Борис Примеров', '2016-01-02T10:00:00', { current: 0 });
+    entry('requests', CLARA, 'Clara Quiet', null);
+    entry('subscriptions', SHOP, 'Sample Shop', null);
+    entry('gifts', ALICE, 'Alice Before', '2018-01-01T00:30:00', { text: 'Happy <b>birthday</b>' });
+    entry('gifts', ALICE, 'Alice Example', '2020-01-01T10:00:00');
+    entry('friends', 6006, 'Hidden', null, { hidden: 1 });
+    entry('gifts', BORIS, 'Борис Примеров', '2019-01-01T10:00:00', { text: null });
+    entry('gifts', null, 'DELETED', '2015-01-01T10:00:00');
     db.run("INSERT INTO message_fts(message_fts) VALUES('rebuild')");
     db.run('PRAGMA user_version = 3');
     db.run('COMMIT');

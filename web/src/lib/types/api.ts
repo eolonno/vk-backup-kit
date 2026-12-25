@@ -168,6 +168,56 @@ export interface Participant {
     messages: number;
 }
 
+export const PEOPLE_KINDS = ['all', 'friends', 'requests', 'communities'] as const;
+export type PeopleKind = (typeof PEOPLE_KINDS)[number];
+
+/** A person or a community. */
+export interface Person {
+    /** Negative for communities. */
+    id: number;
+    name: string;
+    /** In all chats. */
+    messages: number;
+    lastDate: string | null;
+    friend: boolean;
+}
+
+export interface PeoplePage {
+    people: Person[];
+    total: number;
+    page: number;
+    pages: number;
+}
+
+/** `current`: the newest archive still has it. */
+export interface PersonNote {
+    /** Null if the texts were left out of the catalog. */
+    text: string | null;
+    date: string | null;
+    current: boolean;
+}
+
+export interface PersonProfile {
+    id: number;
+    name: string;
+    otherNames: string[];
+    messages: number;
+    firstDate: string | null;
+    lastDate: string | null;
+    /** Null if they were never in the list of friends. */
+    friend: { current: boolean; since: string | null } | null;
+    /** There is a friend request in the newest archive. */
+    request: boolean;
+    subscribed: boolean;
+    /** Page on VK. */
+    link: string;
+    /** `messages`: only those of this person. */
+    chats: { id: number; title: string; kind: ChatKind; messages: number }[];
+    /** Newest first. */
+    gifts: PersonNote[];
+    comments: PersonNote[];
+}
+
 export interface AppInfo {
     version: string;
     /** False if the export was indexed without message texts. */
