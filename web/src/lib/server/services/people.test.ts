@@ -43,8 +43,12 @@ const entry = (section: string, name: string, more: Partial<PersonEntry> = {}): 
     ...more,
 });
 
-function people(chats: ChatFacts[], entries: PersonEntry[] = []): PeopleService {
-    const snapshot = { chats, entries, memo: new Map() } as unknown as Snapshot;
+function people(
+    chats: ChatFacts[],
+    entries: PersonEntry[] = [],
+    owner: number | null = null,
+): PeopleService {
+    const snapshot = { chats, entries, owner, memo: new Map() } as unknown as Snapshot;
     const snapshots = { get: () => Promise.resolve(snapshot) } as unknown as SnapshotRepository;
     return new PeopleService(snapshots, new Clock('UTC'));
 }
@@ -62,6 +66,25 @@ describe('the owner is not one of the people', () => {
     test('known by Saved Messages without a message', async () => {
         expect(await ids(people([chat(ME, 'self', 'Saved Messages')], [gift]))).toEqual([]);
     });
+});
+
+test('the owner can be known by nothing but the catalog', async () => {
+    const own = entry('photo_comments', 'Me', { person: ME });
+    expect(await ids(people([], [own, entry('friends', 'Ann')], ME))).toEqual([ANN]);
+});
+
+test('a community chat without a word from it belongs to the community', async () => {
+    const shop = await people([chat(-5, 'community', 'Shop')]).profile(-5);
+    expect([shop.name, shop.chats.length]).toEqual(['Shop', 1]);
+});
+
+test('who you follow counts as subscribed', async () => {
+    expect((await people([], [entry('idols', 'Ann')]).profile(ANN)).subscribed).toBe(true);
+});
+
+test('a page behind the last one is the last one', async () => {
+    const list = await people([], [entry('friends', 'Ann')]).list({ page: 9 });
+    expect([list.page, list.pages, list.people.length]).toEqual([1, 1, 1]);
 });
 
 test('senders without an id are nobody in particular', async () => {
@@ -92,6 +115,19 @@ describe('names', () => {
         );
         const ann = await service.profile(ANN);
         expect([ann.name, ...ann.otherNames]).toEqual(['Ann New', 'Ann Old', 'Ann Gift']);
+    });
+
+    test('a chat without a title does not hide a name', async () => {
+        for (const title of [`chat ${ANN}`, `#${ANN}`]) {
+            const service = people([chat(ANN, 'dm', title)], [entry('gifts', 'Ann Gift')]);
+            const { name, otherNames } = await service.profile(ANN);
+            expect([name, ...otherNames]).toEqual(['Ann Gift']);
+        }
+    });
+
+    test('come from the chat if the sender has none', async () => {
+        const service = people([chat(ANN, 'dm', 'Ann', sender(ANN, ''))]);
+        expect((await service.profile(ANN)).name).toBe('Ann');
     });
 
     test('are the number if nothing else is known', async () => {

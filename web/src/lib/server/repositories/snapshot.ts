@@ -68,6 +68,8 @@ export interface Snapshot {
     chats: ChatFacts[];
     byId: Map<number, ChatFacts>;
     hasText: boolean;
+    /** VK id of the owner of the archive, if the catalog has it. */
+    owner: number | null;
     /** In the order of the archive. */
     entries: PersonEntry[];
     /** Unique stored files of the whole archive. */
@@ -225,6 +227,9 @@ async function build(db: Database, clock: Clock, stamp: string): Promise<Snapsho
             }
         },
     );
+    const owner = db
+        .query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'owner_id'")
+        .get();
     const entries = db
         .query<Omit<PersonEntry, 'current'> & { current: number }, []>(
             `SELECT section, person_id AS person, title AS name, text, ts, current FROM entries
@@ -238,6 +243,7 @@ async function build(db: Database, clock: Clock, stamp: string): Promise<Snapsho
         chats,
         byId,
         hasText,
+        owner: Number(owner?.value) || null,
         entries,
         files: [...files.values()],
         memo: new Map(),

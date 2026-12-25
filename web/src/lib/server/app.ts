@@ -5,6 +5,7 @@ import { MediaRepository } from './repositories/media.ts';
 import { MessageRepository } from './repositories/messages.ts';
 import { SearchRepository } from './repositories/search.ts';
 import { SnapshotRepository } from './repositories/snapshot.ts';
+import { ArchiveService } from './services/archive.ts';
 import { ChatService } from './services/chats.ts';
 import { MediaService } from './services/media.ts';
 import { PeopleService } from './services/people.ts';
@@ -26,6 +27,7 @@ export interface App {
     mediaList: MediaRepository;
     chats: ChatService;
     people: PeopleService;
+    archive: ArchiveService;
     search: SearchService;
     media: MediaService;
     setup: SetupService;
@@ -42,6 +44,7 @@ export async function createApp(config: Config): Promise<App> {
     const dimensions = (sha256: string) => thumbs.dimensions(sha256);
     const snapshots = new SnapshotRepository(catalog, clock);
     const mediaList = new MediaRepository(catalog, clock, dimensions);
+    const people = new PeopleService(snapshots, clock);
     return {
         config,
         clock,
@@ -51,7 +54,8 @@ export async function createApp(config: Config): Promise<App> {
         messages: new MessageRepository(catalog, clock, dimensions),
         mediaList,
         chats: new ChatService(snapshots, clock),
-        people: new PeopleService(snapshots, clock),
+        people,
+        archive: new ArchiveService(catalog, snapshots, people, clock),
         search: new SearchService(new SearchRepository(clock), catalog, clock),
         media: new MediaService(mediaList, storage, thumbs, config),
         setup: new SetupService(catalog, config.statusFile),

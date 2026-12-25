@@ -341,7 +341,7 @@ describe('people', () => {
     test('comes in pages', async () => {
         const { people, total, pages } = await app.people.list({ page: 2, size: 3 });
         expect([people.map((p) => p.id), total, pages]).toEqual([[CLARA], 4, 2]);
-        expect((await app.people.list({ page: 9, size: 3 })).people).toEqual([]);
+        expect(await app.people.list({ page: 9, size: 3 })).toMatchObject({ page: 2, pages: 2 });
     });
 
     test('one person has chats, dates and gifts', async () => {
@@ -402,6 +402,91 @@ describe('people', () => {
     test('someone unknown is an error', async () => {
         await expect(app.people.profile(123456)).rejects.toThrow('no such person');
         await expect(app.people.profile(TEAM)).rejects.toThrow('no such person');
+    });
+});
+
+describe('the archive next to the chats', () => {
+    test('has an overview of its sections and files', async () => {
+        const overview = await app.archive.overview();
+        const counts = Object.fromEntries(overview.sections.map((s) => [s.id, s.entries]));
+        expect(counts).toMatchObject({ profile: 2, gifts: 5, likes: 130, comments: 1, music: 1 });
+        expect(overview.sections[0]!.id).toBe('profile');
+        expect(counts).not.toHaveProperty('wall'); // nothing in it
+        expect(overview.files).toEqual({ read: 1, skipped: 1, unknown: 1 });
+        expect(overview.unread).toEqual(['profile/new-thing.html']);
+    });
+
+    test('dated sections start with the newest', async () => {
+        const { entries, total } = await app.archive.section('gifts', {});
+        expect(total).toBe(5);
+        expect(entries.map((e) => [e.title, e.person, e.date])).toEqual([
+            ['Alice Example', ALICE, '2020-01-01'],
+            ['Борис Примеров', BORIS, '2019-01-01'],
+            ['Alice Before', ALICE, '2018-01-01'],
+            ['DELETED', null, '2015-01-01'],
+            ['Olga Owner', null, '2014-01-01'], // the owner has no page
+        ]);
+        expect(entries[1]!.text).toBeNull();
+    });
+
+    test('others keep the order of the archive, in pages', async () => {
+        const first = await app.archive.section('likes', {});
+        expect([first.total, first.page, first.pages]).toEqual([130, 1, 3]);
+        expect(first.entries[0]!.link).toBe('https://vk.com/photo1_0');
+        const last = await app.archive.section('likes', { page: 3 });
+        expect(last.entries.at(-1)!.link).toBe('https://vk.com/photo1_129');
+        const behind = await app.archive.section('likes', { page: 9 });
+        expect([behind.page, behind.entries.length]).toEqual([3, 10]);
+    });
+
+    test('can be filtered by kind or album', async () => {
+        const likes = await app.archive.section('likes', { group: 'post' });
+        expect(likes.total).toBe(30);
+        expect(likes.groups).toEqual([
+            { id: 'photo', title: 'photo', entries: 100 },
+            { id: 'post', title: 'post', entries: 30 },
+        ]);
+        const { groups } = await app.archive.section('music', {});
+        expect(groups).toEqual([{ id: '1', title: 'Summer', entries: 1 }]);
+    });
+
+    test('can be searched, also in Cyrillic', async () => {
+        const found = async (text: string) =>
+            (await app.archive.section('comments', { text })).entries.map((e) => e.text);
+        expect(await found('ОДИН еще')).toEqual(['Ещё <i>один</i> комментарий']);
+        expect(await found('nothing')).toEqual([]);
+        expect((await app.archive.section('music', { text: 'summer' })).total).toBe(1);
+        expect((await app.archive.section('gifts', { text: 'alice' })).total).toBe(2);
+    });
+
+    test('links lead only to web pages', async () => {
+        const [odd] = (await app.archive.section('bookmarks', {})).entries;
+        expect(odd).toMatchObject({ title: 'Odd link', link: null });
+        const [comment] = (await app.archive.section('comments', {})).entries;
+        expect(comment!.attachments).toEqual([
+            { title: 'Photo', link: 'https://vk.com/photo5_6' },
+            { title: 'Bad', link: null },
+        ]);
+    });
+
+    test('what the newest archive no longer has is kept apart', async () => {
+        const now = await app.archive.section('comments', {});
+        expect([now.total, now.old, now.entries.map((e) => e.current)]).toEqual([1, 1, [true]]);
+        const old = await app.archive.section('comments', { old: true });
+        expect([old.total, old.old, old.entries.map((e) => e.text)]).toEqual([1, 1, ['Gone']]);
+        expect(old.entries[0]!.current).toBe(false);
+        const { sections } = await app.archive.overview();
+        expect(sections.find((s) => s.id === 'comments')).toMatchObject({ entries: 1, old: 1 });
+        // Only old ones: the section must still be found.
+        expect(sections.find((s) => s.id === 'stories')).toMatchObject({ entries: 0, old: 1 });
+    });
+
+    test('contact fields are named without a value', async () => {
+        const { entries } = await app.archive.section('profile', {});
+        expect(entries.map((e) => [e.title, e.text, e.hidden])).toEqual([
+            ['City', 'Minsk', false],
+            ['Mobile', '', true],
+        ]);
     });
 });
 

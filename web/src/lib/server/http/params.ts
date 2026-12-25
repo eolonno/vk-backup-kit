@@ -65,13 +65,36 @@ export function searchFilter(query: Query): SearchFilter {
     };
 }
 
+function short(query: Query, name: string): string {
+    const value = query.get(name) ?? '';
+    if (value.length > 200) throw new BadRequest(`${name}: too long`);
+    return value;
+}
+
+function pageNumber(query: Query): number {
+    const page = integer(query, 'page') ?? 1;
+    if (page < 1) throw new BadRequest('page: must be 1 or more');
+    return page;
+}
+
 export function peopleFilter(query: Query): { text: string; kind: PeopleKind; page: number } {
-    const text = query.get('q') ?? '';
-    if (text.length > 200) throw new BadRequest('q: too long');
+    const text = short(query, 'q');
     const kind = (query.get('kind') || 'all') as PeopleKind;
     if (!PEOPLE_KINDS.includes(kind))
         throw new BadRequest(`kind: must be one of ${PEOPLE_KINDS.join(', ')}`);
-    const page = integer(query, 'page') ?? 1;
-    if (page < 1) throw new BadRequest('page: must be 1 or more');
-    return { text, kind, page };
+    return { text, kind, page: pageNumber(query) };
+}
+
+export function archiveFilter(query: Query): {
+    text: string;
+    group?: string;
+    old: boolean;
+    page: number;
+} {
+    return {
+        text: short(query, 'q'),
+        group: short(query, 'group') || undefined,
+        old: query.get('old') === '1',
+        page: pageNumber(query),
+    };
 }

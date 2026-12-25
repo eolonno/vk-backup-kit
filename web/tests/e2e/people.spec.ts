@@ -117,7 +117,7 @@ test.describe('on a small phone', () => {
         }
         await page.getByTestId('sidebar-toggle').click();
         const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-        await expect(links).toHaveCount(5);
+        await expect(links).toHaveCount(6);
         for (const link of await links.all()) {
             const { x, width } = (await link.boundingBox())!;
             expect(x + width).toBeLessThanOrEqual(272);
