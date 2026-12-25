@@ -188,6 +188,7 @@ def test_a_planned_job_waits_for_another_command(planned):
     planned.box.worker.set_schedule({"verify": NIGHTLY})
     with state_lock(planned.box.root / "state"):
         assert planned.tick(24) == []
+    planned.tick()  # the command may have changed the catalog, so this look checks it
     assert planned.tick() == ["verify"]
 
 
@@ -357,3 +358,109 @@ def test_the_schedule_over_the_socket(control: Control):  # noqa: F811
     again = worker_module.Worker(load_config(config, env={}), config)
     assert again.schedule()["schedule"] == {"retry": weekly}
     assert json.loads(control.worker._memory_path.read_text())["schedule"] == {"retry": weekly}
+
+
+def test_a_clock_that_is_far_behind_at_boot_repeats_nothing(planned):
+    """Small computers without a battery begin in 1970 until they reach a time server."""
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    assert planned.tick(24) == ["verify"]
+    now = planned.time
+    for _ in range(3):
+        planned.time = 100.0
+        planned.restart()
+        planned.tick()
+        planned.tick()
+        planned.time = now + 60
+        planned.tick()
+        assert planned.tick() == ["verify"]
+    assert planned.tick(24) == ["verify", "verify"]
+
+
+def test_a_half_import_by_hand_is_noticed_before_a_planned_job(planned):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    with state_lock(planned.box.root / "state"):
+        planned.tick(24)
+        with closing(sqlite3.connect(planned.box.root / "state" / "catalog.sqlite")) as catalog:
+            catalog.execute("INSERT INTO meta (key, value) VALUES (?, '1')", (IMPORT_RUNNING,))
+            catalog.commit()
+    planned.tick()
+    planned.tick()
+    assert "verify" not in planned.ran
+
+
+def test_an_unreadable_catalog_starts_nothing(planned):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    (planned.box.root / "state" / "catalog.sqlite").write_bytes(b"not a database" * 100)
+    planned.restart()
+    planned.tick(24)
+    planned.tick()
+    assert "verify" not in planned.ran
+
+
+def test_the_job_that_was_missed_first_goes_first(planned):
+    early = {"every": "day", "time": "02:00"}
+    planned.box.worker.set_schedule({"retry": NIGHTLY, "verify": early})
+    planned.tick(24)
+    assert planned.tick() == ["verify", "fetch --retry-failed"]
+
+
+def test_the_user_may_be_faster(planned, monkeypatch):
+    def busy(*_args):
+        raise RefusedError("busy")
+
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    monkeypatch.setattr(planned.box.worker, "submit", busy)
+    assert planned.tick(24) == []
+
+
+def test_nothing_is_written_while_nothing_is_due(planned, monkeypatch):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.tick()
+    real, written = worker_module.write_json_atomic, []
+
+    def write(path, data, **more):
+        written.append(path.name)
+        real(path, data, **more)
+
+    monkeypatch.setattr(worker_module, "write_json_atomic", write)
+    for _ in range(3):
+        planned.tick(1)
+    assert "worker.json" not in written
+
+
+def test_a_full_disk_is_forgotten_when_there_is_space_again(planned, monkeypatch):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+
+    def fail(path, *_args, **_more):
+        if path.name == "worker.json":
+            raise OSError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_module, "write_json_atomic", fail)
+        planned.tick(24)
+    assert "schedule" in planned.box.worker._pauses
+    planned.box.now += 31
+    assert planned.tick() == ["verify"]
+    assert "schedule" not in planned.box.worker._pauses
+
+
+def test_a_corrected_clock_that_was_far_ahead_runs_a_job_only_once(planned):
+    planned.time += 24 * 365 * HOUR
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.time = NOON
+    planned.tick()
+    assert planned.tick(24) == ["verify"]
+    for _ in range(3):
+        planned.tick()
+    assert planned.ran == ["verify"]
+
+
+def test_a_clock_that_is_far_behind_twice_repeats_nothing(planned):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    now = planned.time
+    for wrong in (100.0, 100.0 + 48 * HOUR):
+        planned.time = wrong
+        planned.tick()
+        planned.time = now
+        planned.tick()
+    assert planned.tick() == []

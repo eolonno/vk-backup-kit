@@ -149,6 +149,8 @@ class Worker:
         self._job_begun = False
         self._planning = threading.Lock()
         self._schedule_changed = False
+        #: Used instead of saved times that are far ahead: this clock or the one before is wrong.
+        self._lowered: dict[str, int] = {}
         self._uploads = Uploads()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
         self._imports = 0
@@ -387,8 +389,8 @@ class Worker:
         """Begin the job whose time has come. Several missed times count as one."""
         if self.cfg.worker.socket is None:  # then nobody could turn it off either
             return
-        # Not before the first look, which finds out whether an import was cut off.
-        ready = self._exists and not self._unfinished and not self._unreadable
+        # Not before a look at the catalog, which finds out whether an import was cut off.
+        ready = self._checked and self._exists and not self._unfinished and not self._unreadable
         if self._job or not ready or self._paused("schedule"):
             return
         with self._memory_lock:
@@ -403,19 +405,29 @@ class Worker:
         times = {}
         for action in rules:
             at = used.get(action)
-            times[action] = int(now) if at is None or at > now + _CLOCK_S else at
+            if at is None:
+                times[action] = int(now)
+            elif at > now + _CLOCK_S:  # not saved, because this clock may be the wrong one
+                times[action] = self._lowered.setdefault(action, int(now))
+            else:
+                self._lowered.pop(action, None)
+                times[action] = at
         due = {action: last_due(rule, now, self.cfg.viewer_tz) for action, rule in rules.items()}
         ready = [action for action in ACTIONS if action in rules and due[action] > times[action]]
         first = min(ready, key=due.__getitem__, default=None)
         if first:
             times[first] = int(due[first])
-        if times != used:
+        saved = {
+            a: at if a == first or a not in self._lowered else used[a] for a, at in times.items()
+        }
+        if saved != used:
             try:
-                self._save_schedule(planned=times)
+                self._save_schedule(planned=saved)
             except OSError as exc:
                 log.warning("cannot save the time of a planned job: %s", type(exc).__name__)
                 self._pause("schedule")
                 return None
+            self._pauses.pop("schedule", None)
         return first
 
     def upload_limit(self) -> int:
