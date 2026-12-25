@@ -321,15 +321,19 @@ def test_a_sender_with_an_impossible_number_keeps_the_name(tmp_path, digits, sig
 
 
 @pytest.mark.parametrize(
-    "name",
-    [f"messages/{'9' * 30}/messages0.html", f"messages/-{'9' * 19}/messages0.html",
-     f"messages/2002/messages{'9' * 5000}.html"],
+    ("name", "what"),
+    [(f"messages/{'9' * 30}/messages0.html", "chat"),
+     (f"messages/-{'9' * 19}/messages0.html", "chat"),
+     (f"messages/2002/messages{'9' * 5000}.html", "page")],
 )  # fmt: skip
-def test_an_impossible_chat_number_is_a_bad_export(tmp_path, name):
+def test_an_impossible_chat_number_is_a_bad_export(tmp_path, name, what):
     path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
     with zipfile.ZipFile(path, "a") as archive:
         archive.writestr(name, fx.page([]))
-    with open_export(path) as source, pytest.raises(BadExportError, match="impossible number"):
+    with (
+        open_export(path) as source,
+        pytest.raises(BadExportError, match=f"a {what} with an impossible number"),
+    ):
         VkExport(source, TZ)
 
 
