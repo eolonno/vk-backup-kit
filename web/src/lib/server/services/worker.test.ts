@@ -36,6 +36,7 @@ const STATUS = {
     counts: { conversations: 4, messages: 6, attachments: 10 },
     job: { id: 2, action: 'fetch' },
     last_job: { id: 1, action: 'import', result: 'done', finished_at: '2026-01-01T00:00:00+00:00' },
+    imports: 3,
 };
 
 describe('the worker', () => {
@@ -56,6 +57,7 @@ describe('the worker', () => {
                 result: 'done',
                 finishedAt: '2026-01-01T00:00:00+00:00',
             },
+            imports: 3,
         });
     });
 
@@ -68,7 +70,11 @@ describe('the worker', () => {
                 job: null,
                 last_job: null,
             });
-        expect(await worker.status()).toMatchObject({ state: 'starting', progress: null });
+        expect(await worker.status()).toMatchObject({
+            state: 'starting',
+            progress: null,
+            imports: null, // from an older worker
+        });
     });
 
     test('lists its runs', async () => {
@@ -148,6 +154,7 @@ describe('the worker', () => {
             { retry: { every: 'week', on: 8, time: '03:00' } },
             { retry: { every: 'month', on: 29, time: '03:00' } },
             { retry: { ...daily, session: true } },
+            JSON.parse('{"__proto__": {"every": "day", "time": "03:00"}}'),
         ])
             await expect(worker.setSchedule(bad)).rejects.toMatchObject({ status: 400 });
         expect(seen).toEqual([]);

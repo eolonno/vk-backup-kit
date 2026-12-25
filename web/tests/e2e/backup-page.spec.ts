@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -16,6 +16,7 @@ const IDLE = {
     progress: null as { done: number; total: number } | null,
     job: null as { id: number; action: string } | null,
     last_job: null as { id: number; action: string; result: string; finished_at: string } | null,
+    imports: 0,
 };
 let status = IDLE;
 let runs: object[] = [];
@@ -28,6 +29,10 @@ let planned: { schedule: object; next: object; timezone: string } | null = null;
 /** Bytes of the archives that arrived, and whether the worker stops reading in the middle. */
 let uploads: { bytes: number; complete: boolean }[] = [];
 let standStill = false;
+/** How long the worker checks an archive that has arrived. */
+let uploadDelay = 0;
+/** Lets a worker that stands still go on. */
+let goOn = () => {};
 /** Refuses at the first bytes, as the worker does when the disk is full. */
 let refuseEarly = false;
 let server: Server;
@@ -36,6 +41,7 @@ test.beforeEach(async () => {
     [status, runs, refuse, posts, plans, planDelay] = [IDLE, [], null, [], [], 0];
     [uploads, standStill, refuseEarly] = [[], false, false];
     planned = { schedule: {}, next: {}, timezone: 'UTC+03:00' };
+    uploadDelay = 0;
     server = createServer((request, response) => {
         if (request.url === '/upload') {
             const upload = { bytes: 0, complete: false };
@@ -49,11 +55,17 @@ test.beforeEach(async () => {
             request.on('data', (chunk: Buffer) => {
                 upload.bytes += chunk.length;
                 if (standStill) request.pause();
+                goOn = () => {
+                    standStill = false;
+                    request.resume();
+                };
             });
             request.on('close', () => (upload.complete = request.complete));
             request.on('end', () => {
-                response.writeHead(refuse ? 409 : 202, { 'Content-Type': 'application/json' });
-                response.end(JSON.stringify(refuse ? { error: refuse } : { ok: true }));
+                setTimeout(() => {
+                    response.writeHead(refuse ? 409 : 202, { 'Content-Type': 'application/json' });
+                    response.end(JSON.stringify(refuse ? { error: refuse } : { ok: true }));
+                }, uploadDelay);
             });
             return;
         }
@@ -633,7 +645,7 @@ test('the reason arrives although a large file is refused at once', async ({ pag
 test('an upload shows its progress and can be cancelled', async ({ page }) => {
     standStill = true;
     await page.goto('/backup');
-    await page.getByLabel('Archive to upload').setInputFiles(archive(40_000_000));
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
     await expect(page.getByRole('progressbar', { name: 'Uploading' })).toBeVisible();
     await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
     expect(await asksBeforeLeaving(page)).toBe(true);
@@ -1057,7 +1069,7 @@ test('a late answer does not bring back an old schedule', async ({ page }) => {
     };
     await expect.poll(() => looks).toBe(2); // this look is slow
     await schedule(page).getByRole('button', { name: 'Save' }).click();
-    await expect.poll(() => looks).toBe(3);
+    await expect.poll(() => posts.length).toBe(1);
     await expect(schedule(page).getByRole('button', { name: 'Save' })).toBeDisabled();
     const late = page.waitForResponse('**/api/v1/backup/schedule');
     release(null);
@@ -1092,4 +1104,424 @@ test('the schedule fits on a small phone', async ({ page }) => {
             .map((e) => e.outerHTML.slice(0, 120)),
     );
     expect(wide).toEqual([]);
+});
+
+test('an estimate is forgotten after an import that nobody saw', async ({ page }) => {
+    await page.goto('/backup');
+    plans = [...TWO_PLANS];
+    await page.getByRole('button', { name: 'Estimate' }).click();
+    await expect(page.getByTestId('estimate')).toContainText('5 files');
+    status = { ...IDLE, imports: 1 }; // it began and ended between two looks
+    await expect(page.getByTestId('estimate')).toHaveCount(0);
+});
+
+test('an estimate is forgotten as soon as a job is accepted', async ({ page }) => {
+    await page.goto('/backup');
+    plans = [...TWO_PLANS];
+    await page.getByRole('button', { name: 'Estimate' }).click();
+    await expect(page.getByTestId('estimate')).toContainText('5 files');
+    status = { ...IDLE, job: { id: 5, action: 'fetch' } };
+    await expect(heading(page, 'Starting soon')).toBeVisible();
+    await expect(page.getByTestId('estimate')).toHaveCount(0);
+});
+
+test('after a chat is removed the focus goes to its neighbour', async ({ page }) => {
+    await page.goto('/backup');
+    for (const name of ['Alice Example', 'Поход в горы', 'Sample Shop']) await choose(page, name);
+    const buttons = page.getByRole('button', { name: /^Remove / });
+    await expect(buttons).toHaveCount(3);
+    const names = await buttons.evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')!));
+    const button = (i: number) => page.getByRole('button', { name: names[i]!, exact: true });
+    await button(1).focus();
+    await page.keyboard.press('Enter');
+    await expect(button(2)).toBeFocused();
+    await page.keyboard.press('Enter'); // the last one: now the one before it
+    await expect(button(0)).toBeFocused();
+});
+
+test('Escape in the list of chats keeps the focus when a job has begun', async ({ page }) => {
+    await page.goto('/backup');
+    await page.getByRole('button', { name: /^Chats:/ }).click();
+    await expect(page.getByPlaceholder('Find a chat').last()).toBeFocused();
+    status = FETCHING;
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(card(page)).toBeFocused();
+});
+
+/** From a file: a large buffer takes Playwright seconds to hand over. */
+function largeArchive(): string {
+    const path = test.info().outputPath('Large.zip');
+    writeFileSync(path, archive(40_000_000).buffer);
+    return path;
+}
+
+test('asks before an upload is lost by going to another page', async ({ page }) => {
+    standStill = true;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
+    await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    const questions: string[] = [];
+    let leave = false;
+    page.on('dialog', (dialog) => {
+        questions.push(dialog.message());
+        return leave ? dialog.accept() : dialog.dismiss();
+    });
+    const about = page.getByRole('link', { name: 'About' });
+    await about.click();
+    await expect.poll(() => questions.length).toBe(1);
+    expect(questions[0]).toContain('upload');
+    await expect(page).toHaveURL(/\/backup$/);
+    await expect(page.getByRole('progressbar', { name: 'Uploading' })).toBeVisible();
+    leave = true;
+    const ended = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/upload'));
+    await about.click();
+    await expect(page).toHaveURL(/\/about$/);
+    await ended; // it does not go on unseen
+    expect(questions).toHaveLength(2);
+});
+
+test('the focus stays with the upload after Cancel', async ({ page }) => {
+    standStill = true;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
+    await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Cancel the upload' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('The upload was cancelled.')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Upload an archive' })).toBeFocused();
+});
+
+test('an archive that has arrived cannot be cancelled any more', async ({ page }) => {
+    uploadDelay = 1500;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(page.getByText('The worker checks the archive.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cancel the upload' })).toHaveCount(0);
+    await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Upload an archive' })).toBeVisible();
+});
+
+test('an upload that the site refuses is not called a passing problem', async ({ page }) => {
+    await page.goto('/backup');
+    await page.route('**/api/v1/backup/upload', (route) =>
+        route.fulfill({ status: 403, json: { error: 'x' } }),
+    );
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(page.getByText('The site refused this.')).toBeVisible();
+});
+
+test('no message about an estimate that is no longer wanted', async ({ page }) => {
+    await page.goto('/backup');
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    await page.route('**/api/v1/backup/plan', async (route) => {
+        await released;
+        await route.fulfill({ status: 409, json: { error: 'plan_failed' } });
+    });
+    await page.getByRole('button', { name: 'Estimate' }).click();
+    await page.getByLabel('Photos').check();
+    release(null);
+    await expect(page.getByRole('button', { name: 'Estimate', exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    // Not `toHaveCount`: that waits, and the message goes away by itself.
+    expect(await page.getByText('The estimate did not work.').count()).toBe(0);
+});
+
+test('a long list of chosen chats scrolls', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/backup');
+    const names = ['Alice Example', 'Поход в горы', 'Sample Shop', 'Saved Messages', 'Борис'];
+    for (const name of names) await choose(page, name);
+    const buttons = page.getByRole('button', { name: /^Remove / });
+    await expect(buttons).toHaveCount(names.length);
+    const list = buttons.first().locator('xpath=../..');
+    const [height, content] = await list.evaluate((e) => {
+        for (const chip of e.children)
+            chip.firstElementChild!.textContent = 'A very long name of a chat '.repeat(5);
+        return [e.clientHeight, e.scrollHeight];
+    });
+    expect(height).toBeLessThanOrEqual(240);
+    expect(content).toBeGreaterThan(height!);
+});
+
+test('Escape in the list of chats goes back to its button', async ({ page }) => {
+    await page.goto('/backup');
+    const picker = page.getByRole('button', { name: /^Chats:/ });
+    await picker.click();
+    await expect(page.getByPlaceholder('Find a chat').last()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeFocused();
+});
+
+test('without an upload the page can be left at once', async ({ page }) => {
+    await page.goto('/backup');
+    let asked = false;
+    page.on('dialog', (dialog) => {
+        asked = true;
+        return dialog.accept();
+    });
+    await page.getByRole('link', { name: 'About' }).click();
+    await expect(page).toHaveURL(/\/about$/);
+    expect(asked).toBe(false);
+});
+
+test('shows the progress, and keeps the focus when Cancel goes away', async ({ page }) => {
+    [standStill, uploadDelay] = [true, 1500];
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
+    const bar = page.getByRole('progressbar', { name: 'Uploading' });
+    await expect(bar).toHaveAttribute('aria-valuenow', /^[1-9]/);
+    await page.getByRole('button', { name: 'Cancel the upload' }).focus();
+    goOn();
+    await expect(page.getByText('The worker checks the archive.')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Upload an archive' })).toBeFocused();
+    await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+
+    standStill = true; // the next upload begins from the start
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
+    await expect(page.getByRole('button', { name: 'Cancel the upload' })).toBeVisible();
+});
+
+test('a second file does not disturb a running upload', async ({ page }) => {
+    standStill = true;
+    await page.goto('/backup');
+    const input = page.getByLabel('Archive to upload');
+    await input.setInputFiles(largeArchive());
+    await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    await input.setInputFiles(archive(1000));
+    await page.waitForTimeout(500);
+    expect(uploads).toHaveLength(1);
+});
+
+test('a proxy that refuses a large archive is understood', async ({ page }) => {
+    await page.goto('/backup');
+    await page.route('**/api/v1/backup/upload', (route) =>
+        route.fulfill({ status: 413, contentType: 'text/html', body: '<h1>Too large</h1>' }),
+    );
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(page.getByText('This archive is larger than allowed.')).toBeVisible();
+});
+
+test('an upload may ask for the login if nothing has worked yet', async ({ page }) => {
+    await page.route('**/api/v1/backup', () => {}); // never answered
+    await page.goto('/backup');
+    const sent = page.waitForRequest('**/api/v1/backup/upload');
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    expect((await sent).headers()['x-no-login-window']).toBeUndefined();
+});
+
+test('looks at the worker right after an upload', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    // A hidden page does not ask by itself.
+    await page.evaluate(() => Object.defineProperty(document, 'hidden', { get: () => true }));
+    await page.waitForTimeout(2500);
+    status = { ...IDLE, state: 'importing' };
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(heading(page, 'Importing an archive')).toBeVisible();
+});
+
+const SCHEDULE = '**/api/v1/backup/schedule';
+const saveButton = (page: Page) => schedule(page).getByRole('button', { name: 'Save' });
+
+test('an old tab does not overwrite a schedule from elsewhere', async ({ page }) => {
+    await page.goto('/backup');
+    const verify = row(page, 'Check stored files').getByLabel('How often');
+    const retry = row(page, 'Try failed files again').getByLabel('How often');
+    await verify.selectOption('Every day');
+    planned!.schedule = { retry: { every: 'week', on: 3, time: '05:15' } };
+    await saveButton(page).click();
+    await expect(page.getByText('The schedule was changed elsewhere.')).toBeVisible();
+    expect(posts).toEqual([]);
+    await expect(retry).toHaveValue('week');
+    await expect(verify).toHaveValue('day');
+    await saveButton(page).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]!.body).toEqual({
+        retry: { every: 'week', on: 3, time: '05:15' },
+        verify: { every: 'day', time: '03:00' },
+    });
+});
+
+test('a job that was turned off elsewhere stays off', async ({ page }) => {
+    planned!.schedule = { retry: { every: 'day', on: 0, time: '05:15' } };
+    await page.goto('/backup');
+    const retry = row(page, 'Try failed files again').getByLabel('How often');
+    await expect(retry).toHaveValue('day');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    planned!.schedule = {};
+    status = { ...IDLE, imports: 1 }; // the page loads the schedule again
+    await expect(retry).toHaveValue('never');
+    await saveButton(page).click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]!.body).toEqual({ verify: { every: 'day', time: '03:00' } });
+});
+
+test('nothing is saved if the schedule cannot be checked first', async ({ page }) => {
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    await page.route(SCHEDULE, (route) =>
+        route.request().method() === 'GET'
+            ? route.fulfill({ status: 502, json: { error: 'x' } })
+            : route.continue(),
+    );
+    await saveButton(page).click();
+    await expect(page.getByText('nothing was saved')).toBeVisible();
+    expect(posts).toEqual([]);
+    await expect(saveButton(page)).toBeEnabled();
+});
+
+test('a failed look after saving is repeated', async ({ page }) => {
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    let failed = false;
+    await page.route(SCHEDULE, (route) => {
+        if (route.request().method() !== 'GET' || !posts.length || failed) return route.continue();
+        failed = true;
+        return route.fulfill({ status: 502, json: { error: 'x' } });
+    });
+    await saveButton(page).click();
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+    await expect.poll(() => failed).toBe(true);
+    await expect(saveButton(page)).toBeDisabled();
+});
+
+test('a schedule that does not come holds up nothing else', async ({ page }) => {
+    await page.goto('/backup');
+    await expect(schedule(page)).toBeVisible();
+    await page.route(SCHEDULE, () => {}); // never answered
+    status = FETCHING;
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    status = IDLE;
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+});
+
+test('a next time that has passed is replaced', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-03-09T02:00:00Z') });
+    planned = {
+        schedule: { verify: { every: 'day', on: 0, time: '05:15' } },
+        next: { verify: '2026-03-09T05:15:00+03:00' },
+        timezone: 'UTC+03:00',
+    };
+    await page.goto('/backup');
+    await expect(schedule(page)).toContainText('Next: 9 Mar 2026');
+    planned = { ...planned, next: { verify: '2026-03-10T05:15:00+03:00' } };
+    await page.clock.fastForward('20:00');
+    await expect(schedule(page)).toContainText('Next: 10 Mar 2026');
+});
+
+/** Counts how often the page asks for the schedule. */
+function countLooks(page: Page): () => number {
+    let looks = 0;
+    page.on('request', (r) => {
+        if (r.url().endsWith('/backup/schedule') && r.method() === 'GET') looks++;
+    });
+    return () => looks;
+}
+
+test('asks for the schedule only when something has changed', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.goto('/backup');
+    await expect(schedule(page)).toBeVisible();
+    await page.waitForTimeout(5000);
+    expect(looks()).toBe(1);
+});
+
+test('asks less and less often for a schedule that cannot be read', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.route(SCHEDULE, (route) => route.fulfill({ status: 502, json: { error: 'x' } }));
+    await page.goto('/backup');
+    await expect.poll(looks).toBeGreaterThan(1);
+    await page.waitForTimeout(7000);
+    expect(looks()).toBeLessThanOrEqual(3);
+});
+
+test('the schedule cannot be changed while it is being saved', async ({ page }) => {
+    await page.goto('/backup');
+    const often = row(page, 'Check stored files').getByLabel('How often');
+    await often.selectOption('Every day');
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    await page.route(SCHEDULE, async (route) => {
+        if (route.request().method() === 'POST') await released;
+        await route.continue();
+    });
+    await saveButton(page).click();
+    await expect(often).toBeDisabled();
+    release(null);
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+    await expect(often).toBeEnabled();
+});
+
+test('looks at the schedule after a lost connection, but not without the login', async ({
+    page,
+}) => {
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    const looks = countLooks(page);
+    let lost = true;
+    await page.route(SCHEDULE, (route) => {
+        if (route.request().method() === 'GET') return route.continue();
+        return lost ? route.abort() : route.fulfill({ status: 401, json: { error: 'x' } });
+    });
+    await saveButton(page).click();
+    await expect(page.getByText('No clear answer. Check the schedule')).toBeVisible();
+    await expect.poll(looks).toBe(2); // before and after
+    await expect(saveButton(page)).toBeEnabled();
+    lost = false;
+    await saveButton(page).click();
+    await expect(saveButton(page)).toBeDisabled();
+    await page.waitForTimeout(500);
+    expect(looks()).toBe(3);
+});
+
+test('says when a row that is being changed was changed elsewhere', async ({ page }) => {
+    await page.goto('/backup');
+    const verify = row(page, 'Check stored files').getByLabel('How often');
+    await verify.selectOption('Every day');
+    planned!.schedule = { verify: { every: 'week', on: 3, time: '05:15' } };
+    status = { ...IDLE, imports: 1 }; // the page loads the schedule again
+    await expect(page.getByText('The schedule was changed elsewhere.')).toBeVisible();
+    await expect(verify).toHaveValue('day');
+    expect(posts).toEqual([]);
+});
+
+test('a next time that stays in the past is not asked for at every look', async ({ page }) => {
+    planned = {
+        schedule: { verify: { every: 'day', on: 0, time: '05:15' } },
+        next: { verify: '2020-03-09T05:15:00+03:00' }, // for example a wrong clock
+        timezone: 'UTC+03:00',
+    };
+    const looks = countLooks(page);
+    await page.goto('/backup');
+    await expect(schedule(page)).toBeVisible();
+    await page.waitForTimeout(5000);
+    expect(looks()).toBe(1);
+});
+
+test('asks for the schedule only once at a time', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.route(SCHEDULE, () => {}); // never answered
+    await page.goto('/backup');
+    await expect.poll(looks).toBe(1);
+    await page.waitForTimeout(5000);
+    expect(looks()).toBe(1);
+});
+
+test('does not ask for the schedule while it is being saved', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    await page.route(SCHEDULE, async (route) => {
+        if (route.request().method() === 'POST') await released;
+        await route.continue();
+    });
+    await saveButton(page).click();
+    await expect.poll(looks).toBe(2); // the check before saving
+    status = FETCHING;
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    await page.waitForTimeout(2500);
+    expect(looks()).toBe(2);
+    release(null);
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
 });

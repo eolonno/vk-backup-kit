@@ -27,6 +27,7 @@ const statusSchema = z
                 finished_at: z.string(),
             })
             .nullable(),
+        imports: z.number().nullish(),
     })
     .transform((v): BackupStatus => ({
         version: v.version,
@@ -41,6 +42,7 @@ const statusSchema = z
             result: v.last_job.result,
             finishedAt: v.last_job.finished_at,
         },
+        imports: v.imports ?? null,
     }));
 const runsSchema = z.object({
     runs: z.array(
@@ -189,7 +191,9 @@ export class WorkerClient {
     /** Replaces all rules; `{}` turns the schedule off. */
     async setSchedule(rules: unknown): Promise<void> {
         const { success, data } = rulesSchema.safeParse(rules);
-        if (!success) throw new BadRequest('unknown schedule');
+        // `__proto__` would be left out, and "nothing" turns everything off.
+        if (!success || Object.keys(data).length !== Object.keys(rules as object).length)
+            throw new BadRequest('unknown schedule');
         await this.#ask('/schedule', okSchema, { body: data });
     }
 

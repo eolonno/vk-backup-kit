@@ -86,8 +86,9 @@ files it would request and about how long the pauses between the requests take. 
 a limit of its own, such as `client_max_body_size` in nginx.
 
 **Schedule** lets the worker try failed files again, or check the stored files, every day, week or month.
-Nothing is planned until you save something there. A job that was missed, for example because the
-computer was off, starts once when the worker runs again.
+Nothing is planned until you save something there. If the schedule was changed in another tab, the page
+shows the change first and saves nothing until you press **Save** again. A job that was missed, for
+example because the computer was off, starts once when the worker runs again.
 
 Downloads from VK start only when you press a button or plan them, keep the limits in `[fetch]`, and
 never use your VK session. No job deletes files. A stopped job keeps what is done so far.
