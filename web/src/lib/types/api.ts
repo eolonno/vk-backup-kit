@@ -218,6 +218,68 @@ export interface PersonProfile {
     comments: PersonNote[];
 }
 
+/** Sections of the archive next to the chats, in the order of the page. */
+export const SECTIONS = [
+    'profile',
+    'names',
+    'friends',
+    'requests',
+    'subscriptions',
+    'idols',
+    'gifts',
+    'photos',
+    'photo_comments',
+    'videos',
+    'stories',
+    'wall',
+    'comments',
+    'likes',
+    'bookmarks',
+    'documents',
+    'music',
+    'apps',
+] as const;
+export type SectionId = (typeof SECTIONS)[number];
+
+export interface ArchiveOverview {
+    /** Only those with entries. `old`: how many the newest archive no longer has. */
+    sections: { id: SectionId; entries: number; old: number }[];
+    /** Files of the newest archive that are not chats, by what happened to them. */
+    files: Record<string, number>;
+    /** Names of files that could not be read or are not known. */
+    unread: string[];
+}
+
+export interface ArchiveEntry {
+    id: number;
+    title: string;
+    /** Null if the texts were left out of the catalog. */
+    text: string | null;
+    extra: string;
+    album: string;
+    /** Only a web page, never another kind of link. */
+    link: string | null;
+    /** If there is a page about them here. */
+    person: number | null;
+    date: string | null;
+    attachments: { title: string; link: string | null }[];
+    /** The newest archive still has it. */
+    current: boolean;
+    /** Contact data: there is only a title. */
+    hidden: boolean;
+}
+
+export interface ArchivePage {
+    entries: ArchiveEntry[];
+    total: number;
+    page: number;
+    pages: number;
+    /** How many entries of the section the newest archive no longer has. */
+    old: number;
+    /** Albums, or kinds of likes and bookmarks, of all current or all old entries. */
+    groups: { id: string; title: string; entries: number }[];
+}
+
 export interface AppInfo {
     version: string;
     /** False if the export was indexed without message texts. */

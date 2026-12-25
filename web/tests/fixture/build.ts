@@ -387,7 +387,16 @@ export async function buildFixture(root: string): Promise<Fixture> {
         person: number | null,
         title: string,
         at: string | null,
-        more: { text?: string | null; url?: string; current?: number; hidden?: number } = {},
+        more: {
+            text?: string | null;
+            url?: string;
+            current?: number;
+            hidden?: number;
+            group?: string;
+            album?: string;
+            extra?: string;
+            attachments?: [string, string][];
+        } = {},
     ) => {
         const iso = at && `${at}+03:00`;
         const position = db.query('SELECT COUNT(*) AS n FROM entries').get() as { n: number };
@@ -399,8 +408,8 @@ export async function buildFixture(root: string): Promise<Fixture> {
             0,
             position.n,
             more.current ?? 1,
-            '',
-            '',
+            more.group ?? '',
+            more.album ?? '',
             person,
             title,
             more.text === undefined ? '' : more.text,
@@ -409,8 +418,8 @@ export async function buildFixture(root: string): Promise<Fixture> {
             iso,
             iso ? Date.parse(iso) / 1000 : 0,
             at ?? '',
-            '',
-            '[]',
+            more.extra ?? '',
+            JSON.stringify(more.attachments ?? []),
             more.hidden ?? 0,
         );
     };
@@ -423,6 +432,33 @@ export async function buildFixture(root: string): Promise<Fixture> {
     entry('friends', 6006, 'Hidden', null, { hidden: 1 });
     entry('gifts', BORIS, 'Борис Примеров', '2019-01-01T10:00:00', { text: null });
     entry('gifts', null, 'DELETED', '2015-01-01T10:00:00');
+    entry('gifts', OWNER, 'Olga Owner', '2014-01-01T10:00:00', { text: 'To myself' });
+    entry('profile', null, 'City', null, { text: 'Minsk' });
+    entry('profile', null, 'Mobile', null, { hidden: 1 });
+    entry('names', null, '', '2013-01-01T10:00:00', { text: 'Olga Old to Olga Owner' });
+    for (let i = 0; i < 130; i++)
+        entry('likes', null, '', null, {
+            group: i < 100 ? 'photo' : 'post',
+            url: `https://vk.com/photo1_${i}`,
+        });
+    entry('bookmarks', null, 'Odd link', null, { group: 'link', url: 'javascript:alert(1)' });
+    entry('comments', null, '', '2019-05-05T23:30:00', {
+        text: 'Ещё <i>один</i> комментарий',
+        url: 'https://vk.com/wall1_2',
+        attachments: [
+            ['Photo', 'https://vk.com/photo5_6'],
+            ['Bad', 'javascript:alert(2)'],
+        ],
+    });
+    entry('comments', null, '', '2018-05-05T10:00:00', { text: 'Gone', current: 0 });
+    entry('stories', null, '', '2017-05-05T10:00:00', {
+        url: 'https://vk.com/story1_1',
+        current: 0,
+    });
+    entry('music', null, 'Artist - Song', null, { group: '1', album: 'Summer', extra: '3:15' });
+    insert('coverage', 'profile/gifts.html', 'read', 5);
+    insert('coverage', 'payments/cards-info.html', 'skipped', 0);
+    insert('coverage', 'profile/new-thing.html', 'unknown', 2);
     db.run("INSERT INTO message_fts(message_fts) VALUES('rebuild')");
     db.run('PRAGMA user_version = 3');
     db.run('COMMIT');

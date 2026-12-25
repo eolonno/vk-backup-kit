@@ -13,7 +13,13 @@ import { join } from 'node:path';
 import { parseConfig } from './config/index.ts';
 import { hostAllowed } from './http/host.ts';
 import { contentType, etagMatches, parseRange } from './http/file.ts';
-import { mediaKinds, messagePosition, peopleFilter, searchFilter } from './http/params.ts';
+import {
+    archiveFilter,
+    mediaKinds,
+    messagePosition,
+    peopleFilter,
+    searchFilter,
+} from './http/params.ts';
 import { redact } from './log/index.ts';
 import { pageLink, reasonFor } from './db/meaning.ts';
 import { Limit } from './storage/limit.ts';
@@ -356,5 +362,18 @@ test('the filter of the people list', () => {
     expect(filter('')).toEqual({ text: '', kind: 'all', page: 1 });
     expect(filter('q=a&kind=friends&page=2')).toEqual({ text: 'a', kind: 'friends', page: 2 });
     for (const wrong of ['kind=x', 'page=0', 'page=-1', 'page=1.5', `q=${'a'.repeat(201)}`])
+        expect(() => filter(wrong)).toThrow();
+});
+
+test('the filter of an archive section', () => {
+    const filter = (text: string) => archiveFilter(new URLSearchParams(text));
+    expect(filter('')).toEqual({ text: '', group: undefined, old: false, page: 1 });
+    expect(filter('q=a&group=photo&old=1&page=2')).toEqual({
+        text: 'a',
+        group: 'photo',
+        old: true,
+        page: 2,
+    });
+    for (const wrong of ['page=0', 'page=x', `q=${'a'.repeat(201)}`, `group=${'a'.repeat(201)}`])
         expect(() => filter(wrong)).toThrow();
 });
