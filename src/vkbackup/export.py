@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import errno
 import hashlib
 import json
 import os
@@ -217,6 +216,8 @@ class ZipSource(ExportSource):
 
     def read(self, name: str) -> bytes:
         info = self._zip.getinfo(name)
+        if info.header_offset < 0:  # reading it would look like a failing disk
+            raise BadExportError("the export is damaged: its list of files is wrong")
         if info.file_size > _MAX_PAGE:
             raise BadExportError("the export has a page that is too large")
         if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
@@ -276,9 +277,7 @@ def open_export(path: Path) -> ExportSource:
         reason = "a file name is damaged" if isinstance(exc, UnicodeDecodeError) else exc
         raise BadExportError(f"cannot open export {path}: {reason}") from exc
     except OSError as exc:
-        # An impossible position in the file is damage; anything else can be the disk.
-        kind = BadExportError if exc.errno == errno.EINVAL else ExportError
-        raise kind(f"cannot open export {path}: {exc}") from exc
+        raise ExportError(f"cannot open export {path}: {exc}") from exc
 
 
 # -- parsing ----------------------------------------------------------------------------
