@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -90,6 +91,7 @@ def test_the_first_ctrl_c_is_answered_in_a_terminal(monkeypatch):
         monkeypatch.setattr(sys, "stderr", terminal)
         with cli._graceful_stop(StopFlag()):
             signal.raise_signal(signal.SIGTERM)
+        assert select.select([screen], [], [], 5)[0], "nothing was written"
         assert b"press Ctrl-C again" in screen.read(1000)
 
 
