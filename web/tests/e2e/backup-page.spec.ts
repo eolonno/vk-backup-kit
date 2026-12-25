@@ -1484,3 +1484,44 @@ test('says when a row that is being changed was changed elsewhere', async ({ pag
     await expect(verify).toHaveValue('day');
     expect(posts).toEqual([]);
 });
+
+test('a next time that stays in the past is not asked for at every look', async ({ page }) => {
+    planned = {
+        schedule: { verify: { every: 'day', on: 0, time: '05:15' } },
+        next: { verify: '2020-03-09T05:15:00+03:00' }, // for example a wrong clock
+        timezone: 'UTC+03:00',
+    };
+    const looks = countLooks(page);
+    await page.goto('/backup');
+    await expect(schedule(page)).toBeVisible();
+    await page.waitForTimeout(5000);
+    expect(looks()).toBe(1);
+});
+
+test('asks for the schedule only once at a time', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.route(SCHEDULE, () => {}); // never answered
+    await page.goto('/backup');
+    await expect.poll(looks).toBe(1);
+    await page.waitForTimeout(5000);
+    expect(looks()).toBe(1);
+});
+
+test('does not ask for the schedule while it is being saved', async ({ page }) => {
+    const looks = countLooks(page);
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    await page.route(SCHEDULE, async (route) => {
+        if (route.request().method() === 'POST') await released;
+        await route.continue();
+    });
+    await saveButton(page).click();
+    await expect.poll(looks).toBe(2); // the check before saving
+    status = FETCHING;
+    await expect(heading(page, 'Downloading from VK')).toBeVisible();
+    await page.waitForTimeout(2500);
+    expect(looks()).toBe(2);
+    release(null);
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+});
