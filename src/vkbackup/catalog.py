@@ -503,7 +503,7 @@ class Catalog:
         groups: dict[str, list[tuple[int, Entry]]] = {}
         for position, entry in enumerate(entries):
             groups.setdefault(entry_key(entry), []).append((position, entry))
-        new, known = [], []
+        new, known, texts = [], [], []
         for key, group in groups.items():
             one = group[0][1]
             replace = section not in TEXTS or (section == "photos" and bool(one.url))
@@ -515,12 +515,18 @@ class Catalog:
                     numbers[key] += 1
                 elif refresh:
                     known.append((*values, id_))
+                elif entry.text is not None:
+                    texts.append((entry.text, id_))
         self.db.executemany(
             f"INSERT INTO entries({', '.join(_ENTRY_COLUMNS)}) VALUES({_marks(_ENTRY_COLUMNS)})",
             new,
         )
-        update = ", ".join(f"{name} = ?" for name in _ENTRY_COLUMNS[3:])
+        # Without a title, the list of albums is missing or damaged.
+        special = {"album": "album = COALESCE(NULLIF(?, ''), album)"}
+        update = ", ".join(special.get(name, f"{name} = ?") for name in _ENTRY_COLUMNS[3:])
         self.db.executemany(f"UPDATE entries SET {update} WHERE id = ?", known)
+        # Those that were left out before come back, also from an older archive.
+        self.db.executemany("UPDATE entries SET text = ? WHERE id = ? AND text IS NULL", texts)
 
     def set_coverage(self, files: Iterable[tuple[str, str, int]]) -> None:
         """(name, state, entries) of every file of the newest archive that is not a chat."""

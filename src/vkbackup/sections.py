@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC
 from typing import Any, Literal
 
+from vkbackup.errors import BadExportError
 from vkbackup.export import VkExport, body_text, line_text, parse_timestamp, person_id
 
 State = Literal["section", "chats", "index", "skipped", "unknown"]
@@ -327,7 +328,7 @@ class Sections:
             titles = self._albums[section] = {}
             try:
                 items = self.export.items(_ALBUM_LISTS[section])
-            except KeyError:
+            except (KeyError, BadExportError):  # the entries matter more than their titles
                 items = []
             for item in items:
                 link = item.find(".//a[@href]")
