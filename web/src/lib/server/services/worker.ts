@@ -2,8 +2,10 @@ import { z } from 'zod';
 import {
     CATEGORIES,
     JOB_ACTIONS,
+    PLANNED_ACTIONS,
     type BackupPlan,
     type BackupRun,
+    type BackupSchedule,
     type BackupStatus,
 } from '#lib/types/api.ts';
 import { AppError, BadRequest, WorkerError } from '../errors.ts';
@@ -59,7 +61,14 @@ const runsSchema = z.object({
 });
 const okSchema = z.object({ ok: z.literal(true) });
 const refusedSchema = z.object({
-    error: z.enum(['busy', 'no_catalog', 'import_unfinished', 'no_job', 'plan_failed']),
+    error: z.enum([
+        'busy',
+        'no_catalog',
+        'import_unfinished',
+        'no_job',
+        'plan_failed',
+        'not_saved',
+    ]),
 });
 
 const uploadRefusedSchema = z.object({
@@ -79,6 +88,23 @@ const jobSchema = z
     .refine((job) => (!job.kinds?.length && !job.chats) || isDownload(job.action));
 const stopSchema = z.strictObject({ id: z.int().optional() });
 const planSchema = z.object({ files: z.number(), seconds: z.number() });
+
+const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+/** The worker checks this again. */
+const ruleSchema = z.discriminatedUnion('every', [
+    z.strictObject({ every: z.literal('day'), time }),
+    z.strictObject({ every: z.literal('week'), on: z.int().min(1).max(7), time }),
+    z.strictObject({ every: z.literal('month'), on: z.int().min(1).max(28), time }),
+]);
+const rulesSchema = z.partialRecord(z.enum(PLANNED_ACTIONS), ruleSchema);
+const scheduleSchema = z.object({
+    schedule: z.partialRecord(
+        z.enum(PLANNED_ACTIONS),
+        z.object({ every: z.enum(['day', 'week', 'month']), on: z.number(), time: z.string() }),
+    ),
+    next: z.partialRecord(z.enum(PLANNED_ACTIONS), z.string()),
+    timezone: z.string(),
+});
 
 const MAX_ANSWER = 1e6;
 
@@ -155,6 +181,18 @@ export class WorkerClient {
         await this.#ask('/stop', okSchema, { body: data });
     }
 
+    /** Null if the worker is older than the site and knows no schedule. */
+    async schedule(signal?: AbortSignal): Promise<BackupSchedule | null> {
+        return this.#ask('/schedule', scheduleSchema, { signal, missing: null });
+    }
+
+    /** Replaces all rules; `{}` turns the schedule off. */
+    async setSchedule(rules: unknown): Promise<void> {
+        const { success, data } = rulesSchema.safeParse(rules);
+        if (!success) throw new BadRequest('unknown schedule');
+        await this.#ask('/schedule', okSchema, { body: data });
+    }
+
     /** Passes an archive on without holding it in memory. The worker ends it if it stands still. */
     async upload(
         body: ReadableStream<Uint8Array>,
@@ -185,15 +223,16 @@ export class WorkerClient {
         }
     }
 
-    async #ask<T>(
+    async #ask<T, M = never>(
         path: string,
         schema: z.ZodType<T>,
         {
             body,
             signal,
             timeout = AbortSignal.timeout(this.timeoutMs),
-        }: { body?: object; signal?: AbortSignal; timeout?: AbortSignal },
-    ): Promise<T> {
+            missing,
+        }: { body?: object; signal?: AbortSignal; timeout?: AbortSignal; missing?: M },
+    ): Promise<T | M> {
         try {
             const response = await fetch(`http://worker${path}`, {
                 unix: this.socket,
@@ -206,6 +245,7 @@ export class WorkerClient {
             });
             const answer = await readAnswer(response);
             if (response.status === 409) throw new AppError(409, refusedSchema.parse(answer).error);
+            if (response.status === 404 && missing !== undefined) return missing;
             if (!response.ok) throw new Error(`status ${response.status}`);
             return schema.parse(answer);
         } catch (error) {

@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { BACKUP_SOCKET, BACKUP_URL } from '../../playwright.config.ts';
 
 /** A made-up worker, so that the tests decide what happens and nothing is downloaded. */
@@ -23,6 +23,8 @@ let refuse: string | null = null;
 let posts: { path: string; body: unknown }[] = [];
 let plans: { files: number; seconds: number }[] = [];
 let planDelay = 0;
+/** Null for a worker that is too old for a schedule. */
+let planned: { schedule: object; next: object; timezone: string } | null = null;
 /** Bytes of the archives that arrived, and whether the worker stops reading in the middle. */
 let uploads: { bytes: number; complete: boolean }[] = [];
 let standStill = false;
@@ -33,6 +35,7 @@ let server: Server;
 test.beforeEach(async () => {
     [status, runs, refuse, posts, plans, planDelay] = [IDLE, [], null, [], [], 0];
     [uploads, standStill, refuseEarly] = [[], false, false];
+    planned = { schedule: {}, next: {}, timezone: 'UTC+03:00' };
     server = createServer((request, response) => {
         if (request.url === '/upload') {
             const upload = { bytes: 0, complete: false };
@@ -63,8 +66,15 @@ test.beforeEach(async () => {
             };
             if (request.url === '/status') return reply(200, status);
             if (request.url === '/runs') return reply(200, { runs });
+            if (request.url === '/schedule' && request.method === 'GET')
+                return planned ? reply(200, planned) : reply(404, { error: 'not_found' });
             posts.push({ path: request.url!, body: JSON.parse(body) });
             if (refuse) return reply(409, { error: refuse });
+            if (request.url === '/schedule') {
+                const rules = Object.entries(JSON.parse(body) as Record<string, object>);
+                const schedule = rules.map(([action, rule]) => [action, { on: 0, ...rule }]);
+                planned = { ...planned!, schedule: Object.fromEntries(schedule) as object };
+            }
             if (request.url === '/plan') {
                 const plan = plans.shift() ?? { files: 0, seconds: 0 };
                 return void setTimeout(() => reply(200, plan), planDelay);
@@ -901,4 +911,185 @@ test('an unclear answer is not repeated', async ({ page }) => {
     await expect(page.getByText('No clear answer.')).toBeVisible();
     await page.waitForTimeout(2500);
     expect(sent).toBe(1);
+});
+
+const schedule = (page: Page) => page.getByRole('group', { name: 'Schedule' });
+const row = (page: Page, name: string) => schedule(page).getByRole('group', { name });
+const day = (row: Locator) => row.getByRole('combobox', { name: 'Day', exact: true });
+
+test('nothing is planned until the user does it', async ({ page }) => {
+    await page.goto('/backup');
+    const verify = row(page, 'Check stored files');
+    await expect(verify.getByLabel('How often')).toHaveValue('never');
+    await expect(verify.getByLabel('Time')).toHaveCount(0);
+    const save = schedule(page).getByRole('button', { name: 'Save' });
+    await expect(save).toBeDisabled();
+    expect(posts).toEqual([]);
+
+    await verify.getByLabel('How often').selectOption('Every month');
+    await day(verify).selectOption('28');
+    await verify.getByLabel('Time').fill('04:30');
+    const retry = row(page, 'Try failed files again');
+    await retry.getByLabel('How often').selectOption('Every week');
+    await day(retry).selectOption('Sunday');
+    await save.click();
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+    expect(posts).toEqual([
+        {
+            path: '/schedule',
+            body: {
+                retry: { every: 'week', on: 7, time: '03:00' },
+                verify: { every: 'month', on: 28, time: '04:30' },
+            },
+        },
+    ]);
+    await expect(save).toBeDisabled();
+    await expect(schedule(page)).toBeFocused();
+});
+
+test('shows the schedule and turns it off', async ({ page }) => {
+    planned = {
+        schedule: { retry: { every: 'day', on: 0, time: '05:15' } },
+        next: { retry: '2026-03-09T05:15:00+03:00' },
+        timezone: 'UTC+03:00',
+    };
+    await page.goto('/backup');
+    const retry = row(page, 'Try failed files again');
+    await expect(retry.getByLabel('How often')).toHaveValue('day');
+    await expect(day(retry)).toHaveCount(0);
+    await expect(retry.getByLabel('Time')).toHaveValue('05:15');
+    await expect(retry).toContainText('Next: 9 Mar 2026, 05:15');
+    await expect(schedule(page)).toContainText('UTC+03:00');
+    const save = schedule(page).getByRole('button', { name: 'Save' });
+    await expect(save).toBeDisabled(); // `on` of the worker is no change
+
+    await retry.getByLabel('Time').fill('');
+    await expect(save).toBeDisabled();
+    await retry.getByLabel('Time').fill('06:00');
+    await expect(retry).not.toContainText('Next:'); // it is for the old time
+    await save.click();
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]!.body).toEqual({ retry: { every: 'day', time: '06:00' } });
+    await retry.getByLabel('How often').selectOption('Never');
+    await save.click();
+    await expect.poll(() => posts.length).toBe(2);
+    expect(posts[1]!.body).toEqual({});
+});
+
+test('a job that ends does not undo changes to the schedule', async ({ page }) => {
+    await page.goto('/backup');
+    const verify = row(page, 'Check stored files');
+    await verify.getByLabel('How often').selectOption('Every day');
+    const loaded = page.waitForResponse('**/api/v1/backup/schedule');
+    const at = '2026-03-04T10:05:00+00:00';
+    status = {
+        ...IDLE,
+        last_job: { id: 1, action: 'verify', result: 'done', finished_at: at },
+    };
+    await loaded;
+    await expect(page.getByTestId('last-job')).toBeVisible();
+    await expect(verify.getByLabel('How often')).toHaveValue('day');
+});
+
+test('a schedule that was not saved can be sent again', async ({ page }) => {
+    await page.goto('/backup');
+    const verify = row(page, 'Check stored files');
+    await verify.getByLabel('How often').selectOption('Every day');
+    const save = schedule(page).getByRole('button', { name: 'Save' });
+    refuse = 'not_saved';
+    await save.click();
+    await expect(page.getByText('The schedule could not be saved.')).toBeVisible();
+    await expect(verify.getByLabel('How often')).toHaveValue('day');
+    refuse = null;
+    await save.click();
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+});
+
+test('without a clear answer the page looks whether the schedule was saved', async ({ page }) => {
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('How often').selectOption('Every day');
+    await page.route('**/api/v1/backup/schedule', async (route) => {
+        if (route.request().method() === 'GET') return route.continue();
+        // Playwright does not add the login to this request.
+        const Authorization = `Basic ${Buffer.from('me:right').toString('base64')}`;
+        await route.fetch({ headers: { ...route.request().headers(), Authorization } });
+        await route.fulfill({ status: 502, json: { error: 'x' } });
+    });
+    const save = schedule(page).getByRole('button', { name: 'Save' });
+    await save.click();
+    await expect(page.getByText('No clear answer. Check the schedule')).toBeVisible();
+    await expect(save).toBeDisabled(); // it was
+    expect(posts).toHaveLength(1);
+});
+
+test('the schedule cannot be changed while the worker does not answer', async ({ page }) => {
+    await page.goto('/backup');
+    const often = row(page, 'Check stored files').getByLabel('How often');
+    await often.selectOption('Every day');
+    const save = schedule(page).getByRole('button', { name: 'Save' });
+    await expect(save).toBeEnabled();
+    let away = true;
+    await page.route('**/api/v1/backup', (route) =>
+        away ? route.fulfill({ status: 502, json: { error: 'x' } }) : route.continue(),
+    );
+    await expect(often).toBeDisabled();
+    await expect(save).toBeDisabled();
+    away = false;
+    await expect(save).toBeEnabled();
+    await expect(often).toHaveValue('day');
+});
+
+test('a late answer does not bring back an old schedule', async ({ page }) => {
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    let looks = 0;
+    await page.route('**/api/v1/backup/schedule', async (route) => {
+        if (route.request().method() !== 'GET' || ++looks !== 2) return route.continue();
+        await released;
+        await route.fulfill({ json: { schedule: {}, next: {}, timezone: 'UTC+03:00' } });
+    });
+    await page.goto('/backup');
+    const often = row(page, 'Check stored files').getByLabel('How often');
+    await often.selectOption('Every day');
+    const at = '2026-03-04T10:05:00+00:00';
+    status = {
+        ...IDLE,
+        last_job: { id: 1, action: 'verify', result: 'done', finished_at: at },
+    };
+    await expect.poll(() => looks).toBe(2); // this look is slow
+    await schedule(page).getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => looks).toBe(3);
+    await expect(schedule(page).getByRole('button', { name: 'Save' })).toBeDisabled();
+    const late = page.waitForResponse('**/api/v1/backup/schedule');
+    release(null);
+    await late;
+    await page.waitForTimeout(300);
+    await expect(often).toHaveValue('day');
+});
+
+test('an older worker has no schedule', async ({ page }) => {
+    planned = null;
+    const answer = page.waitForResponse('**/api/v1/backup/schedule');
+    await page.goto('/backup');
+    expect((await answer).status()).toBe(200);
+    await expect(page.getByText('Nothing has run yet.')).toBeVisible();
+    await expect(schedule(page)).toHaveCount(0);
+});
+
+test('the schedule fits on a small phone', async ({ page }) => {
+    const rule = { every: 'week', on: 3, time: '05:15' };
+    const next = '2026-12-30T05:15:00+03:00';
+    planned = {
+        schedule: { retry: rule, verify: rule },
+        next: { retry: next, verify: next },
+        timezone: 'America/Argentina/Buenos_Aires',
+    };
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/backup');
+    await expect(schedule(page)).toContainText('Next:');
+    const wide = await schedule(page).evaluate((group) =>
+        [group, ...group.querySelectorAll('*')]
+            .filter((e) => e.getBoundingClientRect().right > innerWidth)
+            .map((e) => e.outerHTML.slice(0, 120)),
+    );
+    expect(wide).toEqual([]);
 });

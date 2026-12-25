@@ -4,6 +4,7 @@
     import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
     import X from '@lucide/svelte/icons/x';
     import { toast } from 'svelte-sonner';
+    import Schedule from '#lib/components/backup/Schedule.svelte';
     import UploadArchive from '#lib/components/backup/UploadArchive.svelte';
     import Section from '#lib/components/charts/Section.svelte';
     import Empty from '#lib/components/common/Empty.svelte';
@@ -61,6 +62,9 @@
     let shown = 0;
     /** What the worker had done when the history was loaded. */
     let runsOf = '';
+    /** The same for the schedule: a job that has started changes its next time. */
+    let scheduleOf = '';
+    let schedule = $state<Schedule>();
     /** What the worker did at the last look. */
     let doing = '';
 
@@ -125,6 +129,7 @@
         const now = `${next.state} ${next.lastJob?.id} ${next.lastJob?.finishedAt}`;
         if (doing && doing !== now) dropPlan(); // there may be other files now
         doing = now;
+        if (now !== scheduleOf && (await schedule?.load())) scheduleOf = now;
         if (now === runsOf) return;
         try {
             const response = await ask('/runs');
@@ -528,6 +533,8 @@
                     {@render task('metadata', t.backup.metadata, t.backup.metadataHint)}
                 </div>
             </Section>
+
+            <Schedule bind:this={schedule} {ask} {reasonOf} disabled={!status || loggedOut} />
 
             {#if runs}
                 <Section title={t.backup.history}>
