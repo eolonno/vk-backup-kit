@@ -131,9 +131,16 @@ describe('http', () => {
             VKBACKUP_LOCAL_ROOT: '/backup',
             VKBACKUP_VIEWER_ALLOWED_HOSTS: 'VK.example.org, nas.local',
         }).allowedHosts;
-        for (const host of ['127.0.0.1:80', '[::1]:80', 'nas:80', 'nas.local', 'vk.example.org.'])
+        for (const host of [
+            '127.0.0.1:80',
+            '[::1]:80',
+            'nas:80',
+            'nas.local',
+            'VK.Example.org.',
+            'app.localhost:80',
+        ])
             expect(hostAllowed(host, names), host).toBe(true);
-        for (const host of ['evil.example', '127.0.0.1.evil.example:80'])
+        for (const host of ['evil.example', '127.0.0.1.evil.example:80', 'evil.notlocalhost'])
             expect(hostAllowed(host, names), host).toBe(false);
     });
 

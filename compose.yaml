@@ -2,8 +2,8 @@
 #
 #   docker compose up -d        then put the ZIP file from VK into ./import
 #
-# Anyone who can open the port can read your messages. Keep it on this computer, your own network
-# or a VPN. Never publish it on the internet.
+# Anyone who can open the port can read your messages and start backups; there is no login. Keep it
+# on this computer, your own network or a VPN. Never publish it on the internet.
 #
 # Settings are in .env, see .env.example. Needs Docker Compose 2.24 or newer.
 

@@ -33,7 +33,11 @@ test('every address that changes something refuses other websites', async ({
         for (const headers of [
             {},
             { Origin: 'http://evil.example' },
+            { Origin: 'null' }, // a sandboxed frame
+            { Origin: 'http://127.0.0.1:1' }, // another service on this computer
             { Origin: baseURL!, 'Sec-Fetch-Site': 'cross-site' },
+            { Origin: baseURL!, 'Sec-Fetch-Site': 'same-site' },
+            { Origin: baseURL!, 'Sec-Fetch-Site': 'none' },
             // Its own name, pointed at this server (DNS rebinding).
             { Origin: 'http://evil.example', Host: 'evil.example' },
             {

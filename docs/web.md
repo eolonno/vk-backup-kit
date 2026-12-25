@@ -60,10 +60,11 @@ In the image, `VKBACKUP_CATALOG_REMOTE` (such as `store:Backups/VK/catalog.sqlit
 catalog at every start if the remote one is newer. It needs a writable `/data`. If the download
 fails, the last catalog is used.
 
-The site answers only to IP addresses, names without a dot such as `nas`, and
-`localhost`. If you open it under another name, such as `vk.example.org` or `nas.local`, put that name
-into `VKBACKUP_VIEWER_ALLOWED_HOSTS`; several are separated by commas. This keeps other websites from
-reading your messages and starting backups through your browser.
+The site answers only to IP addresses, names without a dot such as `nas`, `localhost` and names that
+end with `.localhost`. If you open it under another name, such as `vk.example.org` or `nas.local`, put
+that name into `VKBACKUP_VIEWER_ALLOWED_HOSTS`; several are separated by commas. This keeps other
+websites from reading your messages and starting backups through your browser. It relies on your own
+network: whoever controls the names there could still point one of them to the site.
 
 ## Start backups from the site
 

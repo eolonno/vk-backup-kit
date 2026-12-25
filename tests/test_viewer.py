@@ -711,7 +711,9 @@ def test_the_catalog_is_not_changed(cfg):
         ("localhost", 200),
         ("nas:8080", 200),
         ("VK.example.org.:443", 200),
+        ("app.localhost:8080", 200),
         ("evil.example", 403),
+        ("evil.notlocalhost", 403),
         ("127.0.0.1.evil.example:8080", 403),
     ],
 )

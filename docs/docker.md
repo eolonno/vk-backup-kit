@@ -3,8 +3,9 @@
 One command starts the web app and a worker that imports your archive. You need
 [Docker](https://docs.docker.com/get-docker/) with Compose 2.24 or newer.
 
-> **Anyone who can open the site can read your messages.** By default only your own computer can. Keep
-> it there, in your home network or in a VPN. Do not publish it on the internet.
+> **Anyone who can open the site can read your messages and start backups.** There is no login. By
+> default only your own computer can open it. Keep it there, in your home network or in a VPN. Do not
+> publish it on the internet.
 
 ## Start
 
@@ -25,7 +26,8 @@ images are not available, Docker builds them, which takes a few minutes.
 ## Download the media
 
 The import reads the archive, which has only links to photos, voice messages and files. The worker
-contacts VK only for jobs that you start or plan. To download them, use the Backup page of the site. Or use the terminal:
+contacts VK only for jobs that you start or plan. To download them, use the Backup page of the site, or
+the terminal:
 
 ```bash
 docker compose exec worker vkbackup plan
@@ -129,8 +131,9 @@ To build the images yourself, run `docker compose up -d --build`.
   them later, run `sudo chown -R "$(id -u):$(id -g)" backup`.
 - **"Unknown host name":** you open the site under a name with a dot. Add it to
   `VKBACKUP_VIEWER_ALLOWED_HOSTS`.
-- **"The login was removed":** delete `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD` from `.env`,
-  and make sure that only your own network can reach the site.
+- **"The login was removed":** delete `VKBACKUP_VIEWER_USER` and `VKBACKUP_VIEWER_PASSWORD` from `.env`, or
+  `basic_auth_user` and `basic_auth_password` from your `vkbackup.toml`. Then make sure that only your
+  own network can reach the site.
 
 ## The small viewer
 

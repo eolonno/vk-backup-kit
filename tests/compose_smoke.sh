@@ -118,7 +118,9 @@ upload 202 "$site"
 wait_for "curl -fsS $site/api/v1/chats" "Chat 14"
 
 echo "== a login from an older version is not ignored"
-if docker compose run --rm --no-deps -e VKBACKUP_VIEWER_USER=me web >"$work/login.log" 2>&1; then
+code=0
+timeout 60 docker compose run --rm --no-deps -e VKBACKUP_VIEWER_USER=me web >"$work/login.log" 2>&1 || code=$?
+if [ "$code" = 0 ] || [ "$code" = 124 ]; then
     echo "the site started with a login that does not exist any more" >&2
     exit 1
 fi
