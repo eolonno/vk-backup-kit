@@ -135,6 +135,47 @@ def test_a_damaged_page_costs_nothing_else(catalog, save, monkeypatch):
     assert catalog.totals()["messages"] == 1 and catalog.get_meta("import_running") is None
 
 
+def test_a_damaged_page_still_counts_as_the_newest(catalog, save, monkeypatch):
+    original = indexer.Sections.entries
+
+    def entries(self, name):
+        if name == FRIENDS:
+            raise indexer.BadExportError("the export is damaged")
+        return original(self, name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(indexer.Sections, "entries", entries)
+        save({FRIENDS: [], "profile/friends1.html": [friend(2, "Robert")]})
+    save({FRIENDS: [friend(2, "Bob")]}, age=100)
+    assert rows(catalog, "friends") == [("Robert", 1)]
+
+
+def test_a_damaged_album_list_costs_only_new_titles(catalog, save, monkeypatch):
+    albums = "photos/photo-albums.html"
+    photo = fx.item(fx.main(fx.link(f"{VK}photo1_5")), fx.main("At the sea"))
+    pages = {
+        albums: [fx.item(fx.main(fx.link("photo-albums/7.html", "Summer")))],
+        "photos/photo-albums/7.html": [photo],
+        "photos/photo-albums/8.html": [photo],
+    }
+    save(pages, age=100)
+    before = rows(catalog, "photos", "group_id, album, current")
+    assert before == [("7", "Summer", 1), ("8", "", 1)]
+    original = indexer.VkExport.items
+
+    def items(self, name):
+        if name == albums:
+            raise indexer.BadExportError("the export is damaged")
+        return original(self, name)
+
+    monkeypatch.setattr(indexer.VkExport, "items", items)
+    save(pages)
+    assert rows(catalog, "photos", "group_id, album, current") == before
+    files = coverage(catalog)
+    assert files[albums] == ("damaged", 0)
+    assert files["photos/photo-albums/7.html"] == files["photos/photo-albums/8.html"] == ("read", 1)
+
+
 def test_an_import_that_stops_leaves_no_half_section(catalog, save, monkeypatch):
     save({FRIENDS: [friend(1, "Ann"), friend(2, "Bob")]}, age=100)
     original = indexer.Sections.entries
@@ -235,6 +276,45 @@ def test_switching_texts_off_and_on_adds_nothing(catalog, save):
     assert rows(catalog, "gifts", "text, current") == [(None, 1), (None, 1)]
     save({GIFTS: [said("", "c.png"), said("Hi", "d.png")]})  # the pictures moved as well
     assert rows(catalog, "gifts", "text, current") == [("", 1), ("Hi", 1)]
+
+
+def test_a_text_that_only_an_older_archive_has_comes_back(catalog, save):
+    old, new = {GIFTS: [said("Wow"), said("Nice")]}, {GIFTS: [said("Nice")]}
+    save(old, age=100)
+    save(new)
+    save(new, export={"index_text": False})
+    assert rows(catalog, "gifts", "text") == [(None,), (None,)]
+    save(new)
+    save(old, age=100)
+    assert sorted(rows(catalog, "gifts", "text, current")) == [("Nice", 1), ("Wow", 0)]
+
+
+def test_an_older_archive_without_texts_removes_none(catalog):
+    add(catalog, Entry("gifts", title="A", text="Hi"))
+    add(catalog, Entry("gifts", title="A", text=None), refresh=False)
+    assert ("Hi", 1) in rows(catalog, "gifts", "text, current")
+
+
+def test_entries_without_texts_are_told_apart_by_their_picture(catalog):
+    def one(picture: str, text: str | None) -> Entry:
+        return Entry("gifts", title="A", picture=picture, text=text)
+
+    add(catalog, one("a.png", None), one("b.png", None))
+    add(catalog, one("b.png", "B"), one("a.png", "A"))
+    found = rows(catalog, "gifts", "id, picture, text")
+    assert sorted(found) == [(1, "a.png", "A"), (2, "b.png", "B")]
+
+
+def test_only_one_for_one_is_replaced(catalog):
+    def school(name: str) -> Entry:
+        return Entry("profile", title="School", text=name)
+
+    add(catalog, school("One"))
+    add(catalog, school("Two"), school("Three"))
+    found = sorted(rows(catalog, "profile", "text, current"))
+    assert found == [("One", 0), ("Three", 1), ("Two", 1)]
+    add(catalog, school("Four"))
+    assert len(rows(catalog, "profile")) == 4
 
 
 def test_photos_without_a_link_are_not_replaced(catalog):

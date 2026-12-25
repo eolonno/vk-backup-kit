@@ -366,7 +366,8 @@ class VkExport:
         for match, name in found:
             peer, page = whole_number(match[1]), whole_number(match[2])
             if peer is None or page is None:
-                raise BadExportError("the export has a chat with an impossible number")
+                what = "chat" if peer is None else "page"
+                raise BadExportError(f"the export has a {what} with an impossible number")
             self.pages.append((peer, page, name))
         self.pages.sort()
         if not self.pages:
