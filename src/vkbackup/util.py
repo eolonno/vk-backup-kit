@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
+import stat
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
@@ -52,6 +55,27 @@ def sha256_stream(stream: IO[bytes]) -> tuple[str, int]:
 def sha256_file(path: Path) -> str:
     with path.open("rb") as fh:
         return sha256_stream(fh)[0]
+
+
+def files_below(root: Path) -> Iterator[Path]:
+    """All files in a folder and those inside it. Nothing if it does not exist.
+
+    Unlike `Path.rglob`, which leaves out a folder that it cannot read without a word.
+    """
+
+    def failed(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError | NotADirectoryError):
+            raise exc
+
+    for folder, _folders, names in os.walk(root, onerror=failed):
+        for name in names:
+            path = Path(folder, name)
+            try:
+                if stat.S_ISREG(path.stat().st_mode):
+                    yield path
+            except OSError as exc:  # just removed, or a link that leads nowhere
+                if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+                    raise
 
 
 def now_iso() -> str:

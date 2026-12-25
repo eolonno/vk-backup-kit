@@ -12,7 +12,7 @@ from typing import IO, Self
 
 from vkbackup.errors import StorageError
 from vkbackup.storage.base import FileStat, Options, StorageBackend, check_rel, limited
-from vkbackup.util import CHUNK
+from vkbackup.util import CHUNK, files_below
 
 _TMP_PREFIX = ".vkbackup-"
 
@@ -84,8 +84,12 @@ class LocalBackend(StorageBackend):
 
     def list(self, prefix: str = "") -> Iterator[FileStat]:
         base = self._path(prefix) if prefix else self.root
-        for path in sorted(base.rglob("*")):
-            if path.is_file() and not path.name.startswith(_TMP_PREFIX):
+        try:
+            paths = sorted(files_below(base))
+        except OSError as exc:  # a part of the list would look as if the rest were gone
+            raise StorageError(f"cannot list {prefix or self.root}: {exc.strerror}") from exc
+        for path in paths:
+            if not path.name.startswith(_TMP_PREFIX):
                 yield FileStat(path.relative_to(self.root).as_posix(), path.stat().st_size)
 
     def open_read(self, rel: str) -> AbstractContextManager[IO[bytes]]:
