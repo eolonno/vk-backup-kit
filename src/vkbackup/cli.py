@@ -10,7 +10,6 @@ import os
 import signal
 import sqlite3
 import sys
-import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
@@ -48,7 +47,7 @@ from vkbackup.storage import (
     storage_name,
 )
 from vkbackup.throttle import Policy, PoliteClient
-from vkbackup.util import new_run_id, now_iso, write_json_atomic
+from vkbackup.util import StopFlag, new_run_id, now_iso, write_json_atomic
 from vkbackup.verify import verify_storage
 
 log = logging.getLogger("vkbackup.cli")
@@ -188,7 +187,7 @@ def _stop_like_ctrl_c() -> Iterator[None]:
 
 
 @contextmanager
-def _graceful_stop(event: threading.Event) -> Iterator[None]:
+def _graceful_stop(event: StopFlag) -> Iterator[None]:
     """First Ctrl-C or SIGTERM: finish the current item. Second: stop at once."""
 
     def handler(_signum: int, _frame: object) -> None:
@@ -281,7 +280,7 @@ def cmd_status(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 
 
 def cmd_fetch(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
-    stop = threading.Event()
+    stop = StopFlag()
 
     def sleep(seconds: float) -> None:
         if stop.wait(seconds):
@@ -468,7 +467,7 @@ def cmd_serve(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
 def cmd_worker(cfg: Config, args: argparse.Namespace, run_id: str) -> int:
     from vkbackup.worker import Worker
 
-    stop = threading.Event()
+    stop = StopFlag()
     worker = Worker(cfg, args.config_path, stop=stop)
     signals = (signal.SIGINT, signal.SIGTERM)
     previous = [signal.signal(s, lambda *_: stop.set()) for s in signals]

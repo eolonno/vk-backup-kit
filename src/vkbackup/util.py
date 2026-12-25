@@ -5,12 +5,38 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
 CHUNK = 1 << 20
+_LOOK_S = 0.1
+
+
+class StopFlag:
+    """Like `threading.Event`, but safe to set in a signal handler.
+
+    The handler runs in the main thread, between any two steps of it. If that thread is just inside
+    of `Event.wait`, it holds the lock that `Event.set` needs, and the program hangs for ever.
+    """
+
+    def __init__(self) -> None:
+        self._set = False
+
+    def set(self) -> None:
+        self._set = True
+
+    def is_set(self) -> bool:
+        return self._set
+
+    def wait(self, seconds: float) -> bool:
+        """Wait for the flag, but not longer than this. Returns whether it is set."""
+        end = time.monotonic() + seconds
+        while not self._set and (left := end - time.monotonic()) > 0:
+            time.sleep(min(left, _LOOK_S))
+        return self._set
 
 
 def sha256_stream(stream: IO[bytes]) -> tuple[str, int]:
