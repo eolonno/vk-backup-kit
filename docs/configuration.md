@@ -295,8 +295,13 @@ or a restart of the worker. Later ones are imported as usual.
 with the rules and the `next` times. If a rule cannot be stored, the error is `not_saved`.
 
 A planned job waits until the running one has ended. If the worker was off at that time, or for several
-of them, the job runs once after the start. `retry` downloads from VK everything that is not stored
-yet, with your `[fetch]` limits. The rules are in the state folder and need `worker.socket`.
+of them, the job runs once after the start. If the worker is stopped during a planned job, the job goes
+on at its next time. A planned job goes before a new archive, which is imported afterwards. The rules
+are in the state folder and need `worker.socket`.
+
+`retry` downloads from VK everything that is not stored yet, with your `[fetch]` limits. Each time it
+also asks again for links that failed for good. `verify` reads every stored file, so with a remote
+storage it downloads all of them.
 
 A damaged archive is reported and left alone until you replace it. Chats that could be read before the
 damaged page are kept, and an older archive only adds to them. An archive with a date in the future is

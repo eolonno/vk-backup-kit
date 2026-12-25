@@ -198,8 +198,9 @@ class ExportSource(ABC):
         self.close()
 
 
-#: Pages from VK are far smaller. A small file can unpack to more than fits into memory.
-_MAX_PAGE = 100_000_000
+#: Pages from VK are far smaller. A small file can unpack to more than fits into memory, and the
+#: parser needs up to 20 times the size of a page.
+_MAX_PAGE = 50_000_000
 
 
 class ZipSource(ExportSource):
