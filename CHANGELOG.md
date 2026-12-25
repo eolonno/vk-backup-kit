@@ -43,6 +43,7 @@ All notable changes are listed here. The format follows
 ### Fixed
 
 - `fetch` and the worker could hang for ever if they were stopped at an unlucky moment.
+- An archive with a page that unpacks to more than 100 MB is refused, instead of filling the memory.
 
 ## [0.1.0] - 2026-12-23
 

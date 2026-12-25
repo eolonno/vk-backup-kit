@@ -6,6 +6,7 @@ from datetime import timedelta, timezone
 import pytest
 
 from tests import fake_export as fx
+from vkbackup import export as export_module
 from vkbackup.errors import BadExportError, ExportError
 from vkbackup.export import (
     VkExport,
@@ -180,3 +181,15 @@ def test_an_archive_with_a_password_is_a_bad_export(tmp_path):
     path.write_bytes(data)
     with open_export(path) as source, pytest.raises(BadExportError):
         source.read("messages/1/messages0.html")
+
+
+def test_a_page_that_unpacks_to_too_much_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(export_module, "_MAX_PAGE", 1000)
+    path = tmp_path / "Archive.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("fits.html", "x" * 1000)
+        archive.writestr("bomb.html", "x" * 1001)
+    with open_export(path) as source:
+        assert len(source.read("fits.html")) == 1000
+        with pytest.raises(BadExportError, match="too large"):
+            source.read("bomb.html")

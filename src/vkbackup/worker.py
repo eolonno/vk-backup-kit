@@ -131,12 +131,13 @@ class Worker:
         self._status_failed = False
         self._status: dict[str, Any] = {"state": "starting", "error": None}
         self._lock = threading.RLock()  # for the jobs, which come from another thread
+        self._memory_lock = threading.Lock()  # apart, because a slow disk must not block a stop
         self._job: dict[str, Any] | None = None
         self._last_job: dict[str, Any] | None = None
         #: Goes on after a restart, so that an old page cannot stop a new job by its number.
         self._job_number = int(time.time())
         last = self._memory.get("job")
-        if type(last) is int and last < 2**53:  # more is not exact in JavaScript
+        if type(last) is int and last < 2**52:  # JavaScript is exact up to 2**53
             self._job_number = max(self._job_number, last)
         self._job_begun = False
         self._planning = threading.Lock()
@@ -183,6 +184,7 @@ class Worker:
                     self._write_status("failed", "worker")
                     self._rest(_RETRY_S)
                 self._rest(self.cfg.worker.poll_s)
+        self._uploads.close()
         log_event(log, "worker_stopped", "worker stopped")
 
     def _control(self) -> AbstractContextManager[None]:
@@ -250,6 +252,7 @@ class Worker:
                 "version": __version__,
                 "job": self._job and {key: self._job[key] for key in ("id", "action")},
                 "last_job": self._last_job,
+                "imports": self._imports,  # since the start, also those without a job
             }
 
     def runs(self) -> list[dict[str, Any]]:
@@ -296,11 +299,10 @@ class Worker:
             if action != "import":
                 self._require_catalog()
             self._job_number += 1
-            with suppress(OSError):  # a full disk; the time is nearly always enough
-                self._remember(job=self._job_number)
-            self._job = {
-                "id": self._job_number, "action": action, "kinds": kinds, "chats": chats,
-            }  # fmt: skip
+            number = self._job_number
+            self._job = {"id": number, "action": action, "kinds": kinds, "chats": chats}
+        with suppress(OSError):  # a full disk; the time is nearly always enough
+            self._remember(job=number)
 
     def stop_job(self, number: int | None = None) -> None:
         """Stop the running job, or only the one with this number."""
@@ -328,16 +330,19 @@ class Worker:
 
     def _begin_job(self) -> dict[str, Any] | None:
         with self._lock:
-            if self._job and not self._job_begun:
+            job = self._job
+            begins = job is not None and not self._job_begun
+            if job and begins:
                 self._job_begun = True
-                self._job["imports"] = self._imports
-                log_event(log, "job_started", f"job started: {self._job['action']}")
-                if self._job["action"] == "import":  # also what was stopped or given up
+                job["imports"] = self._imports
+                log_event(log, "job_started", f"job started: {job['action']}")
+                if job["action"] == "import":  # also what was stopped or given up
                     self._held = {}
                     self._pauses.clear()
-                    self._remember(bad=None)
                     self._checked = False
-            return self._job
+        if job and begins and job["action"] == "import":
+            self._remember(bad=None)
+        return job
 
     def _stopping(self) -> bool:
         return self.stop.is_set() or self._stop_job.is_set()
@@ -561,7 +566,7 @@ class Worker:
         return data if isinstance(data, dict) else {}
 
     def _remember(self, **values: Any) -> None:
-        with self._lock:  # new jobs come from another thread
+        with self._memory_lock:  # new jobs come from another thread
             self._memory.update(values)
             write_json_atomic(self._memory_path, self._memory)
 

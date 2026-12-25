@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import os
+import select
+import signal
 import subprocess
 import sys
 import threading
 import time
 from contextlib import suppress
 
+import pytest
+
 from vkbackup import cli
+from vkbackup.errors import Interrupted
 from vkbackup.fetcher import Fetcher
 from vkbackup.util import StopFlag
 from vkbackup.worker import Worker
@@ -67,3 +73,44 @@ def test_the_commands_use_it(project, monkeypatch):
     with suppress(ZeroDivisionError):
         project.run("fetch")
     assert [type(stop) for stop in seen] == [StopFlag, StopFlag]
+
+
+def test_the_second_ctrl_c_stops_at_once(caplog):
+    flag = StopFlag()
+    with cli._graceful_stop(flag):
+        signal.raise_signal(signal.SIGINT)
+        assert flag.is_set()
+        with pytest.raises(KeyboardInterrupt):
+            signal.raise_signal(signal.SIGINT)
+    assert caplog.records == []  # the signal may come while a line is being logged
+
+
+def test_the_first_ctrl_c_is_answered_in_a_terminal(monkeypatch):
+    ours, theirs = os.openpty()
+    with os.fdopen(ours, "rb", buffering=0) as screen, os.fdopen(theirs, "w") as terminal:
+        monkeypatch.setattr(sys, "stderr", terminal)
+        with cli._graceful_stop(StopFlag()):
+            signal.raise_signal(signal.SIGTERM)
+        assert select.select([screen], [], [], 5)[0], "nothing was written"
+        assert b"press Ctrl-C again" in screen.read(1000)
+
+
+def test_a_stop_ends_a_pause(project, monkeypatch):
+    sleeps, seen = [], []
+    real = cli.PoliteClient
+
+    def client(*args, sleep, **more):
+        sleeps.append(sleep)
+        return real(*args, sleep=sleep, **more)
+
+    def run(self, *_args, **_more):
+        self.stop.set()
+        with pytest.raises(Interrupted):
+            sleeps[0](600)
+        seen.append(True)
+
+    monkeypatch.setattr(cli, "PoliteClient", client)
+    monkeypatch.setattr(Fetcher, "run", run)
+    project.run("index")
+    project.run("fetch")
+    assert seen == [True]

@@ -186,15 +186,22 @@ def _stop_like_ctrl_c() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
+_STOPPING = b"\nstopping after the current item; press Ctrl-C again to stop at once\n"
+
+
 @contextmanager
 def _graceful_stop(event: StopFlag) -> Iterator[None]:
     """First Ctrl-C or SIGTERM: finish the current item. Second: stop at once."""
+
+    terminal = sys.stderr.fileno() if sys.stderr is not None and sys.stderr.isatty() else None
 
     def handler(_signum: int, _frame: object) -> None:
         if event.is_set():
             raise KeyboardInterrupt
         event.set()
-        log.warning("stopping after the current item; press Ctrl-C again to stop at once")
+        if terminal is not None:  # not through the log, which may be in the middle of a line
+            with suppress(OSError):
+                os.write(terminal, _STOPPING)
 
     signals = (signal.SIGINT, signal.SIGTERM)
     previous = [signal.signal(s, handler) for s in signals]
