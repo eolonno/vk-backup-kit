@@ -22,6 +22,7 @@ from vkbackup.storage import (
     create_backend,
     public_name,
 )
+from vkbackup.storage import local as local_module
 from vkbackup.storage import rclone as rclone_module
 from vkbackup.util import files_below
 
@@ -362,6 +363,26 @@ def test_a_folder_without_permission_does_not_look_empty(tmp_path):
     finally:
         closed.chmod(0o700)
     assert [s.path for s in backend.list()] == ["closed/b", "open/a"]
+
+
+def test_a_half_written_file_is_not_listed(tmp_path):
+    (tmp_path / "a").write_text("x")
+    (tmp_path / ".vkbackup-1.part").write_text("x")
+    assert [s.path for s in LocalBackend(tmp_path).list()] == ["a"]
+
+
+def test_a_file_that_disappears_while_listing_is_left_out(tmp_path, monkeypatch):
+    backend = LocalBackend(tmp_path)
+    for name in ("a", "b", "c"):
+        (tmp_path / name).write_text("x")
+
+    def files(root):
+        found = list(files_below(root))
+        (tmp_path / "b").unlink(missing_ok=True)
+        return found
+
+    monkeypatch.setattr(local_module, "files_below", files)
+    assert [s.path for s in backend.list()] == ["a", "c"]
 
 
 def test_files_below_a_folder(tmp_path, monkeypatch):

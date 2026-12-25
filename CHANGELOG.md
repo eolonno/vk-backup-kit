@@ -61,8 +61,8 @@ All notable changes are listed here. The format follows
   worker try the same archive again and again.
 - One invalid link, or a damaged list of files in the ZIP, no longer does the same.
 - A folder without read permission in an unpacked archive was left out without a word, with all chats
-  in it. The import now stops and says so. `organize` on a local storage no longer takes the files in
-  such a folder for deleted ones.
+  in it. The import now stops and names the top folder. `organize` on a local storage no longer takes
+  the files in such a folder for deleted ones.
 
 ## [0.1.0] - 2026-12-23
 
