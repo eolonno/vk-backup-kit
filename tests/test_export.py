@@ -415,9 +415,9 @@ def test_a_wrong_start_of_the_file_list_is_a_bad_export(tmp_path):
         open_export(path)
 
 
-@pytest.mark.parametrize(("code", "damaged"), [(errno.EINVAL, True), (errno.EIO, False)])
-def test_a_failing_disk_is_not_a_bad_export(tmp_path, monkeypatch, code, damaged):
-    """Some versions of Python report an impossible position in the file as EINVAL."""
+@pytest.mark.parametrize("code", [errno.EINVAL, errno.EIO])
+def test_a_failing_disk_is_not_a_bad_export(tmp_path, monkeypatch, code):
+    """The archive can be fine, so the worker has to try it again."""
 
     def fail(_path):
         raise OSError(code, os.strerror(code))
@@ -425,7 +425,18 @@ def test_a_failing_disk_is_not_a_bad_export(tmp_path, monkeypatch, code, damaged
     monkeypatch.setattr(export_module, "ZipSource", fail)
     with pytest.raises(ExportError) as error:
         open_export(tmp_path / "Archive.zip")
-    assert isinstance(error.value, BadExportError) is damaged
+    assert not isinstance(error.value, BadExportError)
+
+
+def test_a_page_before_the_start_of_the_file_is_a_bad_export(tmp_path):
+    path = fx.build(tmp_path / "Archive.zip", {fx.ALICE: ("Alice", [])})
+    data = bytearray(path.read_bytes())
+    end = data.rindex(b"PK\x05\x06")
+    start = int.from_bytes(data[end + 16 : end + 20], "little")
+    data[end + 16 : end + 20] = (start + 2000).to_bytes(4, "little")  # where the list starts
+    path.write_bytes(data)
+    with pytest.raises(BadExportError), open_export(path) as source:
+        source.read(source.names()[0])
 
 
 @pytest.mark.parametrize("name", [b"\xff\xfe", b"xx"])

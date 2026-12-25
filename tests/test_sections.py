@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import timedelta, timezone
+from typing import Any
 
 import pytest
 
@@ -13,6 +14,8 @@ from vkbackup.sections import Entry, Sections, place
 
 TZ = timezone(timedelta(hours=3))
 AT = "2022-04-04T07:05:00+03:00"
+WRITTEN = "4 Apr 2022 at 7:05 am"
+DATE: dict[str, Any] = {"ts_iso": AT, "date_text": WRITTEN}
 VK = "https://vk.ru/"
 PHOTO = "https://sun9-1.userapi.com/a.jpg?size=1&sign=x"
 
@@ -27,9 +30,9 @@ def sections(tmp_path) -> Iterator[Sections]:
 @pytest.mark.parametrize(
     ("name", "entries"),
     [
-        ("profile/name-changes.html", [Entry("names", text="Olga Old to Olga Owner", ts_iso=AT)]),
+        ("profile/name-changes.html", [Entry("names", text="Olga Old to Olga Owner", **DATE)]),
         ("profile/friends0.html",
-         [Entry("friends", person_id=2002, title="Alice Example", url=f"{VK}id2002", ts_iso=AT)]),
+         [Entry("friends", person_id=2002, title="Alice Example", url=f"{VK}id2002", **DATE)]),
         ("profile/friends-requests0.html",
          [Entry("requests", person_id=3003, title="Bob Example", url=f"{VK}id3003")]),
         ("profile/friends-idols0.html",
@@ -40,29 +43,29 @@ def sections(tmp_path) -> Iterator[Sections]:
           Entry("subscriptions", title="Named page", url=f"{VK}some_name")]),
         ("profile/gifts.html",
          [Entry("gifts", person_id=2002, title="Alice Example", text="Happy day!\n- Alice",
-                picture=f"{VK}images/gift/7/256.png", ts_iso=AT),
+                picture=f"{VK}images/gift/7/256.png", **DATE),
           Entry("gifts", person_id=-56, title="Dogs",
-                picture=f"{VK}images/gift/8/256.png", ts_iso=AT)]),
-        ("profile/stories.html", [Entry("stories", url=f"{VK}story1001_1", ts_iso=AT)]),
+                picture=f"{VK}images/gift/8/256.png", **DATE)]),
+        ("profile/stories.html", [Entry("stories", url=f"{VK}story1001_1", **DATE)]),
         ("profile/documents.html",
-         [Entry("documents", title="plan.pdf", url=f"{VK}doc1001_2", ts_iso=AT)]),
+         [Entry("documents", title="plan.pdf", url=f"{VK}doc1001_2", **DATE)]),
         ("comments/comments.html",
-         [Entry("comments", text="Nice", url=f"{VK}wall-55_1?reply=2", ts_iso=AT),
-          Entry("comments", url=f"{VK}wall-55_1?reply=3", ts_iso=AT,
+         [Entry("comments", text="Nice", url=f"{VK}wall-55_1?reply=2", **DATE),
+          Entry("comments", url=f"{VK}wall-55_1?reply=3", **DATE,
                 attachments=(("Photo", f"{VK}photo5_6"),))]),
         ("comments/comments100.html",
-         [Entry("comments", text="Old one", url=f"{VK}wall2002_1?reply=4", ts_iso=AT)]),
+         [Entry("comments", text="Old one", url=f"{VK}wall2002_1?reply=4", **DATE)]),
         ("likes/photo/likes0.html", [Entry("likes", group="photo", url=f"{VK}photo-55_9")]),
         ("likes/wall/likes0.html", [Entry("likes", group="wall", url=f"{VK}wall-55_9")]),
         ("photos/photo-albums/-6.html",
          [Entry("photos", group="-6", album="Profile photos", text="At the sea", url=f"{VK}photo1001_5",
-                picture=PHOTO, ts_iso=AT)]),
+                picture=PHOTO, **DATE)]),
         ("photos/photo-comments/5/comments0.html",
          [Entry("photo_comments", group="5", person_id=2002, title="Alice Example", text="Wow!",
-                ts_iso=AT)]),
+                **DATE)]),
         ("video/video-albums/-2.html",
          [Entry("videos", group="-2", album="Uploaded", title="My film", url=f"{VK}video1001_3",
-                extra="1:05 | 9 views", ts_iso=AT)]),
+                extra="1:05 | 9 views", **DATE)]),
         ("audio/audio-albums/7/audios0.html",
          [Entry("music", group="7", album="Mine", title="Band — Song", extra="3:21")]),
         ("bookmarks/post/bookmarks0.html", [Entry("bookmarks", group="post", url=f"{VK}wall-55_8")]),
@@ -73,7 +76,7 @@ def sections(tmp_path) -> Iterator[Sections]:
          [Entry("apps", title="Chess", url=f"{VK}app77",
                 extra="Install date: unknown\nAccess to friends")]),
         ("wall/wall0.html",
-         [Entry("wall", text="Hello\nwall", url=f"{VK}wall1001_1", ts_iso=AT,
+         [Entry("wall", text="Hello\nwall", url=f"{VK}wall1001_1", **DATE,
                 attachments=(("Photo", f"{VK}photo5_6"),))]),
     ],
 )  # fmt: skip
@@ -94,13 +97,14 @@ def test_the_profile_has_no_contact_data(sections):
 
 
 @pytest.mark.parametrize(
-    "label",
-    ["Телефон", "Моб. тел.", "Электронный адрес", "Skype", "Telegram", "Kontakt", "Устройства", ""],
-)
-def test_only_the_label_of_an_unknown_field_is_kept(tmp_path, label):
+    ("label", "kept"),
+    [("Телефон", True), ("Skype", True), ("Электронная почта", True), ("Моб. тел.", False),
+     ("Telegram", False), ("Kontakt", False), ("", False)],
+)  # fmt: skip
+def test_only_the_label_of_a_contact_field_is_kept(tmp_path, label, kept):
     entry = fx.item(fx.small(label), "<div>SECRET</div>", '<img src="SECRET">')
     assert read(tmp_path, "profile/page-info.html", entry) == [
-        Entry("profile", title=label, hidden=True)
+        Entry("profile", title=label if kept else "", hidden=True)
     ]
 
 
@@ -182,7 +186,7 @@ def test_a_name_that_looks_like_a_date_is_not_the_date(tmp_path):
 
 def test_a_gift_without_a_sender_keeps_its_date(tmp_path):
     entry = fx.item(fx.main(), fx.main("Hi"), fx.small("4 Apr 2022 at 7:05 am"))
-    assert read(tmp_path, "profile/gifts.html", entry) == [Entry("gifts", text="Hi", ts_iso=AT)]
+    assert read(tmp_path, "profile/gifts.html", entry) == [Entry("gifts", text="Hi", **DATE)]
 
 
 def test_a_comment_without_a_text_part(tmp_path):
@@ -213,14 +217,14 @@ def test_people_without_a_link_keep_their_name(tmp_path):
     date = "4 Apr 2022 at 7:05 am"
     for name, entry, wanted in [
         ("profile/friends0.html", fx.item(fx.main("DELETED"), fx.small(date)),
-         Entry("friends", title="DELETED", ts_iso=AT)),
+         Entry("friends", title="DELETED", **DATE)),
         ("profile/subscriptions0.html", fx.item(fx.main("Gone")),
          Entry("subscriptions", title="Gone")),
         ("profile/gifts.html", fx.item(fx.main(), fx.main("Hi"), fx.small(f"Unknown sender {date}")),
-         Entry("gifts", title="Unknown sender", text="Hi", ts_iso=AT)),
+         Entry("gifts", title="Unknown sender", text="Hi", **DATE)),
         ("photos/photo-comments/5/comments0.html",
          fx.item(fx.main(f'<div class="reply-header">DELETED {date}</div>'), fx.main("Wow")),
-         Entry("photo_comments", group="5", title="DELETED", text="Wow", ts_iso=AT)),
+         Entry("photo_comments", group="5", title="DELETED", text="Wow", **DATE)),
     ]:  # fmt: skip
         assert read(tmp_path, name, entry) == [wanted]
 
@@ -252,3 +256,51 @@ def test_an_emoji_is_not_the_picture_of_a_gift(tmp_path):
     text = 'Hi <img class="emoji" src="/emoji/1.png" alt="😀">'
     (gift,) = read(tmp_path, "profile/gifts.html", fx.item(fx.main(), fx.main(text)))
     assert (gift.text, gift.picture) == ("Hi 😀", "")
+
+
+@pytest.mark.parametrize("label", ["olga.owner", "Skype: olga_owner", "olga (at) example.org"])
+def test_a_label_that_can_be_a_value_is_not_kept(tmp_path, label):
+    entry = fx.item(fx.small(label), "<div>SECRET</div>")
+    assert read(tmp_path, "profile/page-info.html", entry) == [Entry("profile", hidden=True)]
+
+
+def test_a_field_with_a_second_label_is_hidden(tmp_path):
+    entry = fx.item(fx.small("City"), fx.small("Mobile"), "<div>SECRET</div>")
+    assert read(tmp_path, "profile/page-info.html", entry) == [
+        Entry("profile", title="Mobile", hidden=True)
+    ]
+
+
+def test_all_values_of_a_field_are_kept(tmp_path):
+    entry = fx.item(fx.small("Languages"), "<div>English</div>", "<div>Polish</div>")
+    assert read(tmp_path, "profile/page-info.html", entry) == [
+        Entry("profile", title="Languages", text="English\nPolish")
+    ]
+
+
+def test_a_link_title_that_is_part_of_the_address_is_kept(tmp_path):
+    entry = fx.item(fx.main(fx.link(f"{VK}news/5", "news")), fx.small())
+    (found,) = read(tmp_path, "bookmarks/post/bookmarks0.html", entry)
+    assert (found.title, found.url) == ("news", f"{VK}news/5")
+
+
+@pytest.mark.parametrize(
+    ("text", "title", "moment", "written"),
+    [
+        (f"1 Jan 2001 at 1:00 am {WRITTEN}", "1 Jan 2001 at 1:00 am", AT, WRITTEN),
+        (f"{WRITTEN} Bob {WRITTEN}", f"{WRITTEN} Bob", AT, WRITTEN),
+        ("Bob 31 Feb 2022 at 7:05 am", "Bob", None, "31 Feb 2022 at 7:05 am"),
+        ("Bob le 4 avril", "Bob le 4 avril", None, ""),
+    ],
+)
+def test_the_date_behind_a_deleted_person(tmp_path, text, title, moment, written):
+    entry = fx.item(fx.main(), fx.main("Hi"), fx.small(text))
+    assert read(tmp_path, "profile/gifts.html", entry) == [
+        Entry("gifts", title=title, text="Hi", ts_iso=moment, date_text=written)
+    ]
+
+
+def test_a_date_in_its_own_element(tmp_path):
+    sender = f"{fx.link(f'{VK}id2002', 'Alice')} <span>{WRITTEN}</span>"
+    (gift,) = read(tmp_path, "profile/gifts.html", fx.item(fx.main(), fx.main(), fx.small(sender)))
+    assert (gift.title, gift.ts_iso, gift.date_text) == ("Alice", AT, WRITTEN)

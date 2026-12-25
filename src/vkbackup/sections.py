@@ -25,7 +25,7 @@ class Entry:
     url: str = ""
     picture: str = ""
     ts_iso: str | None = None
-    date_text: str = ""  # only if the date cannot be read
+    date_text: str = ""  # as written; does not depend on the time zone
     extra: str = ""
     attachments: tuple[tuple[str, str], ...] = ()  # description and link
     hidden: bool = False  # left out on purpose; only the title says what it was
@@ -169,6 +169,23 @@ _PROFILE = frozenset(
         "языки",
     }
 )
+#: Contact fields that VK is known to have. Any other label can be a value itself and is not kept.
+_CONTACT = frozenset(
+    {
+        "alt. phone",
+        "email",
+        "linked device",
+        "mobile",
+        "phone number",
+        "skype",
+        "доп. телефон",
+        "мобильный телефон",
+        "номер телефона",
+        "привязанное устройство",
+        "телефон",
+        "электронная почта",
+    }
+)
 _VK_RE = re.compile(r"^(?:https?://)?(?:m\.)?vk\.(?:com|ru)/")
 _ALBUM_RE = re.compile(r"^(?:photo|video|audio)-albums/(-?\w+)(?:/audios\d+)?\.html$")
 _ALBUM_LISTS = {
@@ -236,7 +253,7 @@ def _src(image: Any) -> str:
 def _link_title(link: Any) -> str:
     """The text of a link, unless it is only the address again."""
     text = line_text(link)
-    return "" if _VK_RE.sub("", text) in _url(link) else text
+    return "" if _VK_RE.sub("", text) == _VK_RE.sub("", _url(link)) else text
 
 
 def _person(link: Any) -> dict[str, Any]:
@@ -280,8 +297,9 @@ class Sections:
 
     def _date(self, text: str | None) -> dict[str, Any]:
         text = " ".join((text or "").split())
-        moment = parse_timestamp(text, self.export.tz)[1]
-        return {"ts_iso": moment} if moment else {"date_text": text}
+        found, moment = parse_timestamp(text, self.export.tz)
+        # Without the text around it, such as a number of comments, which can change.
+        return {"ts_iso": moment, "date_text": found or text}
 
     def _below(self, item: _Item) -> dict[str, Any]:
         """The date at the end of most entries."""
@@ -293,20 +311,28 @@ class Sections:
             return {}
         link = part.find(".//a[@href]")
         if link is not None:
-            return {**_person(link), **self._date(link.tail)}
-        text = line_text(part)
-        found, moment = parse_timestamp(text, self.export.tz)
-        return {"title": text.replace(found or "", "").strip(), "ts_iso": moment}
+            behind = [link.tail or ""]
+            for node in link.itersiblings():
+                behind += [line_text(node), node.tail or ""]
+            return {**_person(link), **self._date(" ".join(behind))}
+        text = rest = line_text(part)
+        date = ""
+        while found := parse_timestamp(rest, self.export.tz)[0]:  # the last one
+            date, rest = found, rest.partition(found)[2]
+        before, _, after = text.rpartition(date) if date else (text, "", "")
+        return {"title": f"{before.strip()} {after.strip()}".strip(), **self._date(date)}
 
     # -- one reader per kind of page ----------------------------------------------------
 
     def _profile(self, item: _Item) -> dict[str, Any]:
-        label = line_text(item.smalls[0]) if item.smalls else ""
-        if label.lower() not in _PROFILE:
-            # Without a label, this can be the value itself.
-            return {"title": "" if re.search(r"[\d@]", label) else label, "hidden": True}
+        labels = [line_text(part) for part in item.smalls]
+        label = labels[0] if labels else ""
+        # With a second label, the value can belong to that one.
+        if len(labels) != 1 or label.lower() not in _PROFILE:
+            known = next((text for text in labels if text.lower() in _CONTACT), "")
+            return {"title": known, "hidden": True}
         values = item.node.xpath("./div[not(@class)]")
-        text = body_text(values[0]) if values else ""
+        text = "\n".join(text for value in values if (text := body_text(value)))
         return {"title": label, "text": text, "picture": _src(item.node.find("./img[@src]"))}
 
     def _names(self, item: _Item) -> dict[str, Any]:
