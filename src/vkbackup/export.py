@@ -12,6 +12,7 @@ import zipfile
 import zlib
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -108,8 +109,10 @@ def categorize(type_text: str, url: str | None = None) -> str:
     """Normalise the export's attachment description (English or Russian)."""
     text = type_text.strip().lower()
     category = next((c for c, pat in _CATEGORY_PATTERNS if re.search(pat, text)), "other")
-    if category in ("doc", "audio") and url and urlsplit(url).path.lower().endswith(".ogg"):
-        return "voice"
+    if category in ("doc", "audio") and url:
+        with suppress(ValueError):  # not a valid link
+            if urlsplit(url).path.lower().endswith(".ogg"):
+                return "voice"
     return category
 
 
@@ -264,8 +267,10 @@ def open_export(path: Path) -> ExportSource:
         return ZipSource(path)
     except FileNotFoundError:
         raise ExportError(f"export not found: {path}") from None
-    except zipfile.BadZipFile as exc:
-        raise BadExportError(f"cannot open export {path}: {exc}") from exc
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
+        # The last two: an unknown version of the format, or a broken file name
+        reason = "a file name is damaged" if isinstance(exc, UnicodeDecodeError) else exc
+        raise BadExportError(f"cannot open export {path}: {reason}") from exc
     except OSError as exc:
         raise ExportError(f"cannot open export {path}: {exc}") from exc
 
