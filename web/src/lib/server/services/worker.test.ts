@@ -174,6 +174,42 @@ describe('the worker', () => {
         await expect(away.plan({ action: 'fetch' })).rejects.toMatchObject({ status: 502 });
     });
 
+    test('gets an archive as a stream with its length', async () => {
+        answer = () => Response.json({ ok: true }, { status: 202 });
+        const body = () => new Blob(['PK', 'x'.repeat(10)]).stream();
+        await worker.upload(body(), 12);
+        expect(seen).toEqual([{ method: 'POST', path: '/upload', body: `PK${'x'.repeat(10)}` }]);
+        for (const error of ['busy', 'not_zip', 'no_space', 'not_writable']) {
+            answer = () => Response.json({ error }, { status: 409 });
+            await expect(worker.upload(body(), 12)).rejects.toMatchObject({
+                status: 409,
+                message: error === 'busy' ? 'upload_busy' : error,
+            });
+        }
+        answer = () => Response.json({ error: 'too_large' }, { status: 413 });
+        await expect(worker.upload(body(), 12)).rejects.toMatchObject({
+            status: 413,
+            message: 'too_large',
+        });
+        answer = () => Response.json({ error: '/secret/path' }, { status: 409 });
+        await expect(worker.upload(body(), 12)).rejects.toMatchObject({ status: 502 });
+    });
+
+    test('ends an upload when the visitor has left', async () => {
+        const { promise: released, resolve: release } = Promise.withResolvers<null>();
+        answer = () => released.then(() => Response.json({ ok: true }, { status: 202 }));
+        const visitor = new AbortController();
+        const upload = worker.upload(new Blob(['PK']).stream(), 2, visitor.signal);
+        setTimeout(() => visitor.abort(), 50);
+        setTimeout(() => release(null), 1000);
+        await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
+    test('may take longer for an archive than for other requests', async () => {
+        answer = () => Bun.sleep(600).then(() => Response.json({ ok: true }, { status: 202 }));
+        await worker.upload(new Blob(['PK']).stream(), 2);
+    });
+
     test('stops only the job that is meant', async () => {
         answer = () => Response.json({ ok: true }, { status: 202 });
         await worker.stop({ id: 1798160000 });

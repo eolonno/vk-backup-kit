@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { LOGIN_URL } from '../../playwright.config.ts';
 
@@ -8,7 +9,7 @@ test('without a login nobody can start a job', async ({ request, baseURL }) => {
     const info = await request.get('/api/v1/backup');
     expect(await info.json()).toEqual({ access: 'no_login', status: null });
     expect(await (await request.get('/api/v1/backup/runs')).json()).toEqual({ runs: [] });
-    for (const path of ['jobs', 'plan', 'stop']) {
+    for (const path of ['jobs', 'plan', 'stop', 'upload']) {
         const reply = await request.post(`/api/v1/backup/${path}`, {
             headers: { Origin: baseURL! },
             data: JOB,
@@ -34,6 +35,45 @@ test('jobs need the login, this site and JSON', async ({ request }) => {
     expect(await post({ ...login, ...here, 'Content-Type': 'text/xml' }, 'x')).toBe(415);
     expect(await post({ ...login, ...here }, { action: 'serve' })).toBe(400);
     expect(await post({ ...login, ...here })).toBe(502); // allowed, but there is no worker
+});
+
+test('an upload needs the login, this site, a type and a length', async ({ request }) => {
+    const post = async (headers: Record<string, string>, data = Buffer.from('PK')) =>
+        (await request.post(`${LOGIN_URL}/api/v1/backup/upload`, { headers, data })).status();
+    const zip = { 'Content-Type': 'application/zip' };
+    const here = { Origin: LOGIN_URL };
+    expect(await post({ ...zip, ...here })).toBe(401);
+    expect(await post({ ...zip, ...login })).toBe(403);
+    expect(await post({ ...zip, ...login, Origin: 'http://evil.example' })).toBe(403);
+    expect(await post({ ...login, ...here, 'Content-Type': 'text/xml' })).toBe(415);
+    expect(await post({ ...zip, ...login, ...here }, Buffer.alloc(0))).toBe(400);
+    expect(await post({ ...zip, ...login, ...here })).toBe(502); // allowed, but there is no worker
+});
+
+test('only an upload may be large', async ({ request }) => {
+    const headers = { ...login, Origin: LOGIN_URL };
+    const data = { action: 'verify', more: 'x'.repeat(600_000) };
+    const reply = await request.post(`${LOGIN_URL}/api/v1/backup/jobs`, { headers, data });
+    expect(reply.status()).toBe(413);
+});
+
+test('the limit also holds without a length', async () => {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+        const headers = { ...login, Origin: LOGIN_URL, 'Content-Type': 'application/json' };
+        const post = httpRequest(
+            `${LOGIN_URL}/api/v1/backup/jobs`,
+            { method: 'POST', headers },
+            (reply) => {
+                reply.resume();
+                resolve(reply.statusCode);
+            },
+        );
+        post.on('error', reject);
+        post.write('{"action":"verify","more":"'); // in parts, so there is no Content-Length
+        post.write('x'.repeat(600_000));
+        post.end('"}');
+    });
+    expect(status).toBe(413);
 });
 
 test('everything else stays read-only', async ({ request }) => {

@@ -62,6 +62,10 @@ const refusedSchema = z.object({
     error: z.enum(['busy', 'no_catalog', 'import_unfinished', 'no_job', 'plan_failed']),
 });
 
+const uploadRefusedSchema = z.object({
+    error: z.enum(['busy', 'not_zip', 'no_space', 'not_writable', 'too_large']),
+});
+
 const isDownload = (action: string) => action === 'fetch' || action === 'retry';
 
 /** The worker checks this again. */
@@ -86,6 +90,21 @@ async function readAnswer(response: Response): Promise<unknown> {
         if (text.length > MAX_ANSWER) throw new Error('the answer is too long');
     }
     return JSON.parse(text + decoder.decode());
+}
+
+/**
+ * The same data, but ending it early does not close the connection to the visitor. Otherwise nobody
+ * would see why the worker refused a file in the middle. SvelteKit reads the rest after the answer.
+ */
+function keepOpen(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+    const reader = body.getReader();
+    return new ReadableStream({
+        async pull(controller) {
+            const { done, value } = await reader.read();
+            if (done) controller.close();
+            else controller.enqueue(value);
+        },
+    });
 }
 
 /** Talks to `vkbackup worker` over its Unix socket. */
@@ -134,6 +153,36 @@ export class WorkerClient {
         const { success, data } = stopSchema.safeParse(which);
         if (!success) throw new BadRequest('unknown job');
         await this.#ask('/stop', okSchema, { body: data });
+    }
+
+    /** Passes an archive on without holding it in memory. The worker ends it if it stands still. */
+    async upload(
+        body: ReadableStream<Uint8Array>,
+        size: number,
+        signal?: AbortSignal,
+    ): Promise<void> {
+        try {
+            const init = {
+                unix: this.socket,
+                method: 'POST',
+                headers: { 'Content-Type': 'application/zip', 'Content-Length': String(size) },
+                body: keepOpen(body),
+                duplex: 'half',
+                signal,
+            };
+            const response = await fetch('http://worker/upload', init);
+            const answer = await readAnswer(response);
+            if (response.status === 409 || response.status === 413) {
+                const { error } = uploadRefusedSchema.parse(answer);
+                // "busy" alone means a job, and an upload is possible next to one.
+                throw new AppError(response.status, error === 'busy' ? 'upload_busy' : error);
+            }
+            if (!response.ok) throw new Error(`status ${response.status}`);
+            okSchema.parse(answer);
+        } catch (error) {
+            if (error instanceof AppError || signal?.aborted) throw error;
+            throw new WorkerError(error);
+        }
     }
 
     async #ask<T>(

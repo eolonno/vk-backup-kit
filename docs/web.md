@@ -3,7 +3,7 @@
 A site for browsing your backup: chats with their photos, voice messages and videos, a gallery per
 chat, search in all messages, and statistics. It lives in [`web/`](../web) and runs on
 [Bun](https://bun.sh). The pages only read. With a login, the Backup page can also start and stop jobs
-of the worker, see [below](#start-backups-from-the-site).
+of the worker and take a new archive, see [below](#start-backups-from-the-site).
 
 [`vkbackup serve`](viewer.md) is the smaller alternative that needs nothing but Python.
 
@@ -79,6 +79,12 @@ stored files and updates of the metadata. It needs three things:
 A download can be limited to some types of files and some chats. **Estimate** tells how many
 files it would request and about how long the pauses between the requests take. It asks VK for nothing.
 
+**Upload an archive** sends the ZIP file from VK to the worker, which imports it like one from the
+`import` folder. Keep the page open until it is done. The limit is `worker.max_upload_mb`, see
+[configuration.md](configuration.md#worker). Outside of the ready-made image, also set
+`BODY_SIZE_LIMIT=Infinity` for the site, or it refuses everything above 512 KB. A reverse proxy can have
+a limit of its own, such as `client_max_body_size` in nginx.
+
 Downloads from VK start only when you press a button, keep the limits in `[fetch]`, and never use your
 VK session. No job deletes files. A stopped job keeps what is done so far.
 
@@ -103,6 +109,7 @@ those of another website and refuses them.
 - With `VKBACKUP_WORKER_SOCKET` and a login, `POST /api/v1/backup/jobs` and `/api/v1/backup/stop` start
   and stop jobs of the worker, and `/api/v1/backup/plan` estimates a download, see
   [configuration.md](configuration.md#worker). They accept JSON, and only from pages of this site.
+  `/api/v1/backup/upload` takes a ZIP file as `application/zip` under the same rules.
   Without a login they are refused. Everything else is read-only.
 
 ## Keyboard

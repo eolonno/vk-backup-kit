@@ -53,6 +53,7 @@ ENV NODE_ENV=production \
     HOME=/tmp \
     HOST=0.0.0.0 \
     PORT=8080 \
+    BODY_SIZE_LIMIT=Infinity \
     VKBACKUP_CATALOG=/data/catalog.sqlite \
     VKBACKUP_LOCAL_ROOT=/backup \
     VKBACKUP_CACHE_DIR=/cache/web

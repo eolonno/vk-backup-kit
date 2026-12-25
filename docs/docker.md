@@ -49,8 +49,8 @@ docker compose exec worker vkbackup fetch --session
 
 `verify`, `metadata`, `organize` and `report` work in the same way. `index` is what the worker does.
 
-A newer archive goes into the same folder. The newest ZIP file is imported, and what you already have
-stays.
+A newer archive goes into the same folder, or through **Upload an archive** on the Backup page. The
+newest ZIP file is imported, and what you already have stays.
 
 ## Settings
 
