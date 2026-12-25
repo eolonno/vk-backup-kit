@@ -10,7 +10,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from vkbackup.catalog import Catalog
+from vkbackup.catalog import ARCHIVE_PAGES, Catalog
 from vkbackup.config import Config, ScopeConfig
 from vkbackup.models import AttachmentRef, Status
 from vkbackup.resolvers import Registry, ResolverContext
@@ -132,6 +132,7 @@ def plan_text(
         else:
             offline[registry.offline_status(ref)[0]] += 1
     names = {peer: (title, kind) for peer, title, kind in catalog.conversations()}
+    names[ARCHIVE_PAGES] = ("pages of the archive", "")
     categories = sorted({c for counter in chats.values() for c in counter})
     lines = []
     if chats:

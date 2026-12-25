@@ -7,7 +7,7 @@
     import type { MediaFile } from '#lib/types/api.ts';
 
     interface Props {
-        file: MediaFile;
+        file: Pick<MediaFile, 'sha256' | 'kind'>;
         size?: 320 | 640;
         /** Videos tell their proportions when they load. */
         onratio?: (ratio: number) => void;

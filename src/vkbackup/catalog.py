@@ -15,8 +15,8 @@ from typing import Any
 
 from vkbackup.config import ScopeConfig
 from vkbackup.errors import VkBackupError
-from vkbackup.export import Message, whole_number
-from vkbackup.models import AttachmentRef, Occurrence, Status, StoredFile
+from vkbackup.export import Message, classify_url, whole_number
+from vkbackup.models import CHAT_KINDS, AttachmentRef, Occurrence, Status, StoredFile
 from vkbackup.sections import TEXTS, Entry, entry_key
 from vkbackup.util import now_iso
 
@@ -179,6 +179,9 @@ _ENTRY_COLUMNS = (
     "section", "key", "number", "position", "current", "group_id", "album", "person_id", "title",
     "text", "url", "picture", "ts_iso", "ts", "date_text", "extra", "attachments", "hidden",
 )  # fmt: skip
+
+#: In place of a chat, for pictures of the pages next to the chats.
+ARCHIVE_PAGES = 0
 
 #: Prefix in ``meta`` for storages that lost files.
 _EMPTIED = "storage:"
@@ -671,6 +674,8 @@ class Catalog:
             where += f" AND a.category IN ({_marks(kinds)})"
             params += kinds
         skip = sorted(done)
+        pictures = [] if chats else self._pictures(scope, kinds, skip)
+        yield from (ref for ref, failed in pictures if not failed)
         rows = self.db.execute(
             "SELECT a.att_id, a.peer_id, a.msg_id, a.ord, a.type, a.category, a.url, a.url_kind"
             f" {_JOIN} WHERE {where} AND (r.status IS NULL OR r.status NOT IN ({_marks(skip)}))"
@@ -680,6 +685,43 @@ class Catalog:
         )
         for row in rows:
             yield AttachmentRef(*row)
+        yield from (ref for ref, failed in pictures if failed)
+
+    def _pictures(
+        self, scope: ScopeConfig, kinds: Sequence[str], skip: Sequence[str]
+    ) -> list[tuple[AttachmentRef, bool]]:
+        """Pictures of gifts, albums and the profile, and whether they failed before.
+
+        They count as photos and belong to no chat, so a scope with only some chats leaves them
+        out. In ``results``, an entry has its own number with a minus.
+        """
+        types = scope.attachment_types
+        if (
+            (kinds and "photo" not in kinds)
+            or (types and "photo" not in types)
+            or scope.include_chats
+            or scope.own_uploads_only
+            or set(CHAT_KINDS) - set(scope.chat_kinds)
+        ):
+            return []
+        first, last = scope.date_from, scope.date_to
+        rows = self.db.execute(
+            "SELECT -e.id, e.picture, COALESCE(r.status, '') = 'retryable'"
+            " FROM entries e LEFT JOIN results r ON r.att_id = -e.id"
+            " WHERE e.picture <> '' AND e.hidden = 0"
+            f" AND (r.status IS NULL OR r.status NOT IN ({_marks(skip)}))"
+            " AND (? IS NULL OR substr(e.ts_iso, 1, 10) >= ?)"
+            " AND (? IS NULL OR substr(e.ts_iso, 1, 10) <= ?)"
+            " ORDER BY COALESCE(r.attempt, 0), e.id",
+            (*skip, *[first and first.isoformat()] * 2, *[last and last.isoformat()] * 2),
+        )
+        found = []
+        for number, url, failed in rows:
+            # The archive shows it as an image, so an address of VK is one, whatever it looks like.
+            kind = "external" if classify_url(url) == "external" else "direct"
+            ref = AttachmentRef(number, ARCHIVE_PAGES, "", 0, "Photo", "photo", url, kind)
+            found.append((ref, bool(failed)))
+        return found
 
     def record(
         self,
@@ -720,6 +762,13 @@ class Catalog:
             " WHERE a.url = ? AND r.sha256 IS NOT NULL LIMIT 1",
             (url,),
         ).fetchone()
+        # From the few results of entries, because ``picture`` has no index.
+        if row is None:
+            row = self.db.execute(
+                "SELECT r.sha256 FROM results r CROSS JOIN entries e ON e.id = -r.att_id"
+                " WHERE r.att_id < 0 AND r.sha256 IS NOT NULL AND e.picture = ? LIMIT 1",
+                (url,),
+            ).fetchone()
         return row[0] if row else None
 
     def spooled(self) -> list[tuple[str, str]]:
