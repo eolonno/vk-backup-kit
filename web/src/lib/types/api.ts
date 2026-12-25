@@ -224,6 +224,26 @@ export interface BackupPlan {
     seconds: number;
 }
 
+/** Jobs that the worker can start by itself. */
+export const PLANNED_ACTIONS = ['retry', 'verify'] as const;
+export type PlannedAction = (typeof PLANNED_ACTIONS)[number];
+
+export interface ScheduleRule {
+    every: 'day' | 'week' | 'month';
+    /** 1 is Monday or the first of the month. Not used for `day`. */
+    on?: number;
+    /** `03:00`, in the time zone of the schedule. */
+    time: string;
+}
+export type ScheduleRules = Partial<Record<PlannedAction, ScheduleRule>>;
+
+export interface BackupSchedule {
+    schedule: ScheduleRules;
+    /** When each job starts next, as ISO text. */
+    next: Partial<Record<PlannedAction, string>>;
+    timezone: string;
+}
+
 export interface BackupInfo {
     /** Whether jobs can be started here. Without a login nobody can. */
     access: 'ready' | 'no_worker' | 'no_login';

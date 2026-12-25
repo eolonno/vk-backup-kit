@@ -31,15 +31,23 @@ const HEADERS = {
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+/** The one address that can be read and changed. */
+const SCHEDULE = '/api/v1/backup/schedule';
 const COMPRESSIBLE = /^(?:text\/html|application\/json|text\/plain)/;
 
 /** The only addresses that take a POST. They need a login. */
 const CHANGING = new Set([
     '/api/v1/backup/jobs',
     '/api/v1/backup/plan',
+    SCHEDULE,
     '/api/v1/backup/stop',
     '/api/v1/backup/upload',
 ]);
+
+function allowed(route: string): string {
+    if (route === SCHEDULE) return 'GET, HEAD, POST';
+    return CHANGING.has(route) ? 'POST' : 'GET, HEAD';
+}
 
 export const handle: Handle = async ({ event, resolve }) => {
     const started = performance.now();
@@ -49,7 +57,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     const changes = event.request.method === 'POST' && CHANGING.has(event.route.id ?? '');
     if (!reads && !changes)
         response = problem(405, 'this site is read-only', event, {
-            Allow: CHANGING.has(event.route.id ?? '') ? 'POST' : 'GET, HEAD',
+            Allow: allowed(event.route.id ?? ''),
         });
     else if (!(await knownHost(event)))
         response = problem(

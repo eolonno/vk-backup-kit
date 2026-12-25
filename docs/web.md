@@ -85,8 +85,12 @@ files it would request and about how long the pauses between the requests take. 
 `BODY_SIZE_LIMIT=Infinity` for the site, or it refuses everything above 512 KB. A reverse proxy can have
 a limit of its own, such as `client_max_body_size` in nginx.
 
-Downloads from VK start only when you press a button, keep the limits in `[fetch]`, and never use your
-VK session. No job deletes files. A stopped job keeps what is done so far.
+**Schedule** lets the worker try failed files again, or check the stored files, every day, week or month.
+Nothing is planned until you save something there. A job that was missed, for example because the
+computer was off, starts once when the worker runs again.
+
+Downloads from VK start only when you press a button or plan them, keep the limits in `[fetch]`, and
+never use your VK session. No job deletes files. A stopped job keeps what is done so far.
 
 A reverse proxy must pass on the `Host` header unchanged. Otherwise the site takes your own requests for
 those of another website and refuses them.

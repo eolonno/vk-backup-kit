@@ -104,6 +104,63 @@ describe('the worker', () => {
         expect(seen).toEqual([]);
     });
 
+    test('tells its schedule', async () => {
+        const weekly = { every: 'week' as const, on: 1, time: '03:00' };
+        const next = { retry: '2026-03-09T03:00:00+03:00' };
+        answer = () =>
+            Response.json({ schedule: { retry: weekly }, next, timezone: 'UTC+03:00', later: 1 });
+        expect(await worker.schedule()).toEqual({
+            schedule: { retry: weekly },
+            next,
+            timezone: 'UTC+03:00',
+        });
+        expect(seen).toEqual([{ method: 'GET', path: '/schedule', body: '' }]);
+    });
+
+    test('an older worker has no schedule', async () => {
+        answer = () => Response.json({ error: 'not_found' }, { status: 404 });
+        expect(await worker.schedule()).toBeNull();
+    });
+
+    test('gets a checked schedule only', async () => {
+        answer = () => Response.json({ ok: true }, { status: 202 });
+        const daily = { every: 'day', time: '23:59' };
+        await worker.setSchedule({});
+        await worker.setSchedule({
+            retry: { every: 'month', on: 28, time: '03:00' },
+            verify: daily,
+        });
+        expect(seen.map(({ path, body }) => [path, JSON.parse(body)])).toEqual([
+            ['/schedule', {}],
+            ['/schedule', { retry: { every: 'month', on: 28, time: '03:00' }, verify: daily }],
+        ]);
+        seen = [];
+        for (const bad of [
+            null,
+            [],
+            { fetch: daily },
+            { retry: null },
+            { retry: { every: 'hour', time: '03:00' } },
+            { retry: { every: 'day', time: '3:00' } },
+            { retry: { every: 'day', time: '24:00' } },
+            { retry: { every: 'day', on: 1, time: '03:00' } },
+            { retry: { every: 'week', time: '03:00' } },
+            { retry: { every: 'week', on: 8, time: '03:00' } },
+            { retry: { every: 'month', on: 29, time: '03:00' } },
+            { retry: { ...daily, session: true } },
+        ])
+            await expect(worker.setSchedule(bad)).rejects.toMatchObject({ status: 400 });
+        expect(seen).toEqual([]);
+    });
+
+    test('says that a schedule was not saved', async () => {
+        answer = () => Response.json({ error: 'not_saved' }, { status: 409 });
+        await expect(worker.setSchedule({})).rejects.toMatchObject({
+            status: 409,
+            message: 'not_saved',
+        });
+    });
+
     test('gets the chosen chats, and never an empty choice', async () => {
         answer = () => Response.json({ ok: true }, { status: 202 });
         await worker.start({ action: 'fetch', kinds: ['photo'], chats: [5, -7] });
