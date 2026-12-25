@@ -6,9 +6,11 @@ import sqlite3
 import subprocess
 import sys
 import time
+from collections import Counter
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -466,3 +468,38 @@ def test_an_estimate_uses_the_configured_pace(indexed, make_config):
     slow = replace(cfg, fetch=replace(cfg.fetch, interval_s=2.0, jitter_s=1.0))
     assert estimate(slow, indexed, False, [], []) == {"files": 4, "seconds": 10}
     assert estimate(slow, indexed, False, ["voice"], []) == {"files": 1, "seconds": 2}
+
+
+def test_an_estimate_counts_a_link_once(indexed, make_config):
+    cfg = make_config()
+    ref = next(ref for ref in indexed.queue(ALL, kinds=["photo"]) if ref.url)
+    before = estimate(cfg, indexed, False, [], [])["files"]
+    indexed.db.execute("UPDATE attachments SET url = ? WHERE category = 'photo'", (ref.url,))
+    indexed.db.execute(
+        "UPDATE attachments SET url_kind = ? WHERE category = 'photo'", (ref.url_kind,)
+    )
+    once = estimate(cfg, indexed, False, ["photo"], [])["files"]
+    assert before > 1 and once == 1
+    # The file is already there from another message, so there is no request at all.
+    indexed.add_file("a" * 64, 1, "jpg", "image/jpeg", None)
+    indexed.record(ref.att_id, Status.VERIFIED, "r", sha256="a" * 64)
+    assert estimate(cfg, indexed, False, ["photo"], [])["files"] == 0
+
+
+def test_an_estimate_respects_the_pause_per_host(indexed, make_config):
+    cfg = make_config()
+    slow = replace(
+        cfg, fetch=replace(cfg.fetch, interval_s=1.0, jitter_s=0.0, per_host_interval_s=100.0)
+    )
+    hosts = Counter(
+        urlsplit(ref.url).hostname
+        for ref in indexed.queue(ALL)
+        if ref.url_kind not in ("none", "external")
+    )
+    plan = estimate(slow, indexed, False, [], [])
+    assert plan["seconds"] % 100 == 0 and 100 <= plan["seconds"] <= max(hosts.values()) * 100
+
+
+@pytest.mark.parametrize("scope", [{"include_chats": ("alice*",)}, {"chat_kinds": ("dm",)}])
+def test_chosen_chats_never_add_one_outside_the_scope(indexed, scope):
+    assert indexed.queue(ScopeConfig(**scope), chats=[fx.TEAM]) == []

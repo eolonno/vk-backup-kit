@@ -29,7 +29,8 @@ All notable changes are listed here. The format follows
 - `worker.socket`: other programs can start and stop imports, downloads and checks in the worker. Off
   by default. `compose.yaml` turns it on, and the web app has a Backup page for it, which
   needs a login.
-- `--chats` for `plan` and `fetch`: only the chats with these numbers.
+- `--chats` for `plan` and `fetch`: only the chats with these numbers. Jobs of the worker can have them
+  too, and `/plan` on its socket says how large a download would be.
 - Commands end cleanly on SIGTERM, and a run that was killed is no longer listed as running.
 - A limit on failed logins, in the web app and in `vkbackup serve`: after ten different wrong ones, an
   address has to wait for a minute.

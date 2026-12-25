@@ -386,6 +386,8 @@ def test_init_and_usage_errors(tmp_path, capsys, monkeypatch):
         ["nonsense"],
         ["fetch", "--kinds", "cats"],
         ["plan", "--chats", "x"],
+        ["fetch", "--chats="],
+        ["fetch", "--chats", ","],
         ["fetch", "--limit", "0"],
     ):
         with pytest.raises(SystemExit) as error:
@@ -399,3 +401,14 @@ def test_only_one_command_at_a_time(project, capsys):
     with state_lock(project.root / "state"):
         assert project.run("index") == 1
     assert "another vkbackup command" in capsys.readouterr().err
+
+
+def test_chosen_chats_are_not_in_the_file_for_monitoring(project, media):
+    project.run("index")
+    peer, other = [p for (p,) in project.sql("SELECT peer_id FROM conversations ORDER BY 1")][:2]
+    assert project.run("fetch", f"--chats={peer}") == 0
+    assert "chats" not in project.metrics["params"]
+    (params,) = project.sql("SELECT params FROM runs WHERE command = 'fetch'")[0]
+    assert json.loads(params)["chats"] == [peer]
+    assert project.metrics["remaining"] == 0  # of the chosen chat, not of all
+    assert other != peer

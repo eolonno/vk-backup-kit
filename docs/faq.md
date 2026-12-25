@@ -26,7 +26,7 @@ server.
 
 ## How long does it take?
 
-`vkbackup plan` shows the minimum time at the configured pace. Large archives take days. That is
+`vkbackup plan` shows about how long it takes at the configured pace. Large archives take days. That is
 intended. Use `--max-minutes` to run in portions, for example from cron.
 
 ## Many items are `auth_required`

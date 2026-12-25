@@ -267,15 +267,20 @@ class Worker:
             raise RefusedError("import_unfinished")
 
     def plan(self, action: str, kinds: list[str], chats: list[int]) -> dict[str, int]:
-        """How many files a download would ask for, and the least time for it. Asks nobody."""
+        """How many files a download would ask for, and about how long it takes. Asks nobody."""
         self._require_catalog()
         cfg = self.cfg
-        with self._planning:  # each one can need much memory
+        with self._planning:  # one at a time, to leave the processor to the commands
             try:
                 with closing(Catalog.open_readonly(self.catalog)) as catalog:
+                    if catalog.get_meta(IMPORT_RUNNING) is not None:  # newer than `_unfinished`
+                        raise RefusedError("import_unfinished")
                     return estimate(cfg, catalog, action == "retry", kinds, chats)
-            except (VkBackupError, sqlite3.Error):
-                raise RefusedError("no_catalog") from None
+            except RefusedError:
+                raise
+            except Exception as exc:  # a damaged or older catalog, or a plugin
+                log.warning("cannot plan a download: %s", type(exc).__name__)
+                raise RefusedError("plan_failed") from None
 
     def submit(self, action: str, kinds: list[str], chats: list[int]) -> None:
         with self._lock:

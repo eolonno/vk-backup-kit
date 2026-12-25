@@ -81,6 +81,14 @@ def _catalog(cfg: Config, *, must_exist: bool = True) -> Iterator[Catalog]:
         catalog.close()
 
 
+def _metrics_for(cfg: Config, target: Path, metrics: dict[str, Any]) -> dict[str, Any]:
+    """The file for monitoring does not say which chats were chosen."""
+    if target != cfg.logging.metrics_file:
+        return metrics
+    params = {key: value for key, value in metrics["params"].items() if key != "chats"}
+    return {**metrics, "params": params}
+
+
 def _tracked(
     cfg: Config,
     run_id: str,
@@ -133,7 +141,7 @@ def _tracked(
             for target in (cfg.state.dir / "runs" / f"{run_id}.json", cfg.logging.metrics_file):
                 try:
                     if target:
-                        write_json_atomic(target, metrics)
+                        write_json_atomic(target, _metrics_for(cfg, target, metrics))
                         written.append(target)
                 except OSError as exc:  # such as a full disk
                     log.error("cannot write the metrics: %s", exc)
@@ -141,7 +149,7 @@ def _tracked(
                     metrics.update(status=f"{status}, but not all metrics", exit_code=code)
                     for earlier in written:
                         with suppress(OSError):
-                            write_json_atomic(earlier, metrics)
+                            write_json_atomic(earlier, _metrics_for(cfg, earlier, metrics))
             try:
                 published = _publish_after(cfg, catalog)
             finally:
@@ -499,9 +507,12 @@ def _kinds(text: str) -> list[str]:
 
 def _chats(text: str) -> list[int]:
     try:
-        return [int(number) for number in text.split(",") if number.strip()]
+        chats = [int(number) for number in text.split(",") if number.strip()]
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a list of chat numbers") from None
+        chats = []
+    if not chats:  # an empty list would mean all of them
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of chat numbers")
+    return chats
 
 
 class _Parser(argparse.ArgumentParser):
