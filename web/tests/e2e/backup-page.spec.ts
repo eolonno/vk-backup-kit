@@ -1022,6 +1022,50 @@ test('without a clear answer the page looks whether the schedule was saved', asy
     expect(posts).toHaveLength(1);
 });
 
+test('the schedule cannot be changed while the worker does not answer', async ({ page }) => {
+    await page.goto('/backup');
+    const often = row(page, 'Check stored files').getByLabel('How often');
+    await often.selectOption('Every day');
+    const save = schedule(page).getByRole('button', { name: 'Save' });
+    await expect(save).toBeEnabled();
+    let away = true;
+    await page.route('**/api/v1/backup', (route) =>
+        away ? route.fulfill({ status: 502, json: { error: 'x' } }) : route.continue(),
+    );
+    await expect(often).toBeDisabled();
+    await expect(save).toBeDisabled();
+    away = false;
+    await expect(save).toBeEnabled();
+    await expect(often).toHaveValue('day');
+});
+
+test('a late answer does not bring back an old schedule', async ({ page }) => {
+    const { promise: released, resolve: release } = Promise.withResolvers<null>();
+    let looks = 0;
+    await page.route('**/api/v1/backup/schedule', async (route) => {
+        if (route.request().method() !== 'GET' || ++looks !== 2) return route.continue();
+        await released;
+        await route.fulfill({ json: { schedule: {}, next: {}, timezone: 'UTC+03:00' } });
+    });
+    await page.goto('/backup');
+    const often = row(page, 'Check stored files').getByLabel('How often');
+    await often.selectOption('Every day');
+    const at = '2026-03-04T10:05:00+00:00';
+    status = {
+        ...IDLE,
+        last_job: { id: 1, action: 'verify', result: 'done', finished_at: at },
+    };
+    await expect.poll(() => looks).toBe(2); // this look is slow
+    await schedule(page).getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => looks).toBe(3);
+    await expect(schedule(page).getByRole('button', { name: 'Save' })).toBeDisabled();
+    const late = page.waitForResponse('**/api/v1/backup/schedule');
+    release(null);
+    await late;
+    await page.waitForTimeout(300);
+    await expect(often).toHaveValue('day');
+});
+
 test('an older worker has no schedule', async ({ page }) => {
     planned = null;
     const answer = page.waitForResponse('**/api/v1/backup/schedule');
