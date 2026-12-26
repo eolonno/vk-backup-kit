@@ -84,7 +84,8 @@
     afterNavigate(({ from, to, type }) => {
         if (isOwn(to?.url) || type === 'enter') return;
         const typing = timer !== undefined;
-        if (late) typed();
+        // Someone can go back while the link still loads. Then the letters are not wanted.
+        if (late && type === 'link') typed();
         else if (!typing) text = shown;
         late = false;
         box?.scrollTo(0, 0);

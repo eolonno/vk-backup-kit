@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 
 /** Search, filters and pages work the same in People and in the sections of the archive. */
 
@@ -301,6 +301,36 @@ test('large text does not push the theme buttons away', async ({ page }) => {
     expect(box.x + box.width).toBeLessThanOrEqual(1280);
 });
 
+/** In one go, because SvelteKit waits only for a moment before it follows the link. */
+const clickAndType = (link: Locator) =>
+    link.evaluate((node: HTMLElement) => {
+        node.click();
+        const input = document.querySelector<HTMLInputElement>('[data-search-field]')!;
+        input.focus();
+        input.value = 'alice';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+test('going back while a filter loads drops the letters typed after the click', async ({
+    page,
+}) => {
+    await page.goto('/archive/likes');
+    await page.getByRole('link', { name: 'Next' }).click();
+    await expect(page).toHaveURL('/archive/likes?page=2');
+    let asked = 0;
+    await page.route(/__data\.json/, async (route) => {
+        if (asked++ === 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.continue().catch(() => {}); // going back cancelled it
+    });
+    await clickAndType(page.locator('main').getByRole('link', { name: 'Posts' }));
+    await expect.poll(() => asked).toBe(1); // the filter is on its way
+    await page.evaluate(() => history.back());
+    await expect(page).toHaveURL('/archive/likes');
+    await page.waitForTimeout(600); // longer than a search waits
+    await expect(page).toHaveURL('/archive/likes');
+    await expect(page.getByRole('searchbox', { name: 'Search in this section' })).toHaveValue('');
+});
+
 for (const [address, name, link, expected] of [
     ['/people', 'Find a person', 'Friends', '/people?q=alice&kind=friends'],
     ['/archive/likes', 'Search in this section', 'Posts', '/archive/likes?q=alice&group=post'],
@@ -311,14 +341,7 @@ for (const [address, name, link, expected] of [
         await page.goto(address);
         const field = page.getByRole('searchbox', { name });
         const filter = page.locator('main').getByRole('link', { name: link });
-        // In one go, because SvelteKit waits only for a moment before it follows the link.
-        await filter.evaluate((node: HTMLElement) => {
-            node.click();
-            const input = document.querySelector<HTMLInputElement>('[data-search-field]')!;
-            input.focus();
-            input.value = 'alice';
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        });
+        await clickAndType(filter);
         await expect(page).toHaveURL(expected);
         await expect(field).toHaveValue('alice');
     });
