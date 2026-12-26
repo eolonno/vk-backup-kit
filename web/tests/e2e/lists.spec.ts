@@ -300,3 +300,26 @@ test('large text does not push the theme buttons away', async ({ page }) => {
     const box = (await last.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(1280);
 });
+
+for (const [address, name, link, expected] of [
+    ['/people', 'Find a person', 'Friends', '/people?q=alice&kind=friends'],
+    ['/archive/likes', 'Search in this section', 'Posts', '/archive/likes?q=alice&group=post'],
+] as const) {
+    test(`letters typed right after a click on a filter are kept in ${address}`, async ({
+        page,
+    }) => {
+        await page.goto(address);
+        const field = page.getByRole('searchbox', { name });
+        const filter = page.locator('main').getByRole('link', { name: link });
+        // In one go, because SvelteKit waits only for a moment before it follows the link.
+        await filter.evaluate((node: HTMLElement) => {
+            node.click();
+            const input = document.querySelector<HTMLInputElement>('[data-search-field]')!;
+            input.focus();
+            input.value = 'alice';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await expect(page).toHaveURL(expected);
+        await expect(field).toHaveValue('alice');
+    });
+}

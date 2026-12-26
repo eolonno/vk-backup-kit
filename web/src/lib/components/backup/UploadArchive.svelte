@@ -20,10 +20,12 @@
     let running: XMLHttpRequest | null = null;
 
     let gone = false;
+    /** Cancelled, perhaps before there is a request. */
+    let stopped = false;
 
     onDestroy(() => {
         gone = true;
-        if (!sent) running?.abort();
+        if (!sent) stop();
     });
     beforeNavigate(({ from, to, willUnload, cancel }) => {
         // The browser itself asks before the site is left, see below.
@@ -36,9 +38,14 @@
         box?.focus({ preventScroll: true });
     }
 
+    function stop() {
+        stopped = true;
+        running?.abort();
+    }
+
     function cancelUpload() {
         focusBox(); // the pressed button goes away
-        running?.abort();
+        stop();
     }
 
     /** Not `fetch`: only this tells how much has been sent. */
@@ -73,13 +80,14 @@
     }
 
     async function upload(file: File) {
-        [share, sent] = [0, false];
+        [share, sent, stopped] = [0, false, false];
         try {
             const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
             if (String.fromCharCode(...head) !== 'PK\x03\x04') {
                 toast.error(t.backup.refused.not_zip!);
                 return;
             }
+            if (stopped) throw new DOMException('cancelled', 'AbortError');
             const request = await send(file);
             if (request.status === 202) {
                 toast.success(t.backup.uploaded);

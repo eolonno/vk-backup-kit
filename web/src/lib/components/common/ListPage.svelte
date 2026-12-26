@@ -38,6 +38,10 @@
     let own: { href: string } | undefined;
     /** Whether the field had the focus just before SvelteKit took it away. */
     let held = false;
+    /** The text at the last click. SvelteKit follows a link only a moment later. */
+    let atClick = '';
+    /** Letters typed in that moment, which the link does not have. */
+    let late = false;
 
     const isOwn = (url: URL | undefined) => own !== undefined && url?.href === own.href;
 
@@ -62,8 +66,13 @@
         timer = setTimeout(search, 250);
     }
 
-    beforeNavigate(({ to }) => {
+    beforeNavigate(({ from, to, type }) => {
         if (isOwn(to?.url)) return;
+        late =
+            type === 'link' &&
+            timer !== undefined &&
+            text !== atClick &&
+            from?.url.pathname === to?.url.pathname;
         own = undefined;
         stop();
     });
@@ -75,7 +84,9 @@
     afterNavigate(({ from, to, type }) => {
         if (isOwn(to?.url) || type === 'enter') return;
         const typing = timer !== undefined;
-        if (!typing) text = shown;
+        if (late) typed();
+        else if (!typing) text = shown;
+        late = false;
         box?.scrollTo(0, 0);
         const turned =
             from?.url.pathname === to?.url.pathname &&
@@ -92,6 +103,8 @@
 
     const STEP = 'flex h-11 items-center rounded-lg px-3 font-medium text-primary hover:underline';
 </script>
+
+<svelte:window onclickcapture={() => (atClick = text)} />
 
 <div
     bind:this={box}

@@ -1529,3 +1529,52 @@ test('the end of the sending does not take the focus from elsewhere', async ({ p
     await expect(page.getByText('The worker checks the archive.')).toBeVisible();
     await expect(often(page)).toBeFocused();
 });
+
+test('an own value is not called one from elsewhere after a lost answer', async ({ page }) => {
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    planned!.schedule = WEEKLY;
+    await saveButton(page).click();
+    const other = row(page, 'Check stored files').getByText('Saved elsewhere:');
+    await expect(other).toBeVisible();
+    await page.route(SCHEDULE, async (route) => {
+        if (route.request().method() === 'GET') return route.continue();
+        await route.fetch(); // it arrives, but the answer does not
+        await route.abort();
+    });
+    await saveButton(page).click();
+    await expect(page.getByText('No clear answer.')).toBeVisible();
+    await expect(saveButton(page)).toBeDisabled();
+    await often(page).selectOption('Every month');
+    await expect(saveButton(page)).toBeEnabled();
+    expect(await other.count()).toBe(0);
+});
+
+for (const way of ['leaving the page', 'Cancel'] as const) {
+    test(`${way} while the archive is opened sends nothing`, async ({ page }) => {
+        await page.addInitScript(() => {
+            const read = Blob.prototype.arrayBuffer;
+            Blob.prototype.arrayBuffer = async function () {
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+                return read.call(this);
+            };
+        });
+        page.on('dialog', (dialog) => dialog.accept());
+        await page.goto('/backup');
+        await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+        if (way === 'Cancel') await page.getByRole('button', { name: 'Cancel the upload' }).click();
+        else await page.getByRole('link', { name: 'About' }).click();
+        await expect(page.getByText('The upload was cancelled.')).toBeVisible();
+        expect(uploads).toEqual([]);
+    });
+}
+
+test('a click into the search of the list itself leaves it open', async ({ page }) => {
+    await page.goto('/backup');
+    await page.getByRole('button', { name: 'Chats: All' }).click();
+    const all = page.getByRole('option', { name: 'All', exact: true });
+    await expect(all).toBeVisible();
+    await page.locator('[data-popover-content] input').click();
+    await page.waitForTimeout(300);
+    await expect(all).toBeVisible();
+});

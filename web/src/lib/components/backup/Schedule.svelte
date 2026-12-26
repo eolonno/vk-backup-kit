@@ -195,6 +195,8 @@
         const after = await load();
         if (after === 'failed')
             loadedOf = null; // `follow` tries again
+        else if (same(savedRules, sent))
+            disputed = []; // it was saved, even without an answer
         else if (accepted && after === 'changed') toast.warning(t.backup.scheduleReplaced);
     }
 
