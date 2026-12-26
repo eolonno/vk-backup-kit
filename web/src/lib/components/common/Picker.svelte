@@ -36,6 +36,7 @@
 
     $effect(() => {
         if (!open) return;
+        clicked = null;
         const abort = new AbortController();
         const wanted = text;
         const timer = setTimeout(async () => {
