@@ -1,5 +1,6 @@
 <!-- Jobs that the worker starts by itself. Nothing is planned until the user saves something here. -->
 <script lang="ts">
+    import { tick } from 'svelte';
     import { toast } from 'svelte-sonner';
     import Section from '#lib/components/charts/Section.svelte';
     import { Button } from '#lib/components/ui/button/index.ts';
@@ -32,6 +33,8 @@
     let saved = $state.raw<BackupSchedule | null>(null);
     let drafts = $state(draftsOf({}));
     let saving = $state(false);
+    /** Rows that were changed here and elsewhere. */
+    let disputed = $state<PlannedAction[]>([]);
     /** Number of the last request, so that a late answer does not replace a newer one. */
     let asked = 0;
 
@@ -81,15 +84,23 @@
             const [before, mineNow] = [savedRules, rules];
             const fresh = draftsOf(next?.schedule ?? {});
             const after = rulesOf(fresh);
-            let conflict = false;
+            const both: PlannedAction[] = [];
             for (const action of PLANNED_ACTIONS) {
                 if (same(mineNow[action], before[action])) drafts[action] = fresh[action];
-                else if (!same(after[action], before[action]))
-                    conflict ||= !same(after[action], mineNow[action]);
+                else if (
+                    !same(after[action], before[action]) &&
+                    !same(after[action], mineNow[action])
+                )
+                    both.push(action);
             }
+            const focused = document.activeElement;
+            const inside = !!box?.contains(focused);
             saved = next;
-            loadedAt = Date.now();
-            if (conflict) return 'conflict';
+            disputed = [...disputed.filter((action) => !both.includes(action)), ...both];
+            loadedAt = performance.now();
+            await tick();
+            if (inside && !focused?.isConnected) focusBox(); // its field has gone away
+            if (both.length) return 'conflict';
             return same(before, after) ? 'same' : 'changed';
         } catch {
             return mine === asked ? 'failed' : 'late';
@@ -98,6 +109,7 @@
 
     /** What the worker had done when the schedule was loaded. Null if it must be loaded again. */
     let loadedOf: string | null = null;
+    /** Not `Date.now()`, because the clock can be set back. */
     let loadedAt = 0;
     let loading = false;
     let failures = 0;
@@ -105,23 +117,22 @@
 
     /** A planned time has passed, for example while another job runs. Not at every look. */
     function outdated(): boolean {
-        const now = Date.now();
         return (
-            now - loadedAt > 30_000 &&
-            Object.values(saved?.next ?? {}).some((iso) => Date.parse(iso) < now)
+            performance.now() - loadedAt > 30_000 &&
+            Object.values(saved?.next ?? {}).some((iso) => Date.parse(iso) < Date.now())
         );
     }
 
     /** Called at every look at the worker, with what it does. Loads the schedule if necessary. */
     export async function follow(doing: string) {
-        if (loading || saving || Date.now() < waitUntil) return;
+        if (loading || saving || performance.now() < waitUntil) return;
         if (doing === loadedOf && !outdated()) return;
         loading = true;
         const look = await load();
         loading = false;
         if (look === 'late') return;
         if (look === 'failed') {
-            waitUntil = Date.now() + Math.min(60_000, 2000 * 2 ** failures++);
+            waitUntil = performance.now() + Math.min(60_000, 2000 * 2 ** failures++);
             return;
         }
         [loadedOf, failures] = [doing, 0];
@@ -136,35 +147,64 @@
             : '';
     }
 
+    /** What is saved for a row that was changed here too. */
+    function elsewhere(action: PlannedAction): string {
+        if (!disputed.includes(action) || same(rules[action], savedRules[action])) return '';
+        const rule = savedRules[action];
+        if (!rule) return t.backup.every.never;
+        const day =
+            rule.every === 'week'
+                ? weekday((rule.on ?? 1) - 1, 'long')
+                : rule.every === 'month'
+                  ? `${t.backup.day} ${rule.on}`
+                  : '';
+        return [t.backup.every[rule.every], day, rule.time].filter(Boolean).join(', ');
+    }
+
     async function send() {
         // All rows are sent, so an old page must not bring back or remove what it has not seen.
         const look = await load();
         if (look === 'changed' || look === 'conflict') {
-            toast.warning(t.backup.scheduleConflict);
+            toast.warning(changed ? t.backup.scheduleConflict : t.backup.scheduleReplaced);
             return;
         }
         if (look !== 'same') {
             toast.error(t.backup.scheduleUnchecked);
             return;
         }
+        const sent = rules;
+        let accepted = false;
         try {
             const response = await ask('/schedule', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(rules),
+                body: JSON.stringify(sent),
             });
-            if (response.ok) toast.success(t.backup.scheduleSaved);
+            accepted = response.ok;
+            if (accepted) toast.success(t.backup.scheduleSaved);
             else if (response.status < 500) toast.error(await reasonOf(response));
             else toast.error(t.backup.scheduleUnsure);
         } catch {
             toast.error(t.backup.scheduleUnsure);
         }
-        if ((await load()) === 'failed') loadedOf = null; // `follow` tries again
+        if (accepted && saved) {
+            // Whatever is different from now on was changed elsewhere.
+            saved = { ...saved, schedule: sent, next: {} };
+            disputed = [];
+        }
+        const after = await load();
+        if (after === 'failed')
+            loadedOf = null; // `follow` tries again
+        else if (accepted && after === 'changed') toast.warning(t.backup.scheduleReplaced);
+    }
+
+    function focusBox() {
+        box?.focus({ preventScroll: true });
     }
 
     async function save() {
         saving = true;
-        box?.focus({ preventScroll: true }); // the pressed button turns off
+        focusBox(); // the pressed button turns off
         await send();
         saving = false;
     }
@@ -186,6 +226,7 @@
                 {#each PLANNED_ACTIONS as action (action)}
                     {const draft = $derived(drafts[action])}
                     {const next = $derived(nextOf(action))}
+                    {const other = $derived(elsewhere(action))}
                     <fieldset class="min-w-0 py-4" disabled={disabled || saving}>
                         <legend class="float-left w-full text-sm font-medium">
                             {labels[action]}
@@ -239,6 +280,9 @@
                                 </label>
                             {/if}
                         </div>
+                        {#if other}
+                            <p class="mt-2 figures text-sm">{t.backup.elsewhere(other)}</p>
+                        {/if}
                         {#if next}
                             <p class="mt-2 figures text-sm text-muted-foreground">
                                 {t.backup.next(next)}

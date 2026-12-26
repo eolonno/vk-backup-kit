@@ -19,10 +19,17 @@
     let sent = $state(false);
     let running: XMLHttpRequest | null = null;
 
-    onDestroy(() => running?.abort());
-    beforeNavigate(({ willUnload, cancel }) => {
+    let gone = false;
+
+    onDestroy(() => {
+        gone = true;
+        if (!sent) running?.abort();
+    });
+    beforeNavigate(({ from, to, willUnload, cancel }) => {
         // The browser itself asks before the site is left, see below.
-        if (share !== null && !willUnload && !confirm(t.backup.uploadLeave)) cancel();
+        if (share === null || sent || willUnload) return;
+        if (to?.route.id === from?.route.id) return; // this page stays, and the upload with it
+        if (!confirm(t.backup.uploadLeave)) cancel();
     });
 
     function focusBox() {
@@ -76,7 +83,7 @@
             const request = await send(file);
             if (request.status === 202) {
                 toast.success(t.backup.uploaded);
-                onuploaded();
+                if (!gone) onuploaded();
             } else {
                 toast.error(reasonOf(request));
             }

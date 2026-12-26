@@ -88,7 +88,8 @@ a limit of its own, such as `client_max_body_size` in nginx.
 
 **Schedule** lets the worker try failed files again, or check the stored files, every day, week or month.
 Nothing is planned until you save something there. If the schedule was changed in another tab, the page
-shows the change first and saves nothing until you press **Save** again. A job that was missed, for
+shows the change first and saves nothing until you press **Save** again. For a job that you changed in
+both tabs, it keeps your choice and names the other one. A job that was missed, for
 example because the computer was off, starts once when the worker runs again.
 
 Downloads from VK start only when you press a button or plan them, keep the limits in `[fetch]`, and
