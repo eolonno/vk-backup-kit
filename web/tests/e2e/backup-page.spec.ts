@@ -1344,3 +1344,188 @@ test('does not ask for the schedule while it is being saved', async ({ page }) =
     release(null);
     await expect(page.getByText('The schedule was saved.')).toBeVisible();
 });
+
+const WEEKLY = { verify: { every: 'week', on: 3, time: '05:15' } };
+const often = (page: Page) => row(page, 'Check stored files').getByLabel('How often');
+
+test('a row that was changed in both tabs shows the other value before it is saved', async ({
+    page,
+}) => {
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    planned!.schedule = WEEKLY;
+    await saveButton(page).click();
+    const other = row(page, 'Check stored files').getByText('Saved elsewhere:');
+    await expect(other).toHaveText('Saved elsewhere: Every week, Wednesday, 05:15');
+    await expect(often(page)).toHaveValue('day');
+    expect(posts).toEqual([]);
+    await saveButton(page).click();
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+    expect(posts).toHaveLength(1);
+    expect(await other.count()).toBe(0);
+});
+
+test('a change right after saving is shown and not overwritten', async ({ page }) => {
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    await page.route(SCHEDULE, async (route) => {
+        if (route.request().method() === 'GET' && posts.length) planned!.schedule = WEEKLY;
+        await route.continue();
+    });
+    await saveButton(page).click();
+    await expect(page.getByText('This page shows the new one.')).toBeVisible();
+    await expect(often(page)).toHaveValue('week');
+    await expect(saveButton(page)).toBeDisabled();
+    expect(posts).toHaveLength(1);
+});
+
+test('an own change is not taken for one from elsewhere', async ({ page }) => {
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    let refused = 0;
+    await page.route(SCHEDULE, (route) => {
+        if (route.request().method() !== 'GET' || posts.length !== 1 || refused > 1)
+            return route.continue();
+        refused++;
+        return route.fulfill({ status: 429, json: { error: 'x' } });
+    });
+    await saveButton(page).click();
+    await expect.poll(() => refused).toBe(2);
+    await often(page).selectOption('Every month');
+    await saveButton(page).click();
+    await expect.poll(() => posts.length).toBe(2);
+    expect(await page.getByText('changed elsewhere').count()).toBe(0);
+});
+
+test('the same change in both tabs needs no second save', async ({ page }) => {
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    planned!.schedule = { verify: { every: 'day', on: 0, time: '03:00' } };
+    await saveButton(page).click();
+    await expect(page.getByText('This page shows the new one.')).toBeVisible();
+    await expect(saveButton(page)).toBeDisabled();
+    expect(await page.getByText('save again').count()).toBe(0);
+    expect(posts).toEqual([]);
+});
+
+test('the focus stays with the schedule when a field goes away', async ({ page }) => {
+    planned!.schedule = WEEKLY;
+    await page.goto('/backup');
+    await row(page, 'Check stored files').getByLabel('Time').focus();
+    planned!.schedule = {};
+    status = { ...IDLE, imports: 1 }; // the page loads the schedule again
+    await expect(often(page)).toHaveValue('never');
+    await expect(schedule(page)).toBeFocused();
+});
+
+test('a clock that is set back does not stop the look at the schedule', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-03-09T02:00:00Z') });
+    let fail = true;
+    await page.route(SCHEDULE, (route) =>
+        fail ? route.fulfill({ status: 502, json: { error: 'x' } }) : route.continue(),
+    );
+    const looks = countLooks(page);
+    await page.goto('/backup');
+    await expect.poll(looks).toBeGreaterThan(0);
+    fail = false;
+    await page.clock.setSystemTime(new Date('2026-03-06T02:00:00Z'));
+    await page.clock.runFor('01:10');
+    await expect(schedule(page)).toBeVisible();
+});
+
+test('a link to the same page does not ask about the upload', async ({ page }) => {
+    standStill = true;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
+    await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    let questions = 0;
+    page.on('dialog', (dialog) => {
+        questions++;
+        return dialog.accept();
+    });
+    await page.getByRole('link', { name: 'Backup', exact: true }).click();
+    await page.waitForTimeout(300);
+    expect(questions).toBe(0);
+    await expect(page.getByRole('progressbar', { name: 'Uploading' })).toBeVisible();
+});
+
+test('an archive that has arrived survives going to another page', async ({ page }) => {
+    uploadDelay = 1500;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(page.getByText('The worker checks the archive.')).toBeVisible();
+    let questions = 0;
+    page.on('dialog', (dialog) => {
+        questions++;
+        return dialog.accept();
+    });
+    await page.getByRole('link', { name: 'About' }).click();
+    await expect(page).toHaveURL(/\/about$/);
+    await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+    expect(questions).toBe(0);
+});
+
+test('the focus comes back when the palette is used but the page stays', async ({ page }) => {
+    standStill = true;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
+    await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    const cancel = page.getByRole('button', { name: 'Cancel the upload' });
+    await cancel.focus();
+    page.on('dialog', (dialog) => dialog.dismiss());
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('alice');
+    await expect(page.getByRole('dialog').getByRole('option')).not.toHaveCount(0);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page).toHaveURL(/\/backup$/);
+    await expect(cancel).toBeFocused();
+});
+
+test('a click into another field with the list of chats open keeps the typing', async ({
+    page,
+}) => {
+    await page.goto('/backup');
+    await page.getByRole('button', { name: 'Chats: All' }).click();
+    await expect(page.getByRole('option', { name: 'All', exact: true })).toBeVisible();
+    const search = page.getByRole('searchbox', { name: 'Find a chat' });
+    await search.click();
+    await page.keyboard.type('alice');
+    await expect(search).toHaveValue('alice');
+    await expect(search).toBeFocused();
+});
+
+test('an own change alone is not called one from elsewhere', async ({ page }) => {
+    planned!.schedule = WEEKLY;
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    await expect(saveButton(page)).toBeEnabled();
+    expect(await page.getByText('Saved elsewhere:').count()).toBe(0);
+});
+
+test.describe('with a touch screen', () => {
+    test.use({ hasTouch: true });
+
+    test('a tap into another field closes the list of chats and goes there', async ({ page }) => {
+        await page.goto('/backup');
+        await page.getByRole('button', { name: 'Chats: All' }).tap();
+        const all = page.getByRole('option', { name: 'All', exact: true });
+        await expect(all).toBeVisible();
+        const search = page.getByRole('searchbox', { name: 'Find a chat' });
+        await search.tap();
+        await expect(all).toHaveCount(0);
+        await expect(search).toBeFocused();
+    });
+});
+
+test('the end of the sending does not take the focus from elsewhere', async ({ page }) => {
+    standStill = true;
+    uploadDelay = 1500;
+    await page.goto('/backup');
+    await page.getByLabel('Archive to upload').setInputFiles(largeArchive());
+    await expect.poll(() => uploads[0]?.bytes ?? 0).toBeGreaterThan(0);
+    await often(page).focus();
+    goOn();
+    await expect(page.getByText('The worker checks the archive.')).toBeVisible();
+    await expect(often(page)).toBeFocused();
+});

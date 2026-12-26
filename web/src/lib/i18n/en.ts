@@ -561,6 +561,8 @@ export const en = {
         scheduleSaved: 'The schedule was saved.',
         scheduleConflict:
             'The schedule was changed elsewhere. Check it, and save again if it is still right.',
+        scheduleReplaced: 'The schedule was changed elsewhere. This page shows the new one.',
+        elsewhere: (rule: string) => `Saved elsewhere: ${rule}`,
         scheduleUnchecked: 'The worker did not answer, so nothing was saved. Try again.',
         scheduleUnsure: 'No clear answer. Check the schedule before you try again.',
         often: 'How often',

@@ -28,7 +28,10 @@
 
     let open = $state(false);
     let trigger = $state<HTMLElement | null>(null);
+    let content = $state<HTMLElement | null>(null);
     let text = $state('');
+    /** The field that was clicked while the list was open. */
+    let clicked: HTMLElement | null = null;
     let found = $state.raw<T[]>([]);
 
     $effect(() => {
@@ -49,6 +52,21 @@
         };
     });
 
+    const fieldOf = (target: EventTarget | null) =>
+        target instanceof Element ? target.closest<HTMLElement>('input, select, textarea') : null;
+
+    /**
+     * The list closes a moment after a click, and holds the focus until then, so the first letters
+     * would be lost. A touch can be the start of scrolling and is left to the list.
+     */
+    function leave({ target, pointerType }: PointerEvent) {
+        if (!open || pointerType === 'touch') return;
+        const field = fieldOf(target);
+        if (!field || content?.contains(field)) return;
+        clicked = field;
+        open = false;
+    }
+
     function choose(next: string) {
         open = false;
         text = '';
@@ -58,6 +76,8 @@
     const ITEM =
         'flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-2 text-sm data-selected:bg-accent';
 </script>
+
+<svelte:window onpointerdowncapture={leave} />
 
 <Popover.Root bind:open>
     <Popover.Trigger
@@ -74,10 +94,18 @@
     </Popover.Trigger>
     <Popover.Portal>
         <Popover.Content
+            bind:ref={content}
             align="start"
             sideOffset={4}
             collisionPadding={8}
+            onInteractOutside={({ target }) => (clicked = fieldOf(target))}
             onCloseAutoFocus={(event) => {
+                if (clicked) {
+                    event.preventDefault();
+                    clicked.focus();
+                    clicked = null;
+                    return;
+                }
                 if (!trigger?.matches(':disabled')) return;
                 event.preventDefault();
                 onlost?.();
