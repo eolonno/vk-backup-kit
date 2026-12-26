@@ -143,6 +143,7 @@ def test_a_replaced_picture_does_not_keep_the_old_file(catalog, entry, picture, 
     assert of_entries(catalog) == ([] if kept else [picture])
 
 
+@pytest.mark.parametrize("status", [Status.NOT_FOUND_OR_DENIED, Status.RETRYABLE])
 @pytest.mark.parametrize("link", ["", "https://vk.com/photo1_2"])
 @pytest.mark.parametrize(
     ("picture", "asked"),
@@ -153,15 +154,37 @@ def test_a_replaced_picture_does_not_keep_the_old_file(catalog, entry, picture, 
         (NEW, True),
     ],
 )
-def test_a_failed_picture_gets_a_new_chance_with_a_new_address(catalog, link, picture, asked):
+def test_a_failed_picture_gets_a_new_chance(catalog, status, link, picture, asked):
     entry = Entry("photos", group="1", url=link, date_text="1 May 2020", picture=OLD)
     catalog.add_entries("photos", [entry], complete=True)
     (number,) = [ref.att_id for ref in catalog.queue(ScopeConfig())]
-    catalog.record(number, Status.NOT_FOUND_OR_DENIED, "r")
+    catalog.record(number, status, "r")
+    attempts = "SELECT COUNT(*) FROM results"
     catalog.add_entries("photos", [replace(entry, picture=NEW)], complete=True, refresh=False)
-    assert of_entries(catalog) == []  # an older archive changes nothing
+    assert catalog.db.execute(attempts).fetchone()[0] == 1  # an older archive changes nothing
     catalog.add_entries("photos", [replace(entry, picture=picture)], complete=True)
-    assert of_entries(catalog) == ([picture] if asked else [])
+    assert catalog.db.execute(attempts).fetchone()[0] == (0 if asked else 1)
+    if asked:
+        assert of_entries(catalog) == [picture]
+
+
+@pytest.mark.parametrize(("before", "after"), [("", ""), (None, None), (None, "")])
+def test_gifts_that_look_the_same_keep_their_pictures(catalog, before, after):
+    def gift(name: str, sign: int) -> Entry:
+        text = before if sign == 1 else after
+        url = f"https://sun9-{sign}.userapi.com/{name}.jpg?sign={sign}"
+        return Entry("gifts", title="Alice", date_text="1 May 2020", text=text, picture=url)
+
+    catalog.add_entries("gifts", [gift("a", 1), gift("b", 1), gift("c", 1)], complete=True)
+    for ref in catalog.queue(ScopeConfig()):
+        sha = ref.url.split("/")[-1][0] * 64
+        catalog.add_file(sha, 1, "jpg", "image/jpeg", None)
+        catalog.record(ref.att_id, Status.VERIFIED, "r", sha256=sha)
+    # One is gone, the others have changed places, and all addresses are new.
+    catalog.add_entries("gifts", [gift("c", 2), gift("b", 2)], complete=True)
+    assert of_entries(catalog) == []
+    for name in "bc":
+        assert catalog.verified_sha_for_url(gift(name, 2).picture) == name * 64
 
 
 @pytest.mark.parametrize(
