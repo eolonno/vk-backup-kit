@@ -69,6 +69,37 @@ describe('catalog', () => {
     });
 });
 
+test('people without an id are counted by their names', async () => {
+    const path = join(root, 'nameless.sqlite');
+    copyFileSync(fixture.catalog, path);
+    const db = new Database(path);
+    const add = db.query(
+        `INSERT INTO messages(peer_id, msg_id, sender_id, sender_name, is_self, seq, ts, ts_text)
+         VALUES(?, ?, NULL, ?, ?, 0, ?, '')`,
+    );
+    const senders = [
+        ['Anna', 0],
+        ['Anna', 0],
+        ['Boris', 0],
+        [null, 0],
+        ['Me', 1],
+        ['Old', 1],
+    ];
+    senders.forEach(([name, own], i) => add.run(TEAM, `n${i}`, name!, own!, 1_700_000_000 + i));
+    db.close();
+    const catalog = new Catalog(path);
+    const chat = (await new SnapshotRepository(catalog, app.clock).get()).byId.get(TEAM)!;
+    catalog.close();
+    const nameless = [...chat.senders.values()].filter((sender) => sender.id === null);
+    expect(nameless.map(({ name, own, messages }) => [name, own, messages])).toEqual([
+        ['Anna', false, 2],
+        ['Boris', false, 1],
+        ['', false, 1],
+        ['Old', true, 2],
+    ]);
+    expect(nameless[0]!.lastTs - nameless[0]!.firstTs).toBe(1);
+});
+
 describe('chats', () => {
     test('lists the most recent first, with a preview', async () => {
         const chats = await app.chats.list();

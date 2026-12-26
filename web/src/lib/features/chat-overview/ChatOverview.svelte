@@ -55,7 +55,7 @@
 <div class="grid gap-x-12 gap-y-10 xl:grid-cols-2">
     <Section title="{t.chatStats.participants} ({number(data.participantCount)})">
         <ol data-testid="participants">
-            {#each people as person (person.id)}
+            {#each people as person (person.id ?? `${person.own} ${person.name}`)}
                 <li class="flex items-center gap-3 py-1.5">
                     <Avatar
                         id={person.id ?? 0}

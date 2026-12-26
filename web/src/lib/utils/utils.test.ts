@@ -85,6 +85,30 @@ test('messages are grouped by sender within five minutes', () => {
     expect(rows.at(-1)!.notice).toBe(true);
 });
 
+test('people without an id are told apart by their names', () => {
+    const message = (ts: number, sender: string | null, own = false): Message => ({
+        id: String(ts),
+        senderId: null,
+        sender,
+        own,
+        ts,
+        date: '2024-01-01',
+        time: '',
+        text: 'x',
+        attachments: [],
+    });
+    const messages = [
+        message(1, 'Anna'),
+        message(2, 'Anna'),
+        message(3, 'Boris'),
+        message(4, null),
+        message(5, 'Me', true),
+        message(6, 'My old name', true),
+    ];
+    const starts = toRows(messages, 'group').map((row) => row.first);
+    expect(starts).toEqual([true, false, true, true, true, false]);
+});
+
 test('albums become rows that use every picture', () => {
     expect(mosaicRows([])).toEqual([]);
     expect(mosaicRows([1.5])).toEqual([1]);

@@ -55,7 +55,8 @@ export interface ChatFacts {
     days: Map<number, [number, number]>;
     /** Messages per weekday (0 is Monday) and hour: `weekday * 24 + hour`. */
     rhythm: Uint32Array;
-    senders: Map<number | null, Sender>;
+    /** By id. Without one, others are known only by their name, and the owner has the key null. */
+    senders: Map<number | string | null, Sender>;
     media: Map<string, MediaCount>;
     files: Map<MediaKind, FileCount>;
     stored: number;
@@ -143,13 +144,14 @@ async function build(db: Database, clock: Clock, stamp: string): Promise<Snapsho
             const own = row.is_self === 1;
             chat.messages++;
             if (own) chat.own++;
-            const sender = chat.senders.get(row.sender_id);
+            const key = row.sender_id ?? (own ? null : (row.sender_name ?? ''));
+            const sender = chat.senders.get(key);
             if (sender) {
                 sender.messages++;
                 sender.name = row.sender_name ?? sender.name; // people rename themselves
             } else {
                 const name = row.sender_name ?? '';
-                chat.senders.set(row.sender_id, {
+                chat.senders.set(key, {
                     id: row.sender_id,
                     name,
                     own,
@@ -159,7 +161,7 @@ async function build(db: Database, clock: Clock, stamp: string): Promise<Snapsho
                 });
             }
             if (!row.ts) return;
-            const dated = chat.senders.get(row.sender_id)!;
+            const dated = chat.senders.get(key)!;
             dated.firstTs ||= row.ts;
             dated.lastTs = row.ts;
             chat.firstTs ||= row.ts;
