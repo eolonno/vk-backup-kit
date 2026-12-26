@@ -1566,6 +1566,19 @@ for (const way of ['leaving the page', 'Cancel'] as const) {
         else await page.getByRole('link', { name: 'About' }).click();
         await expect(page.getByText('The upload was cancelled.')).toBeVisible();
         expect(uploads).toEqual([]);
+        if (way !== 'Cancel') return;
+        // The next one is not cancelled too.
+        await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+        await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+        expect(uploads).toHaveLength(1);
+        // Nobody asks any more what kind of file it was.
+        const buffer = Buffer.from('not an archive');
+        const file = { name: 'a.zip', mimeType: 'application/zip', buffer };
+        await page.getByLabel('Archive to upload').setInputFiles(file);
+        await page.getByRole('button', { name: 'Cancel the upload' }).click();
+        await expect(page.getByRole('button', { name: 'Cancel the upload' })).toHaveCount(0);
+        expect(await page.getByText('not a ZIP').count()).toBe(0);
+        expect(uploads).toHaveLength(1);
     });
 }
 
