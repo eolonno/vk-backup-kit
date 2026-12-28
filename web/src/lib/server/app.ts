@@ -25,6 +25,7 @@ export interface App {
     clock: Clock;
     catalog: Catalog;
     storage: Storage;
+    thumbs: ThumbCache;
     snapshots: SnapshotRepository;
     messages: MessageRepository;
     mediaList: MediaRepository;
@@ -38,12 +39,17 @@ export interface App {
     worker: WorkerClient | null;
 }
 
-export async function createApp(config: Config): Promise<App> {
-    setLevel(config.logLevel);
+/** `present` is the app that this one replaces. */
+export async function createApp(config: Config, present: App | null = null): Promise<App> {
     const clock = new Clock(config.timezone);
     const catalog = new Catalog(config.catalog);
     const storage = createStorage(config.storage);
-    const thumbs = await ThumbCache.open(config.cacheDir, config.thumbCacheBytes);
+    // Two caches for one folder would not count the files of each other.
+    const thumbs =
+        present?.config.cacheDir === config.cacheDir
+            ? present.thumbs
+            : await ThumbCache.open(config.cacheDir, config.thumbCacheBytes);
+    thumbs.maxBytes = config.thumbCacheBytes;
     const dimensions = (sha256: string) => thumbs.dimensions(sha256);
     const snapshots = new SnapshotRepository(catalog, clock);
     const mediaList = new MediaRepository(catalog, clock, dimensions);
@@ -53,6 +59,7 @@ export async function createApp(config: Config): Promise<App> {
         clock,
         catalog,
         storage,
+        thumbs,
         snapshots,
         messages: new MessageRepository(catalog, clock, dimensions),
         mediaList,
@@ -72,11 +79,13 @@ const live = new Live<Config, App>({
     read: () => {
         const config = parseConfig(process.env);
         // An editor may replace the file in two steps. Without it, everything would be a default.
-        if (started && config.settings === 'missing') throw new ConfigError('the file is gone');
+        if (started && (config.settings === 'missing' || config.settings === 'empty'))
+            throw new ConfigError('the file is missing or empty');
         return config;
     },
-    build: async (config) => {
-        const created = await createApp(config);
+    build: async (config, present) => {
+        const created = await createApp(config, present);
+        setLevel(config.logLevel); // not before, or a mistake might not be logged
         if (started) log.info('the settings have changed', { timezone: config.timezone });
         started = true;
         // Reads the whole catalog ahead of the first visitor.

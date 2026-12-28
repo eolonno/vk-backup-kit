@@ -12,7 +12,8 @@ export class Live<S, T> {
             /** Cheap, because it is asked at every request. */
             stamp: () => string;
             read: () => S;
-            build: (settings: S) => Promise<T>;
+            /** `present` is what is replaced. It is still in use until the new one is ready. */
+            build: (settings: S, present: T | null) => Promise<T>;
             /** Called with the error if the new settings are not used. */
             refused: (error: unknown) => void;
         },
@@ -30,7 +31,7 @@ export class Live<S, T> {
     async #first(): Promise<T> {
         const settings = this.source.read();
         this.#settings = JSON.stringify(settings);
-        return this.source.build(settings);
+        return this.source.build(settings, null);
     }
 
     async #next(before: Promise<T>): Promise<T> {
@@ -41,7 +42,7 @@ export class Live<S, T> {
             const text = JSON.stringify(settings);
             if (text === known) return present; // such as a new schedule, which is not used here
             this.#settings = text;
-            return await this.source.build(settings);
+            return await this.source.build(settings, present);
         } catch (error) {
             this.#settings = known;
             this.source.refused(error);

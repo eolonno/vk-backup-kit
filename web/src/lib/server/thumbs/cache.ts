@@ -20,7 +20,8 @@ export class ThumbCache {
 
     private constructor(
         readonly root: string,
-        readonly maxBytes: number,
+        /** A change counts from the next new thumbnail on. */
+        public maxBytes: number,
     ) {}
 
     static async open(root: string, maxBytes: number): Promise<ThumbCache> {

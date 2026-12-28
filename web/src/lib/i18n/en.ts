@@ -667,10 +667,15 @@ export const en = {
             too_long: () => 'Not saved. The text is too long for the site.',
         } as Record<string, (detail: string) => string>,
         refusedOther: 'The site refused this. Reload the page and try again.',
+        hidden: 'This value may contain a password, so it is not shown. Change it in the file itself.',
+        nothing: 'not set',
+        on: 'on',
+        off: 'off',
+        noScript: 'This page needs JavaScript. Without it, change the settings in vkbackup.toml.',
         groups: {
             scope: { title: 'What is downloaded', hint: 'Files that are already stored stay.' },
             pace: { title: 'Pace of downloads', hint: 'An empty field brings back the default.' },
-            archive: { title: 'Archive', hint: 'Used when an archive is imported.' },
+            archive: { title: 'Archive', hint: 'Times and names.' },
             site: { title: 'This site', hint: 'Used at once, without a restart.' },
         },
         advanced: {
@@ -688,11 +693,11 @@ export const en = {
             },
             'scope.chat_kinds': {
                 label: 'Kinds of chats',
-                hint: 'With none selected, all chats are included.',
+                hint: 'Chats of other kinds are left out. If you remove all, all kinds are included.',
             },
             'scope.include_chats': {
                 label: 'Only these chats',
-                hint: 'One in each line: the number of a chat, or its name. * stands for any letters. Empty means all chats.',
+                hint: 'One in each line: the number of a chat, or its name. * stands for any characters. Empty means all chats.',
             },
             'scope.exclude_chats': {
                 label: 'Leave out these chats',
@@ -732,7 +737,7 @@ export const en = {
             },
             'export.timezone': {
                 label: 'Time zone of the archive',
-                hint: 'Such as UTC+03:00 or Europe/Berlin. The times in the archive are read in this zone.',
+                hint: 'Such as UTC+03:00 or Europe/Berlin. The times in the archive are read in this zone at an import. This site uses it too if it has no zone of its own.',
             },
             'viewer.timezone': {
                 label: 'Time zone of this site',
@@ -740,7 +745,7 @@ export const en = {
             },
             'export.owner_name': {
                 label: 'Your name',
-                hint: 'Shown for your own messages. Empty means the name from the archive.',
+                hint: 'Shown for your own messages from the next import on. Empty means the name from the archive.',
             },
             'viewer.thumb_cache_mb': {
                 label: 'Space for small previews, in MB',

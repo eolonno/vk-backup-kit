@@ -583,3 +583,14 @@ describe('thumbnails', () => {
         await expect(app.media.thumbnail('0'.repeat(64), 320)).rejects.toThrow('no such file');
     });
 });
+
+test('an app with new settings shares the cache of thumbnails if the folder is the same', async () => {
+    const next = await createApp({ ...app.config, thumbCacheBytes: 12_345 }, app);
+    expect(next.thumbs).toBe(app.thumbs);
+    expect(next.thumbs.maxBytes).toBe(12_345);
+    app.thumbs.maxBytes = app.config.thumbCacheBytes;
+    const cacheDir = `${app.config.cacheDir}-other`;
+    const other = await createApp({ ...app.config, cacheDir }, app);
+    expect(other.thumbs).not.toBe(app.thumbs);
+    rmSync(cacheDir, { recursive: true, force: true });
+});

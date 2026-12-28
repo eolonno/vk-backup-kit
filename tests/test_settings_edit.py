@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import tomllib
+from datetime import UTC
 
 import pytest
 
@@ -401,3 +402,28 @@ def test_a_random_pause_cannot_last_for_ever(key):
 
 def test_an_address_behind_other_letters_is_hidden():
     assert "hunter2" not in shown("# my_https://u:hunter2@h/\n[export]\n")
+
+
+@pytest.mark.parametrize("key", ["viewer.timezone", "export.timezone"])
+@pytest.mark.parametrize("zone", ["localtime", "posixrules", "Factory", "+\u0663"])
+def test_a_time_zone_that_the_web_app_does_not_know_is_refused(key, zone, monkeypatch):
+    # Some systems have files with these names, so Python would take them.
+    monkeypatch.setattr("vkbackup.config.ZoneInfo", lambda _name: UTC)
+    section, name = key.split(".")
+    with pytest.raises(EditError, match="invalid"):
+        with_values("", {key: zone})
+    with pytest.raises(EditError, match="invalid"):
+        with_text("", f'[{section}]\n{name} = "{zone}"\n')
+    by_hand = f'[{section}]\n{name} = "{zone}"\n'
+    assert with_text(by_hand, by_hand + "# note\n") == by_hand + "# note\n"
+
+
+@pytest.mark.parametrize("zone", ["UTC", "+3", "UTC+03:00", "Europe/Berlin", "Etc/GMT+3"])
+def test_usual_time_zones_can_be_saved(zone):
+    assert zone in with_values("", {"viewer.timezone": zone})
+
+
+def test_the_space_for_previews_has_a_limit():
+    with pytest.raises(EditError, match="invalid"):
+        with_values("", {"viewer.thumb_cache_mb": 2**53})
+    assert with_values("", {"viewer.thumb_cache_mb": 100_000})

@@ -9,7 +9,7 @@
         type SettingsInfo,
         type SettingValue,
     } from '#lib/types/api.ts';
-    import { sameValue, settled } from '#lib/utils/settings.ts';
+    import { chatsOf, linesOf, numberOf, sameValue, settled } from '#lib/utils/setting-values.ts';
     import type { PageProps } from './$types';
 
     let { data }: PageProps = $props();
@@ -62,26 +62,27 @@
     let drafts = $state<Record<string, SettingValue | undefined>>({});
     let saved = $state.raw<Record<string, Setting>>({});
 
-    const fieldOf = (key: Key, value: SettingValue): SettingValue =>
-        KINDS[key] === 'lines' && Array.isArray(value) ? value.join('\n') : value;
+    /** What somebody else has saved in a field that was changed here too. */
+    let elsewhere = $state<Record<string, string>>({});
 
-    /** A number is the id of a chat. An entry that was there before keeps its type. */
+    function fieldOf(key: Key, value: SettingValue): SettingValue {
+        if (KINDS[key] === 'lines' && Array.isArray(value)) return linesOf(value);
+        return KINDS[key] === 'number' ? String(value ?? '') : value;
+    }
+
     function valueOf(key: Key): SettingValue {
         const draft = drafts[key];
+        const before = saved[key]?.value ?? null;
+        if (sameValue(draft, fieldOf(key, before))) return before; // not touched
+        if (KINDS[key] === 'number') return numberOf(String(draft ?? ''));
         if (KINDS[key] !== 'lines') return settled(draft);
-        const before = saved[key]?.value;
-        const known = Array.isArray(before) ? before : [];
-        const lines = String(draft ?? '')
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean);
-        return settled(
-            lines.map(
-                (line) =>
-                    known.find((entry) => String(entry) === line) ??
-                    (/^-?\d{1,15}$/.test(line) ? Number(line) : line),
-            ),
-        );
+        return chatsOf(String(draft ?? ''), Array.isArray(before) ? before : []);
+    }
+
+    function textOf(value: SettingValue): string {
+        if (settled(value) === null) return t.settings.nothing;
+        if (typeof value === 'boolean') return value ? t.settings.on : t.settings.off;
+        return Array.isArray(value) ? value.join(', ') : String(value);
     }
 
     const isChanged = (key: Key) => !!saved[key] && !sameValue(valueOf(key), saved[key].value);
@@ -90,12 +91,18 @@
     function onload(info: SettingsInfo, afterSave: boolean) {
         const keep = afterSave ? [] : changedKeys;
         const next = Object.fromEntries(info.settings.map((s) => [s.key, s]));
+        const theirs = keep.filter(
+            (key) => next[key] && !sameValue(next[key].value, saved[key]?.value),
+        );
+        if (afterSave) elsewhere = {};
+        for (const key of theirs) elsewhere[key] = textOf(next[key]!.value);
         for (const key of KEYS)
             if (next[key] && !keep.includes(key)) drafts[key] = fieldOf(key, next[key].value);
         saved = next;
     }
 
     function reset() {
+        elsewhere = {};
         for (const key of KEYS) if (saved[key]) drafts[key] = fieldOf(key, saved[key].value);
     }
 
@@ -115,7 +122,7 @@
     {#if setting}
         {const texts = $derived(t.settings.fields[key])}
         {const id = $derived(key.replaceAll('.', '-'))}
-        {const locked = $derived(off || !!setting.variable || !setting.editable)}
+        {const locked = $derived(off || setting.hidden || !!setting.variable || !setting.editable)}
         {const several = $derived(kind === 'categories' || kind === 'chats')}
         <div
             class="min-w-0 py-4"
@@ -171,9 +178,9 @@
                 {:else if kind === 'number'}
                     <input
                         id="{id}-field"
-                        type="number"
-                        min="0"
-                        step="any"
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
                         class={[control, 'h-11 max-w-40 md:h-9']}
                         aria-describedby="{id}-hint"
                         disabled={locked}
@@ -193,6 +200,14 @@
             {/if}
             <p id="{id}-hint" class="mt-1.5 max-w-prose text-sm text-muted-foreground">
                 {texts.hint}
+                {#if setting.hidden}
+                    <span class="block text-foreground">{t.settings.hidden}</span>
+                {/if}
+                {#if elsewhere[key] && isChanged(key)}
+                    <span class="block wrap-anywhere text-foreground">
+                        {t.backup.elsewhere(elsewhere[key])}
+                    </span>
+                {/if}
                 {#if setting.variable}
                     <span class="block wrap-anywhere text-foreground">
                         {t.settings.locked(setting.variable)}

@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseConfig } from './index.ts';
+import { settingsStamp } from './settings.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'vkweb-config-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -243,4 +244,27 @@ describe('the settings file', () => {
         for (const file of [...files, 'src/vkbackup/config_template.toml'])
             expect(parseConfig({ VKBACKUP_CONFIG: join(repo, file) }).settings, file).toBe('file');
     });
+});
+
+test('an empty settings file is told apart, because an editor may be writing it', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'vkc-'));
+    const file = join(folder, 'vkbackup.toml');
+    const env = { VKBACKUP_CONFIG: file, VKBACKUP_STORAGE_PATH: '/x' };
+    writeFileSync(file, '\n');
+    expect(parseConfig(env).settings).toBe('empty');
+    writeFileSync(file, '[export]\n');
+    expect(parseConfig(env).settings).toBe('file');
+    rmSync(folder, { recursive: true });
+});
+
+test('the stamp of the settings file changes with its permissions', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'vkc-'));
+    const file = join(folder, 'vkbackup.toml');
+    writeFileSync(file, '# x\n');
+    const before = settingsStamp({ VKBACKUP_CONFIG: file });
+    await Bun.sleep(20);
+    chmodSync(file, 0o600);
+    chmodSync(file, 0o640);
+    expect(settingsStamp({ VKBACKUP_CONFIG: file })).not.toBe(before);
+    rmSync(folder, { recursive: true });
 });

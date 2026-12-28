@@ -73,3 +73,21 @@ test('wrong settings at the start are an error', async () => {
     await expect(live.get()).rejects.toThrow('wrong');
     expect(refused).toEqual([]);
 });
+
+test('the next one is built with the one that it replaces', async () => {
+    const given: (string | null)[] = [];
+    const chain = new Live<string, string>({
+        stamp: () => stamp,
+        read: () => `app ${stamp}`,
+        build: async (name, present) => {
+            given.push(present);
+            return name;
+        },
+        refused: (error) => refused.push(error),
+    });
+    await chain.get();
+    stamp = '2';
+    expect(await chain.get()).toBe('app 2');
+    expect(given).toEqual([null, 'app 1']);
+    expect(refused).toEqual([]);
+});

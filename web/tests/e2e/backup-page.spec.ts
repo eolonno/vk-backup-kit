@@ -1692,7 +1692,7 @@ test('settings: sends only what was changed', async ({ page }) => {
     await page.goto('/backup');
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await expect(saveSettings(page)).toBeDisabled();
-    await page.getByLabel('Pause between requests').fill('2.5');
+    await page.getByLabel('Pause between requests').fill('2,5');
     await page.getByLabel('Photos').check();
     await page.getByLabel('Only these chats').fill('Fam*\n7\n 12 \n');
     await page.getByLabel('Show copies with added details').uncheck();
@@ -1834,3 +1834,46 @@ for (const path of ['/backup/settings', '/backup/settings/advanced'])
         );
         expect(wide).toBe(0);
     });
+
+const withValue = (key: string, change: Partial<Setting>) => {
+    settings = settingsNow();
+    settings.settings = settings.settings.map((s) => (s.key === key ? { ...s, ...change } : s));
+};
+
+test('settings: a list that nobody touched is not sent', async ({ page }) => {
+    withValue('scope.include_chats', { value: ['123', 123, 'Fam '] });
+    await page.goto('/backup/settings');
+    await expect(page.getByLabel('Only these chats')).toHaveValue('123\n123\nFam ');
+    await expect(saveSettings(page)).toBeDisabled();
+    await page.getByLabel('Your name').fill('Olga');
+    await saveSettings(page).click();
+    await expect.poll(() => posts).toHaveLength(1);
+    expect(posts[0]!.body).toEqual({ version: 'v1', values: { 'export.owner_name': 'Olga' } });
+});
+
+test('settings: a hidden value is locked, and the page says so', async ({ page }) => {
+    withValue('scope.include_chats', { value: null, hidden: true, source: 'file' });
+    await page.goto('/backup/settings');
+    await expect(page.getByLabel('Only these chats')).toBeDisabled();
+    await expect(page.getByText('may contain a password')).toBeVisible();
+});
+
+test('settings: shows what somebody else has saved in the same field', async ({ page }) => {
+    await page.goto('/backup/settings');
+    await page.getByLabel('Your name').fill('Mine');
+    withValue('export.owner_name', { value: 'Theirs' });
+    settings!.version = 'v9';
+    refuseSettings = { code: 409, body: { error: 'changed' } };
+    await saveSettings(page).click();
+    await expect(page.getByText('Saved elsewhere: Theirs')).toBeVisible();
+    await expect(page.getByLabel('Your name')).toHaveValue('Mine');
+});
+
+test('settings: mixed line ends are not all changed', async ({ page }) => {
+    settings!.text = '# a\r\n# b\n';
+    await page.goto('/backup/settings/advanced');
+    await page.getByLabel('The file vkbackup.toml').fill('# a\n# b\n# c\n');
+    await saveSettings(page).click();
+    await expect.poll(() => posts).toHaveLength(1);
+    expect(posts[0]!.body).toEqual({ version: 'v1', text: '# a\n# b\n# c\n' });
+});

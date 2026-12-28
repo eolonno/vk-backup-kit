@@ -16,7 +16,7 @@
 
     function onload(info: SettingsInfo, afterSave: boolean) {
         const text = info.text ?? '';
-        windows = text.includes('\r\n');
+        windows = text.includes('\r\n') && !/(?<!\r)\n/.test(text);
         const next = text.replaceAll('\r\n', '\n');
         if (afterSave || !changed) draft = next;
         saved = next;

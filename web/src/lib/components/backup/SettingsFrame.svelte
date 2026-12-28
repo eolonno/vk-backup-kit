@@ -56,6 +56,14 @@
         if (changed && (willUnload || !confirm(t.settings.leave))) cancel();
     });
 
+    /** The form shows labels, not keys. The file has the keys. */
+    function named(detail: string): string {
+        const [key = ''] = /^[a-z_.]+/.exec(detail) ?? [];
+        if (whole || !Object.hasOwn(t.settings.fields, key)) return detail;
+        const { label } = t.settings.fields[key as keyof typeof t.settings.fields];
+        return `${label}${detail.slice(key.length)}`;
+    }
+
     async function save() {
         if (!info || !changed || disabled) return;
         saving = true;
@@ -69,7 +77,8 @@
         } else if (answer.result === 'unsure') {
             refused = t.settings.unsure;
         } else {
-            refused = t.settings.refused[answer.code]?.(answer.detail) ?? t.settings.refusedOther;
+            refused =
+                t.settings.refused[answer.code]?.(named(answer.detail)) ?? t.settings.refusedOther;
             if (answer.code === 'changed') {
                 if (whole) refused = t.settings.advanced.changed;
                 else await load();
@@ -83,7 +92,7 @@
     <h1 class="font-semibold">{t.settings.title}</h1>
     {#snippet tools()}<BackupTabs />{/snippet}
 </PageHeader>
-<div class="min-h-0 flex-1 scroll-pb-28 scrollbar-slim overflow-y-auto">
+<div class="min-h-0 flex-1 scroll-pb-48 scrollbar-slim overflow-y-auto">
     {#if access === 'no_worker'}
         <Empty title={t.settings.noWorker.title} hint={t.settings.noWorker.hint} />
     {:else if trouble === 'old'}
@@ -129,6 +138,7 @@
                     disabled={saving || !changed}
                     onclick={() => {
                         refused = '';
+                        box?.focus({ preventScroll: true });
                         onreset();
                     }}
                 >
@@ -138,6 +148,7 @@
             </div>
         </form>
     {:else}
+        <noscript><p class="page-body py-6 text-sm">{t.settings.noScript}</p></noscript>
         <p class="page-body py-6 text-sm text-muted-foreground" role="status">{t.nav.loading}</p>
     {/if}
 </div>

@@ -70,7 +70,11 @@ _LIMITS = {
     "fetch.breaker_errors": (1, 50),
     "fetch.breaker_denied": (1, 50),
     "fetch.timeout_s": (5, 600),
+    "viewer.thumb_cache_mb": (1, 10_000_000),
 }
+_ZONES = ("export.timezone", "viewer.timezone")
+#: Python takes these names where the system has such files, but the web app would not start.
+_NO_ZONES = ("localtime", "posixrules", "factory")
 #: A comment with a value, or an item of a list that was turned off.
 _VALUE = re.compile(r"""[="]|^[#\s]*'""")
 
@@ -280,6 +284,10 @@ def _hidden_lines(masked: Masked) -> set[int]:
     return found
 
 
+def _is_known_zone(name: str) -> bool:
+    return name.isascii() and name.strip().lower() not in _NO_ZONES
+
+
 def _check_limits(before: dict[Keys, Any], after: dict[Keys, Any]) -> None:
     """Only for what changes: by hand, the owner may choose anything."""
     if not _has_small_values({".".join(keys): value for keys, value in after.items()}):
@@ -290,6 +298,8 @@ def _check_limits(before: dict[Keys, Any], after: dict[Keys, Any]) -> None:
         key = ".".join(keys)
         if isinstance(value, float) and not math.isfinite(value):
             raise EditError("invalid", f"{key}: must be a normal number")
+        if key in _ZONES and not _is_known_zone(str(value)):
+            raise EditError("invalid", f"{key}: use e.g. 'UTC+03:00' or 'Europe/Berlin'")
         low, high = _LIMITS.get(key, (-math.inf, math.inf))
         if type(value) in (int, float) and not low <= value <= high:
             raise EditError(

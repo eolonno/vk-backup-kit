@@ -35,13 +35,3 @@ export async function saveSettings(version: string, change: Change): Promise<Sav
         return { result: 'unsure' };
     }
 }
-
-/** Empty fields and lists mean "not set", so that the default counts. */
-export function settled(value: SettingValue | undefined): SettingValue {
-    if (value === undefined || value === '' || (Array.isArray(value) && !value.length)) return null;
-    return value;
-}
-
-export function sameValue(a: SettingValue | undefined, b: SettingValue | undefined): boolean {
-    return JSON.stringify(settled(a)) === JSON.stringify(settled(b));
-}
