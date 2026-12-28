@@ -18,7 +18,7 @@ export type StorageConfig =
 
 export interface Config {
     /** Whether `vkbackup.toml` was read. */
-    settings: 'file' | 'missing' | 'none';
+    settings: 'file' | 'empty' | 'missing' | 'none';
     catalog: string;
     /** Written by `vkbackup worker`, if there is one. */
     statusFile: string | null;

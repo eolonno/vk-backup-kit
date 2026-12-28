@@ -4,6 +4,7 @@
     import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
     import X from '@lucide/svelte/icons/x';
     import { toast } from 'svelte-sonner';
+    import BackupTabs from '#lib/components/backup/BackupTabs.svelte';
     import Schedule from '#lib/components/backup/Schedule.svelte';
     import UploadArchive from '#lib/components/backup/UploadArchive.svelte';
     import Section from '#lib/components/charts/Section.svelte';
@@ -287,7 +288,10 @@
     </div>
 {/snippet}
 
-<PageHeader><h1 class="font-semibold">{t.backup.title}</h1></PageHeader>
+<PageHeader>
+    <h1 class="font-semibold">{t.backup.title}</h1>
+    {#snippet tools()}<BackupTabs />{/snippet}
+</PageHeader>
 <div bind:this={scroller} class="min-h-0 flex-1 scrollbar-slim overflow-y-auto">
     {#if data.access === 'no_worker'}
         <Empty title={t.backup.noWorker.title} hint={t.backup.noWorker.hint} />

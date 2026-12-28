@@ -293,6 +293,8 @@ export interface AppInfo {
 
 export interface ApiError {
     error: string;
+    /** Only for refused settings: the key, or the reason in English. */
+    detail?: string;
     requestId?: string;
 }
 
@@ -362,6 +364,32 @@ export interface BackupSchedule {
     timezone: string;
     /** Goes back with a change, so that nothing newer is overwritten. Older workers have none. */
     version?: string;
+}
+
+export type SettingValue = string | number | boolean | (string | number)[] | null;
+
+export interface Setting {
+    /** Such as `fetch.interval_s`. */
+    key: string;
+    /** Null if it is not set or hidden. */
+    value: SettingValue;
+    source: 'default' | 'file' | 'environment';
+    /** The environment variable that sets it. It wins over the file. */
+    variable: string | null;
+    /** It may contain a password, so there is no value. */
+    hidden: boolean;
+    /** Others can only be changed in the file itself. */
+    editable: boolean;
+}
+
+export interface SettingsInfo {
+    settings: Setting[];
+    /** `vkbackup.toml` with `#:hidden 1` for lines that may contain a password. Null if unsure. */
+    text: string | null;
+    /** Goes back with a change, so that nothing newer is overwritten. */
+    version: string;
+    /** Whether the worker can probably write the file. */
+    writable: boolean;
 }
 
 export interface BackupInfo {

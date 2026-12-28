@@ -563,9 +563,14 @@ class Worker:
             except ConfigError:  # edited by hand in this moment; the next look tells it
                 pass
             except OSError:
-                with suppress(OSError, ConfigError, RefusedError):
+                try:
                     settings_file.save(self.config_path, old, after, keep=False)
                     self.cfg = replace(self.cfg, schedule=before)
+                except (OSError, ConfigError, RefusedError) as exc:
+                    log.warning(
+                        "the settings could not be put back, so the new ones count: %s",
+                        type(exc).__name__,
+                    )
                 raise RefusedError("not_saved") from None
         self._schedule_changed = True  # look at the file now
         log_event(log, "settings_saved", "the settings were changed through the socket")

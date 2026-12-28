@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { ConfigError } from '../errors.ts';
@@ -21,7 +21,7 @@ const fromHome = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
 
 /** Single values by the names of their variables and by their key in `vkbackup.toml`. */
 export class Settings {
-    readonly state: 'file' | 'missing' | 'none';
+    readonly state: 'file' | 'empty' | 'missing' | 'none';
     readonly problems: string[] = [];
     readonly #file: Table;
     readonly #folder: string;
@@ -30,7 +30,13 @@ export class Settings {
     constructor(private readonly env: Env) {
         const path = env.VKBACKUP_CONFIG && fromHome(env.VKBACKUP_CONFIG);
         const file = path ? readToml(path) : null;
-        this.state = file ? 'file' : path ? 'missing' : 'none';
+        this.state = file
+            ? Object.keys(file).length
+                ? 'file'
+                : 'empty'
+            : path
+              ? 'missing'
+              : 'none';
         this.#file = file ?? {};
         this.#folder = dirname(resolve(path ?? ''));
     }
@@ -119,6 +125,18 @@ export class Settings {
         if (Array.isArray(items) && items.every((item) => typeof item === 'string')) return items;
         this.problem(found.name, 'expected an array of strings');
         return null;
+    }
+}
+
+/** Changes whenever `vkbackup.toml` does. */
+export function settingsStamp(env: Env): string {
+    if (!env.VKBACKUP_CONFIG) return '';
+    try {
+        // Unlike `mtimeMs`, `ctimeMs` changes with the permissions too.
+        const { ino, mtimeMs, ctimeMs, size } = statSync(fromHome(env.VKBACKUP_CONFIG));
+        return `${ino}:${mtimeMs}:${ctimeMs}:${size}`;
+    } catch {
+        return '-';
     }
 }
 

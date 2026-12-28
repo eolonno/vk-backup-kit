@@ -328,9 +328,11 @@ errors as `/schedule`. After a restart of the worker, an old `version` gets `cha
 
 Lines that may contain a password are shown as `#:hidden 1`, also every comment with `=` or `"` that you
 wrote yourself. Leave these lines as they are, and they come back when you save. A password in a comment
-without such a sign cannot be recognised, so do not write one there. `text` is `null` if it is not
-certain that all of them were found, if the file has more than 150,000 characters, or if a line has more
-than 2,000.
+without such a sign cannot be recognised, so do not write one there. The same goes for the middle lines
+of a text in `"""` that you turned off with `#`. `text` is `null` if it is not certain that all of them
+were found, for example with a comment behind the name of a section that looks like a password. It is
+also `null` if the file has more than 150,000 characters, a line has more than 2,000 characters or 200
+dots, or a list is very long. Comments inside a list are lost when `values` replaces that list.
 
 A planned job waits until the running one has ended. If the worker was off at that time, or for several
 of them, the job runs once after the start. If the worker is stopped during a planned job, `retry`

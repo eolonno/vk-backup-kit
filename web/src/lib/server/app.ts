@@ -1,5 +1,8 @@
 import { Catalog } from './db/catalog.ts';
 import { parseConfig, type Config } from './config/index.ts';
+import { settingsStamp } from './config/settings.ts';
+import { ConfigError } from './errors.ts';
+import { Live } from './live.ts';
 import { log, setLevel } from './log/index.ts';
 import { MediaRepository } from './repositories/media.ts';
 import { MessageRepository } from './repositories/messages.ts';
@@ -22,6 +25,7 @@ export interface App {
     clock: Clock;
     catalog: Catalog;
     storage: Storage;
+    thumbs: ThumbCache;
     snapshots: SnapshotRepository;
     messages: MessageRepository;
     mediaList: MediaRepository;
@@ -35,12 +39,17 @@ export interface App {
     worker: WorkerClient | null;
 }
 
-export async function createApp(config: Config): Promise<App> {
-    setLevel(config.logLevel);
+/** `present` is the app that this one replaces. */
+export async function createApp(config: Config, present: App | null = null): Promise<App> {
     const clock = new Clock(config.timezone);
     const catalog = new Catalog(config.catalog);
     const storage = createStorage(config.storage);
-    const thumbs = await ThumbCache.open(config.cacheDir, config.thumbCacheBytes);
+    // Two caches for one folder would not count the files of each other.
+    const thumbs =
+        present?.config.cacheDir === config.cacheDir
+            ? present.thumbs
+            : await ThumbCache.open(config.cacheDir, config.thumbCacheBytes);
+    thumbs.maxBytes = config.thumbCacheBytes;
     const dimensions = (sha256: string) => thumbs.dimensions(sha256);
     const snapshots = new SnapshotRepository(catalog, clock);
     const mediaList = new MediaRepository(catalog, clock, dimensions);
@@ -50,6 +59,7 @@ export async function createApp(config: Config): Promise<App> {
         clock,
         catalog,
         storage,
+        thumbs,
         snapshots,
         messages: new MessageRepository(catalog, clock, dimensions),
         mediaList,
@@ -63,16 +73,34 @@ export async function createApp(config: Config): Promise<App> {
     };
 }
 
-let app: Promise<App> | null = null;
-
-export function getApp(): Promise<App> {
-    app ??= createApp(parseConfig(process.env)).then((created) => {
+/** The site reads `vkbackup.toml` again when it changes, so that nobody has to restart it. */
+const live = new Live<Config, App>({
+    stamp: () => settingsStamp(process.env),
+    read: () => {
+        const config = parseConfig(process.env);
+        // An editor may replace the file in two steps. Without it, everything would be a default.
+        if (started && (config.settings === 'missing' || config.settings === 'empty'))
+            throw new ConfigError('the file is missing or empty');
+        return config;
+    },
+    build: async (config, present) => {
+        const created = await createApp(config, present);
+        setLevel(config.logLevel); // not before, or a mistake might not be logged
+        if (started) log.info('the settings have changed', { timezone: config.timezone });
+        started = true;
         // Reads the whole catalog ahead of the first visitor.
         if (created.setup.catalog() === 'ready')
             created.snapshots
                 .get()
                 .catch((error) => log.error('cannot read the catalog', { error }));
         return created;
-    });
-    return app;
+    },
+    refused: (error) =>
+        log.warn('the changed settings are not used', { reason: (error as Error).message }),
+});
+/** Whether there has been an app. A missing file is fine only before that. */
+let started = false;
+
+export function getApp(): Promise<App> {
+    return live.get();
 }

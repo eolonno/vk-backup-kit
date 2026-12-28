@@ -38,8 +38,22 @@ network interfaces.
 
 The site reads the same `vkbackup.toml` as the command line. Set `VKBACKUP_CONFIG` to its path. Without
 the file, or for single settings, use environment variables: they win over the file, and empty ones count
-as not set. After a change, restart the site. All keys are in the
-[configuration reference](configuration.md).
+as not set. All keys are in the [configuration reference](configuration.md).
+
+The site uses changes in the file without a restart. If the changed file has a mistake, the site keeps
+the settings from before and writes the reason to its log. Changed variables need a restart, and the
+worker needs one for `worker.socket` and `state.dir`. The site also ignores a file without any settings
+while it runs, because an editor may be writing it.
+
+With a worker, you can also change settings on the site, under **Backup**:
+
+- **Settings** has the everyday choices, such as what is downloaded, how fast, and the time zone.
+- **Advanced** shows the whole `vkbackup.toml`.
+
+Both save to the same file. The worker checks every change, and keeps the version before as
+`vkbackup.toml.previous`. The site has no login, so storage, folders, programs and network access can
+only be changed in the file itself. Lines that may contain a password are shown as `#:hidden 1`. A
+setting that comes from a variable is locked, and the page names the variable.
 
 | Key in the file | Variable | Default | Meaning |
 | --- | --- | --- | --- |

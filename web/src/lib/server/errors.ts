@@ -35,6 +35,16 @@ export class WorkerError extends AppError {
     }
 }
 
+/** The worker refused a setting. `detail` is the key or the reason, without any password. */
+export class SettingsError extends AppError {
+    constructor(
+        code: string,
+        readonly detail: string,
+    ) {
+        super(422, code);
+    }
+}
+
 /** Too many transfers at once. */
 export class Busy extends AppError {
     constructor() {
