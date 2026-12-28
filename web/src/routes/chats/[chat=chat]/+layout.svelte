@@ -10,7 +10,7 @@
     import Tabs from '#lib/components/common/Tabs.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { Button } from '#lib/components/ui/button/index.ts';
-    import { t } from '#lib/i18n/index.ts';
+    import { chatName, t } from '#lib/i18n/index.ts';
     import type { LayoutProps } from './$types';
 
     let { data, children }: LayoutProps & { children: Snippet } = $props();
@@ -29,16 +29,16 @@
     }
 </script>
 
-<svelte:head><title>{chat.title}</title></svelte:head>
+<svelte:head><title>{chatName(chat)}</title></svelte:head>
 
 <PageHeader>
-    <Avatar id={chat.id} name={chat.title} class="size-9 text-xs" />
+    <Avatar id={chat.id} name={chatName(chat)} class="size-9 text-xs" />
     <div class="min-w-0">
         <h1 class="truncate leading-tight font-semibold">
             {#if chat.kind === 'dm' || chat.kind === 'community'}
-                <a href="/people/{chat.id}" class="hover:underline">{chat.title}</a>
+                <a href="/people/{chat.id}" class="hover:underline">{chatName(chat)}</a>
             {:else}
-                {chat.title}
+                {chatName(chat)}
             {/if}
         </h1>
         <p class="truncate text-xs text-muted-foreground">

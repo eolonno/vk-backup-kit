@@ -5,6 +5,7 @@ import { AppError } from '#lib/server/errors.ts';
 import { problem } from '#lib/server/http/api.ts';
 import { hostAllowed } from '#lib/server/http/host.ts';
 import { sameOrigin } from '#lib/server/http/origin.ts';
+import { inLanguage, languageOfRequest } from '#lib/server/language.ts';
 import { log } from '#lib/server/log/index.ts';
 
 export const init: ServerInit = async () => {
@@ -48,7 +49,17 @@ function allowed(route: string): string {
     return CHANGING.has(route) ? 'POST' : 'GET, HEAD';
 }
 
-export const handle: Handle = async ({ event, resolve }) => {
+export const handle: Handle = ({ event, resolve }) => {
+    const language = languageOfRequest(event);
+    const page = () =>
+        resolve(event, { transformPageChunk: ({ html }) => html.replace('%lang%', language) });
+    return inLanguage(language, () => respond(event, page));
+};
+
+async function respond(
+    event: Parameters<Handle>[0]['event'],
+    page: () => Response | Promise<Response>,
+): Promise<Response> {
     const started = performance.now();
     event.locals.requestId = crypto.randomUUID().slice(0, 8);
     let response: Response;
@@ -70,7 +81,7 @@ export const handle: Handle = async ({ event, resolve }) => {
                 ? problem(403, 'the request comes from another website', event)
                 : null) ??
             (await notReady(event)) ??
-            (await compress(event.request, await resolve(event)));
+            (await compress(event.request, await page()));
 
     const { headers } = response;
     for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
@@ -86,7 +97,7 @@ export const handle: Handle = async ({ event, resolve }) => {
         ms: Math.round((performance.now() - started) * 10) / 10,
     });
     return response;
-};
+}
 
 /** Otherwise another website could read and start everything through the browser of a visitor. */
 async function knownHost(event: Parameters<Handle>[0]['event']): Promise<boolean> {
