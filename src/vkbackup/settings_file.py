@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import hmac
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -25,22 +27,34 @@ from vkbackup.config import build_config
 from vkbackup.errors import ConfigError, RefusedError
 
 _saving = threading.Lock()
+#: The site shows versions. With a plain hash, a visitor could test passwords for hidden lines.
+_KEY = secrets.token_bytes(32)
 #: The file of the image, and a copy to compare it with. Changes would be lost with the container.
 _IMAGE_FILE = Path("/etc/vkbackup/vkbackup.toml")
 _IMAGE_COPY = Path("/usr/local/share/vkbackup/container.toml")
 
 
 def _version(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+    return hmac.new(_KEY, data, hashlib.sha256).hexdigest()
 
 
 def read(path: Path) -> tuple[str, str]:
-    """The text and its version, which `save` wants back."""
+    """The text and its version, which `save` wants back. Another process has other versions."""
     data = path.read_bytes()
     try:
         return data.decode("utf-8"), _version(data)
     except UnicodeDecodeError:
         raise ConfigError(f"{path}: not UTF-8") from None
+
+
+def _of_the_image(target: Path, data: bytes) -> bool:
+    return target == _IMAGE_FILE and _IMAGE_COPY.is_file() and _IMAGE_COPY.read_bytes() == data
+
+
+def is_writable(path: Path) -> bool:
+    """Whether `save` will probably work. A file that is itself a mount looks writable too."""
+    target = path.resolve()
+    return os.access(target.parent, os.W_OK) and not _of_the_image(target, target.read_bytes())
 
 
 def save(
@@ -71,7 +85,7 @@ def save(
         check()
         if new != old:
             target = path.resolve()
-            if target == _IMAGE_FILE and _IMAGE_COPY.is_file() and _IMAGE_COPY.read_bytes() == old:
+            if _of_the_image(target, old):
                 raise OSError(errno.EROFS, "belongs to the image")
             if keep:
                 write_atomic(target.with_name(f"{target.name}.previous"), old, like=target)

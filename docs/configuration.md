@@ -315,6 +315,23 @@ with the rules, the `next` times and a `version`. Send `{"schedule": rules, "ver
 them only if nobody else did meanwhile; otherwise the error is `changed`. The others are `not_saved`,
 `read_only` (the settings file cannot be written) and `bad_settings` (it has a mistake).
 
+`/settings` answers with every setting, its source and whether it is `editable`, the `text` of the
+settings file, a `version`, and whether the file is `writable`, as far as the worker can tell. Send
+`{"version": "...", "values": {"fetch.interval_s": 2}}` to change single settings, where `null` brings
+back the default, or `{"version": "...", "text": "..."}` for the whole file. Whoever can open the web
+app can do this, so storage, paths, programs, templates, the browser and cookies of the VK session,
+`export.index_text`, `[worker]` and the address and names of the viewer can only be changed in the file
+itself. Such a request gets status 422 with `protected` and the key. The other errors with this status
+are `locked` (a variable sets it) and `invalid` with the reason, for example a pause that is too short:
+VK could block you, so the web app has limits that the file does not have. Status 409 has the same
+errors as `/schedule`. After a restart of the worker, an old `version` gets `changed` too.
+
+Lines that may contain a password are shown as `#:hidden 1`, also every comment with `=` or `"` that you
+wrote yourself. Leave these lines as they are, and they come back when you save. A password in a comment
+without such a sign cannot be recognised, so do not write one there. `text` is `null` if it is not
+certain that all of them were found, if the file has more than 150,000 characters, or if a line has more
+than 2,000.
+
 A planned job waits until the running one has ended. If the worker was off at that time, or for several
 of them, the job runs once after the start. If the worker is stopped during a planned job, `retry`
 goes on at its next time, and `verify` begins again then. A planned job goes before a new archive,
@@ -350,8 +367,11 @@ time = "03:00"
 | `time` | Such as `03:00`, in `viewer.timezone` |
 
 Older versions kept the rules in the state folder. The worker moves them here at its next start. If it
-cannot write the file, they stay there, and rules in the file win. An older version refuses a file with
-`[schedule]`, so remove the section before you go back to one.
+cannot write the file, they stay there, and rules in the file win. If you add rules to the file and delete
+them again before the worker has read it, for example while it is stopped, older ones in the state folder
+count again.
+
+An older version refuses a file with `[schedule]`, so remove the section before you go back to one.
 
 ## `[logging]`
 

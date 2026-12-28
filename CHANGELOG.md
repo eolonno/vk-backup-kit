@@ -53,6 +53,8 @@ All notable changes are listed here. The format follows
   Compose file, let the worker write to the folder of that file.
 - `worker.socket`: other programs can start and stop imports, downloads and checks in the worker. Off
   by default. `compose.yaml` turns it on, and the web app has a Backup page for it.
+- `/settings` on the socket of the worker shows and changes `vkbackup.toml`. Lines that may contain a
+  password are hidden. Storage, paths, programs and network access can only be changed in the file.
 - `--chats` for `plan` and `fetch`: only the chats with these numbers. Jobs of the worker can have them
   too, and `/plan` on its socket says how large a download would be.
 - `/upload` on the socket of the worker puts an archive into the import folder, up to
