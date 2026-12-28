@@ -444,6 +444,23 @@ export async function buildFixture(root: string): Promise<Fixture> {
         picture: 'https://vk.ru/images/gift/8/256.png',
     });
     entry('gifts', OWNER, 'Olga Owner', '2014-01-01T10:00:00', { text: 'To myself' });
+    entry('photos', null, 'At the lake', '2019-07-01T10:00:00', {
+        group: '1',
+        album: 'Summer trip',
+        picture: 'https://sun9-1.userapi.com/lake.jpg',
+        stored: await store(square),
+    });
+    entry('photos', null, 'A long story about this picture. '.repeat(20).trim(), null, {
+        group: '1',
+        album: 'Summer trip',
+        picture: 'https://sun9-1.userapi.com/story.jpg',
+        stored: await store(square),
+    });
+    entry('photos', null, 'Not here yet', '2019-08-01T10:00:00', {
+        group: '2',
+        album: 'Waiting',
+        picture: 'https://sun9-1.userapi.com/waiting.jpg',
+    });
     entry('profile', null, 'City', null, { text: 'Minsk' });
     entry('profile', null, 'Mobile', null, { hidden: 1 });
     entry('names', null, '', '2013-01-01T10:00:00', { text: 'Olga Old to Olga Owner' });

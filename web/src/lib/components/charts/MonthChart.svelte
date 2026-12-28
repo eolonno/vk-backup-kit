@@ -32,7 +32,7 @@
     {/each}
 </div>
 <div
-    class="h-60 [--color-surface-100:var(--background)] @7xl:h-44"
+    class="h-60 [--color-surface-100:var(--background)]"
     style="max-width: {months.length * 5 + 4}rem"
     bind:clientWidth={width}
     data-testid="month-chart"

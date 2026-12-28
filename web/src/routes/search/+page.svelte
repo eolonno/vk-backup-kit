@@ -125,30 +125,32 @@
         find={findPeople}
         onchoose={(sender) => change({ sender })}
     />
-    <label
-        class="flex items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1 max-md:basis-40"
-    >
-        <span class="max-md:w-9">{t.search.from}</span>
-        <input
-            type="date"
-            value={filter.from ?? ''}
-            max={filter.to}
-            onchange={(event) => change({ from: event.currentTarget.value })}
-            class={DATE}
-        />
-    </label>
-    <label
-        class="flex items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1 max-md:basis-40"
-    >
-        <span class="max-md:w-9">{t.search.to}</span>
-        <input
-            type="date"
-            value={filter.to ?? ''}
-            min={filter.from}
-            onchange={(event) => change({ to: event.currentTarget.value })}
-            class={DATE}
-        />
-    </label>
+    <div class="flex gap-2 max-md:w-full">
+        <label
+            class="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1"
+        >
+            <span class="max-md:w-9">{t.search.from}</span>
+            <input
+                type="date"
+                value={filter.from ?? ''}
+                max={filter.to}
+                onchange={(event) => change({ from: event.currentTarget.value })}
+                class={DATE}
+            />
+        </label>
+        <label
+            class="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1"
+        >
+            <span class="max-md:w-9">{t.search.to}</span>
+            <input
+                type="date"
+                value={filter.to ?? ''}
+                min={filter.from}
+                onchange={(event) => change({ to: event.currentTarget.value })}
+                class={DATE}
+            />
+        </label>
+    </div>
     {#if filtered}
         <button
             type="button"

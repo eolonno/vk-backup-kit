@@ -301,6 +301,7 @@ export const en = {
         } as Record<string, string>,
         kinds: 'Kinds and albums',
         noPicture: 'No picture stored',
+        showAll: 'Show all',
         openPicture: (of: string) => (of ? `Open the picture: ${of}` : 'Open the picture'),
         pending: (n: number) =>
             `${count(n, 'picture', 'pictures')} ${n === 1 ? 'is' : 'are'} not downloaded yet`,

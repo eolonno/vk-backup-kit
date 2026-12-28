@@ -38,14 +38,14 @@
     ]}
 />
 {#if data.activity}
-    <div class="grid grid-cols-1 gap-x-12 gap-y-10 @7xl:grid-cols-2">
+    <div class="flex flex-col gap-10">
         <Section title={t.stats.perMonth}><MonthChart activity={data.activity} /></Section>
         <Calendar activity={data.activity} />
     </div>
 {:else}
     <Empty title={t.stats.noActivity} />
 {/if}
-<div class="grid gap-x-12 gap-y-10 xl:grid-cols-2">
+<div class="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-2">
     <Section title={by === 'messages' ? t.overview.topMessages : t.overview.topMedia}>
         {#snippet tools()}
             <div class="flex rounded-lg bg-muted p-0.5" role="group" aria-label={t.overview.showBy}>

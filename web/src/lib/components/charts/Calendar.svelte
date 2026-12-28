@@ -59,14 +59,18 @@
                     <text
                         x={LEFT + day.week * CELL}
                         y="10"
-                        class="fill-muted-foreground text-[10px]"
+                        class="fill-muted-foreground text-[10px] @5xl:text-[8px] @7xl:text-[6.5px]"
                     >
                         {shortMonth(day.iso)}
                     </text>
                 {/if}
             {/each}
             {#each [0, 2, 4] as row (row)}
-                <text x="0" y={TOP + row * CELL + 10} class="fill-muted-foreground text-[10px]">
+                <text
+                    x="0"
+                    y={TOP + row * CELL + 10}
+                    class="fill-muted-foreground text-[10px] @5xl:text-[8px] @7xl:text-[6.5px]"
+                >
                     {weekday(row)}
                 </text>
             {/each}

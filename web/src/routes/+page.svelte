@@ -52,7 +52,7 @@
                 <p class="mt-3 text-sm text-muted-foreground">{summary}</p>
             </div>
             {#if data.activity}
-                <div class="grid grid-cols-1 gap-x-12 gap-y-10 @7xl:grid-cols-2">
+                <div class="flex flex-col gap-10">
                     <Calendar activity={data.activity} />
                     <Section title={t.stats.perMonth}>
                         <MonthChart activity={data.activity} />
