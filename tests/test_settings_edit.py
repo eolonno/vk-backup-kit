@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import tomllib
 
 import pytest
@@ -90,12 +91,12 @@ def leak(new: str) -> None:
     assert "hunter2" not in str(caught.value)
 
 
-def test_a_hidden_comment_cannot_be_moved_out_of_its_section():
+def test_a_hidden_comment_stays_hidden_in_another_section():
     masked = shown(SECRET)
     marker = next(m for m, line in mask(SECRET).lines.items() if line.startswith("# old"))
     without = masked.replace(marker + "\n", "", 1)
-    leak(without.replace("# mine\n", f"# mine\n{marker}\n"))
-    leak(without + marker + "\n")
+    for new in (without.replace("# mine\n", f"# mine\n{marker}\n"), without + marker + "\n"):
+        assert "hunter2" not in shown(with_text(SECRET, new))
     assert with_text(SECRET, without) == SECRET.replace('# old = "hunter2"\n', "")
 
 
@@ -115,12 +116,12 @@ def test_a_password_cannot_be_guessed():
     assert answers[0] == answers[1]
 
 
-def test_one_of_two_equal_hidden_lines_cannot_be_moved_either():
+def test_one_of_two_equal_hidden_lines_stays_hidden_too():
     text = SECRET.replace('# old = "hunter2"\n', '# old = "hunter2"\n' * 2)
     marker = next(m for m, line in mask(text).lines.items() if line.startswith("# old"))
     without = shown(text).replace(marker + "\n", "", 1)
-    with pytest.raises(EditError):
-        with_text(text, without.replace("# mine\n", f"# mine\n{marker}\n"))
+    out = with_text(text, without.replace("# mine\n", f"# mine\n{marker}\n"))
+    assert "hunter2" not in shown(out)
 
 
 def test_a_masked_line_cannot_be_moved_to_a_place_where_it_is_shown():
@@ -243,3 +244,136 @@ def test_every_editable_setting_can_be_set_in_a_new_file(container):
 def test_anything_else_is_refused(values):
     with pytest.raises(EditError):
         with_values(SECRET, values)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[viewer]\n# basic_auth_password = "hunter2"\n',
+        '[fetch]\n# api_token = "hunter2"\n',
+        '[fetch]\n# pwd = "hunter2"\n',
+        "[export]\n# RCLONE_CONFIG_STORE_PASS=hunter2\n",
+        '[viewer]\n# [storage.options]\n# app = "hunter2"\n# parts = [\n#   "hunter2",\n# ]\n',
+        '[storage]\nbackend = "local"  # old webdav_pass=hunter2\n',
+        '[export]\nowner_name = "O"  # app = "hunter2"\n',
+        '[scope]\ninclude_chats = [\n  "a",  # app = "hunter2"\n]\n',
+        '# storage.options.foo = "hunter2"\n',
+        "[viewer]\n# the password: hunter2\n",
+    ],
+)
+def test_passwords_in_comments_are_masked_everywhere(text):
+    masked = shown(text)
+    assert "hunter2" not in masked
+    assert with_text(text, masked) == text
+
+
+def test_a_comment_in_words_stays_visible():
+    text = '# my own note\n[export]\ntimezone = "UTC"  # where I live\n'
+    assert shown(text) == text
+
+
+def test_a_hidden_comment_cannot_be_guessed():
+    text = '[export]\n[storage]\nbackend = "x"\n# old = "hunter2"\n'
+    results = []
+    for guess in ("hunter1", "hunter2"):
+        new = f'[export]\n#:hidden 1\n[storage]\nbackend = "x"\n# old = "{guess}"\n'
+        try:
+            with_text(text, new)
+            results.append("saved")
+        except EditError as exc:
+            results.append(str(exc))
+    assert results[0] == results[1]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "owner_name = '" + "secret" * 4000 + "'",
+        'owner_name = """\\\n' + ("secret" * 100 + "\\\n") * 40 + '"""',
+        ".".join("a" * 20_000) + " = 1",
+    ],
+)
+def test_very_long_lines_and_values_are_refused_at_once(line):
+    begin = time.perf_counter()
+    with pytest.raises(EditError):
+        with_text("[export]\n", f"[export]\n{line}\n")
+    assert mask(f"[export]\n{line}\n") is None
+    assert time.perf_counter() - begin < 2
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"export.owner_name": "secret" * 4000},
+        {"export.owner_name": "#:hidden 1"},
+        {"scope.include_chats": ["x" * 1000] * 200},
+        {"fetch.interval_s": 10**400},
+    ],
+)
+def test_values_that_would_hide_the_text_are_refused(values):
+    with pytest.raises(EditError, match="invalid"):
+        with_values("[export]\n", values)
+
+
+def test_a_marker_in_disguise_is_not_shown():
+    assert mask('[export]\nowner_name = "\\u0023:hidden 1"\n') is None
+
+
+def test_a_long_list_of_chats_keeps_the_text():
+    chats = list(range(2_000_000_000, 2_000_000_300))
+    out = with_values("[export]\n", {"scope.include_chats": chats})
+    assert tomllib.loads(out)["scope"]["include_chats"] == chats
+    assert mask(out) is not None
+
+
+@pytest.mark.parametrize(
+    ("key", "bad", "good"),
+    [
+        ("fetch.interval_s", 0, 1),
+        ("fetch.per_host_interval_s", 0.1, 2),
+        ("fetch.session.interval_s", 0, 5),
+        ("fetch.max_attempts", 1_000_000, 5),
+        ("fetch.breaker_errors", 1_000_000, 20),
+    ],
+)
+def test_the_site_cannot_make_downloads_reckless(key, bad, good):
+    section, _, name = key.rpartition(".")
+    with pytest.raises(EditError, match="invalid"):
+        with_values("", {key: bad})
+    with pytest.raises(EditError, match="invalid"):
+        with_text("", f"[{section}]\n{name} = {bad}\n")
+    assert tomllib.loads(with_values("", {key: good}))
+    by_hand = f"[{section}]\n{name} = {bad}\n"  # the owner may do it, and still save the rest
+    assert with_text(by_hand, by_hand + "# note\n") == by_hand + "# note\n"
+
+
+@pytest.mark.parametrize("name", ["interval_s", "jitter_s"])  # the second one has no limits
+def test_a_number_without_end_is_refused_in_the_text_too(name):
+    with pytest.raises(EditError, match="invalid"):
+        with_text("", f"[fetch]\n{name} = inf\n")
+
+
+def test_message_texts_cannot_be_removed_from_the_site():
+    with pytest.raises(EditError, match="protected"):
+        with_values("", {"export.index_text": False})
+
+
+def test_a_list_that_is_too_long_to_show_is_refused():
+    with pytest.raises(EditError, match="too long"):
+        with_values("[export]\n", {"scope.include_chats": [1] * 5000})
+
+
+def test_the_line_ends_stay_the_same():
+    out = with_values('[export]\r\ntimezone = "UTC"\r\n', {"fetch.interval_s": 2})
+    assert out.count("\n") == out.count("\r\n") > 2
+
+
+def test_a_web_address_in_a_comment_is_hidden():
+    assert "nas.local" not in shown("# see https://nas.local/x\n[export]\n")
+
+
+def test_the_name_of_an_option_is_not_repeated():
+    text = '[storage]\nbackend = "x"\n[storage.options]\n'
+    with pytest.raises(EditError) as caught:
+        with_text(text, text + "hunter2 = 1\n")
+    assert (caught.value.code, caught.value.detail) == ("protected", "storage.options")

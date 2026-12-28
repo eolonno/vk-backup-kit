@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import hmac
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -25,17 +27,19 @@ from vkbackup.config import build_config
 from vkbackup.errors import ConfigError, RefusedError
 
 _saving = threading.Lock()
+#: The site shows versions. With a plain hash, a visitor could test passwords for hidden lines.
+_KEY = secrets.token_bytes(32)
 #: The file of the image, and a copy to compare it with. Changes would be lost with the container.
 _IMAGE_FILE = Path("/etc/vkbackup/vkbackup.toml")
 _IMAGE_COPY = Path("/usr/local/share/vkbackup/container.toml")
 
 
 def _version(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+    return hmac.new(_KEY, data, hashlib.sha256).hexdigest()
 
 
 def read(path: Path) -> tuple[str, str]:
-    """The text and its version, which `save` wants back."""
+    """The text and its version, which `save` wants back. Another process has other versions."""
     data = path.read_bytes()
     try:
         return data.decode("utf-8"), _version(data)

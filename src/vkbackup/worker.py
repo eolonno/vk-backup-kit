@@ -389,26 +389,29 @@ class Worker:
         return lambda: settings_file.save(path, text, after, keep=False)
 
     def _note_rules(self) -> None:
-        """A rule that was edited by hand must not run for a time before that."""
         with self._memory_lock:
-            rules, known = self._rules(), self._known_rules()
-            # Without this, a copy of rules in the file would later pass for those of an older
-            # version, and come back after the user has deleted them.
-            in_file = bool(self.cfg.schedule.rules() or self._memory.get("schedule_in_file"))
-            if rules == known and in_file == bool(self._memory.get("schedule_in_file")):
-                return
-            now, times = int(self.wall()), self._saved_times("planned")
-            kept = [action for action, rule in rules.items() if known.get(action) == rule]
-            lowered = self._saved_times("lowered")
             try:
-                self._save_schedule(
-                    schedule={action: asdict(rule) for action, rule in rules.items()},
-                    planned={a: times.get(a, now) if a in kept else now for a in rules},
-                    lowered={a: at for a, at in lowered.items() if a in kept},
-                    schedule_in_file=in_file,
-                )
+                self._save_rules()
             except OSError as exc:  # nothing is started before it works
                 log.warning("cannot save the schedule: %s", type(exc).__name__)
+
+    def _save_rules(self) -> None:
+        """A rule that was edited by hand must not run for a time before that. Needs the lock."""
+        rules, known = self._rules(), self._known_rules()
+        # Without this, a copy of rules in the file would later pass for those of an older
+        # version, and come back after the user has deleted them.
+        in_file = bool(self.cfg.schedule.rules() or self._memory.get("schedule_in_file"))
+        if rules == known and in_file == bool(self._memory.get("schedule_in_file")):
+            return
+        now, times = int(self.wall()), self._saved_times("planned")
+        kept = [action for action, rule in rules.items() if known.get(action) == rule]
+        lowered = self._saved_times("lowered")
+        self._save_schedule(
+            schedule={action: asdict(rule) for action, rule in rules.items()},
+            planned={a: times.get(a, now) if a in kept else now for a in rules},
+            lowered={a: at for a, at in lowered.items() if a in kept},
+            schedule_in_file=in_file,
+        )
 
     def _saved_times(self, key: str) -> dict[str, int]:
         """`planned`: until when the planned times of each job are done with.
@@ -510,9 +513,9 @@ class Worker:
             found = read_settings(path)
             if settings_file.read(path)[1] != version:
                 raise RefusedError("changed")  # just now; the next request gets it
-            masked = settings_edit.mask(text) if len(text) <= settings_edit.MAX_TEXT else None
+            masked = settings_edit.mask(text)
             writable = settings_file.is_writable(path)
-        except (ConfigError, OSError, ValueError, RecursionError):
+        except (ConfigError, OSError, ValueError, OverflowError, RecursionError):
             raise RefusedError("bad_settings") from None
         return {
             "settings": [{**asdict(s), "editable": s.key in settings_edit.EDITABLE} for s in found],
@@ -553,9 +556,17 @@ class Worker:
             except OSError as exc:
                 code = "read_only" if exc.errno in _READ_ONLY else "not_saved"
                 raise RefusedError(code) from None
-            if load_config(self.config_path).schedule.rules():
-                with suppress(OSError):  # `_note_rules` tries again
-                    self._save_schedule(schedule_in_file=True)
+            try:  # now, or a rule that was just removed could still start
+                fresh = load_config(self.config_path).schedule
+                self.cfg = replace(self.cfg, schedule=fresh)
+                self._save_rules()
+            except ConfigError:  # edited by hand in this moment; the next look tells it
+                pass
+            except OSError:
+                with suppress(OSError, ConfigError, RefusedError):
+                    settings_file.save(self.config_path, old, after, keep=False)
+                    self.cfg = replace(self.cfg, schedule=before)
+                raise RefusedError("not_saved") from None
         self._schedule_changed = True  # look at the file now
         log_event(log, "settings_saved", "the settings were changed through the socket")
         return after

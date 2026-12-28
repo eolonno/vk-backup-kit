@@ -10,8 +10,8 @@ Lines that may contain a password are shown as `#:hidden 1`, and come back when 
 from __future__ import annotations
 
 import math
+import re
 import tomllib
-from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date
@@ -31,7 +31,7 @@ Keys = tuple[str, ...]
 
 EDITABLE = frozenset(
     {
-        "export.timezone", "export.owner_name", "export.index_text",
+        "export.timezone", "export.owner_name",
         "scope.chat_kinds", "scope.include_chats", "scope.exclude_chats",
         "scope.attachment_types", "scope.own_uploads_only", "scope.date_from", "scope.date_to",
         "fetch.interval_s", "fetch.jitter_s", "fetch.per_host_interval_s", "fetch.max_attempts",
@@ -50,8 +50,27 @@ _DATES = ("scope.date_from", "scope.date_to")
 _MARK = "#:hidden"
 #: Characters to parse while a text is taken apart. A list with thousands of lines needs more.
 _MAX_WORK = 3_000_000
-#: Characters. Longer files are for an editor.
+#: Characters. Longer files are for an editor. Long lines and values take very long to check.
 MAX_TEXT = 150_000
+_MAX_LINE = 2000
+_MAX_DOTS = 200
+_MAX_NUMBER = 2**53
+#: What the site may choose, so that no visitor gets the owner blocked by VK.
+_LIMITS = {
+    "fetch.interval_s": (0.5, 3600),
+    "fetch.per_host_interval_s": (1, 3600),
+    "fetch.session.interval_s": (2, 3600),
+    "fetch.base_backoff_s": (5, 3600),
+    "fetch.max_backoff_s": (60, 86400),
+    "fetch.max_retry_after_s": (60, 86400),
+    "fetch.max_attempts": (1, 10),
+    "fetch.breaker_throttles": (1, 10),
+    "fetch.breaker_errors": (1, 50),
+    "fetch.breaker_denied": (1, 50),
+    "fetch.timeout_s": (5, 600),
+}
+#: A comment with a value, or an item of a list that was turned off.
+_VALUE = re.compile(r"""[="]|^[#\s]*'""")
 
 
 class EditError(Exception):
@@ -116,22 +135,42 @@ def _harmless_comments() -> frozenset[str]:
     return frozenset(line.strip() for line in both.splitlines() if line.startswith("#"))
 
 
-def _suspicious(text: str, table: Keys) -> bool:
-    line = text.strip()
-    if line in _harmless_comments():
+def _suspicious(text: str) -> bool:
+    if text.strip() in _harmless_comments():
         return False
-    if redact(line) != line or "://" in line:
+    if redact(text) != text or "://" in text:
         return True
-    # A storage may have been turned off by a # in front of its password.
-    return line.startswith("#") and "=" in line and table[:1] in (("storage",), ("enriched",))
+    # Whatever was turned off by a # may have been a password, under any name. A # inside of a
+    # value looks the same here, which only hides more.
+    return any(_VALUE.search(line[line.index("#") :]) for line in text.split("\n") if "#" in line)
+
+
+def _is_small(text: str) -> bool:
+    """Checked before anything is parsed."""
+    return len(text) <= MAX_TEXT and all(
+        len(line) <= _MAX_LINE and line.count(".") <= _MAX_DOTS for line in text.split("\n")
+    )
+
+
+def _has_small_values(data: dict[str, Any]) -> bool:
+    """Several short lines can be one long value."""
+    for keys, value in _leaves(data):
+        for item in (*keys, *(value if isinstance(value, list) else (value,))):
+            if isinstance(item, str) and len(item) > _MAX_LINE:
+                return False
+            if type(item) is int and abs(item) > _MAX_NUMBER:
+                return False
+    return True
 
 
 def mask(text: str) -> Masked | None:
     """None if it is not certain that no password is left in it."""
-    if _MARK in text:
+    if _MARK in text or not _is_small(text):
         return None
     try:
         data = tomllib.loads(text)
+        if not _has_small_values(data):
+            return None
         cfg = build_config(tomllib.loads(text), Path("/"), {})
     except (tomllib.TOMLDecodeError, ConfigError):
         return None
@@ -151,7 +190,7 @@ def mask(text: str) -> Masked | None:
         else:
             here = [((*table, *keys), value) for keys, value in _leaves(found)]
         hidden = any(keys[: len(s)] == s for keys, _ in here for s in secret)
-        if hidden or _suspicious(part, table):
+        if hidden or _suspicious(part):
             marker = f"{_MARK} {len(lines) + 1}"
             end = part[len(part.rstrip("\r\n")) :]
             lines[marker] = part[: len(part) - len(end)]
@@ -183,13 +222,18 @@ def with_text(old: str, new: str) -> str:
     masked = mask(old)
     if masked is None:
         raise EditError("invalid", "this file can only be changed outside of the site")
+    if not _is_small(new):
+        raise EditError("invalid", f"too long: {MAX_TEXT} characters, {_MAX_LINE} in a line")
     try:
         visible = tomllib.loads(new)
     except tomllib.TOMLDecodeError as exc:
         raise EditError("invalid", f"not valid TOML: {exc}") from None
     if _MARK in repr(visible):  # in a text, where its content would be shown
         raise EditError("invalid", f"a line with {_MARK} belongs to no other setting")
-    lines, used = [], set()
+    lines: list[str] = []
+    used: set[str] = set()
+    restored: set[int] = set()  # numbers of lines
+    number = 0
     for line in _lines(new):
         bare = line.rstrip("\r\n")
         if _MARK in bare:
@@ -197,6 +241,8 @@ def with_text(old: str, new: str) -> str:
                 raise EditError("invalid", f"leave the lines with {_MARK} as they are")
             used.add(bare)
             line = masked.lines[bare] + line[len(bare) :]
+            restored.add(number)
+        number += line.count("\n")
         lines.append(line)
     out = "".join(lines)
     try:
@@ -210,14 +256,43 @@ def with_text(old: str, new: str) -> str:
         known = keys in seen and _same(seen[keys], value)
         if not known and not (keys in masked.values and _same(masked.values[keys], value)):
             raise EditError("invalid", f"leave the lines with {_MARK} where they are")
-    _check_protected(dict(_leaves(tomllib.loads(old))), after)
+    before = dict(_leaves(tomllib.loads(old)))
+    _check_protected(before, after)
+    _check_limits(before, after)
     check_alone(out)
     # In another place, a line may no longer look like a password, and be shown to the next visitor.
     again = mask(out)
-    kept = Counter(masked.lines[marker] for marker in used)
-    if again is None or kept - Counter(again.lines.values()):
+    if again is None or restored - _hidden_lines(again):
         raise EditError("invalid", f"leave the lines with {_MARK} where they are")
     return out
+
+
+def _hidden_lines(masked: Masked) -> set[int]:
+    """The numbers of the lines, in the file, where something hidden begins."""
+    found, number = set(), 0
+    for line in _lines(masked.text):
+        if hidden := masked.lines.get(line.rstrip("\r\n")):
+            found.add(number)
+            number += hidden.count("\n")
+        number += line.count("\n")
+    return found
+
+
+def _check_limits(before: dict[Keys, Any], after: dict[Keys, Any]) -> None:
+    """Only for what changes: by hand, the owner may choose anything."""
+    if not _has_small_values({".".join(keys): value for keys, value in after.items()}):
+        raise EditError("invalid", "a value is too long or too large")
+    for keys, value in after.items():
+        if keys in before and _same(before[keys], value):
+            continue
+        key = ".".join(keys)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise EditError("invalid", f"{key}: must be a normal number")
+        low, high = _LIMITS.get(key, (-math.inf, math.inf))
+        if type(value) in (int, float) and not low <= value <= high:
+            raise EditError(
+                "invalid", f"{key}: from {low} to {high}; other values only in the file itself"
+            )
 
 
 def _check_protected(before: dict[Keys, Any], after: dict[Keys, Any]) -> None:
@@ -231,6 +306,8 @@ def _check_protected(before: dict[Keys, Any], after: dict[Keys, Any]) -> None:
             continue
         there = keys in before and keys in after
         if not there or not _same(before[keys], after[keys]):
+            if "options" in keys:  # the name of an option is free text, so it is not repeated
+                key = ".".join(keys[: keys.index("options") + 1])
             raise EditError("protected", key)
 
 
@@ -247,6 +324,7 @@ def with_values(text: str, values: object) -> str:
     if not isinstance(values, dict) or not values:
         raise EditError("invalid", "no settings")
     wanted = tomllib.loads(text)
+    before = dict(_leaves(wanted))
     changes: dict[Keys, Any] = {}
     for key, value in values.items():
         if key not in EDITABLE:
@@ -254,19 +332,20 @@ def with_values(text: str, values: object) -> str:
         items = value if isinstance(value, list) else [value]
         if any(type(item) not in (str, int, float, bool) for item in items) and value is not None:
             raise EditError("invalid", f"{key}: unknown kind of value")
-        if any(isinstance(item, float) and not math.isfinite(item) for item in items):
-            raise EditError("invalid", f"{key}: must be a normal number")
+        if any(isinstance(item, str) and _MARK in item for item in items):
+            raise EditError("invalid", f"{key}: must not contain {_MARK}")
         if key in _DATES and value is not None:
             try:
                 value = date.fromisoformat(value)
             except (TypeError, ValueError):
                 raise EditError("invalid", f"{key}: expected a date such as 2020-01-31") from None
         changes[tuple(key.split("."))] = value
+    _check_limits(before, {keys: value for keys, value in changes.items() if value is not None})
     try:
         doc = tomlkit.parse(text)
         for keys, value in changes.items():
             _change(wanted, keys, value, dict)
-            _change(doc, keys, value, tomlkit.table)
+            _change(doc, keys, _in_lines(value), tomlkit.table)
         out = tomlkit.dumps(doc)
         good = _same(_settled(_leaves(tomllib.loads(out))), _settled(_leaves(wanted)))
     except (TOMLKitError, ValueError, KeyError, TypeError, AttributeError):
@@ -275,7 +354,17 @@ def with_values(text: str, values: object) -> str:
         raise EditError("invalid", "this file cannot be changed here; edit it by hand")
     if "\r\n" in text and "\n" not in text.replace("\r\n", ""):
         out = out.replace("\r\n", "\n").replace("\n", "\r\n")
+    if mask(out) is None and mask(text) is not None:  # the site could not show it any more
+        raise EditError("invalid", "too long for the site; edit the file by hand")
     return out
+
+
+def _in_lines(value: Any) -> Any:
+    if not isinstance(value, list) or len(value) <= 5:
+        return value
+    array = tomlkit.array()
+    array.extend(value)
+    return array.multiline(True)
 
 
 def _change(node: Any, keys: Keys, value: Any, table: Any) -> None:

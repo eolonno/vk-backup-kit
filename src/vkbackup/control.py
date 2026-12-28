@@ -206,7 +206,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if action not in _DOWNLOADS:
                     raise ValueError("only downloads have a plan")
                 status, answer = 200, self.server.jobs.plan(action, kinds, chats)
-        except (ValueError, TypeError, RecursionError):
+        except (ValueError, TypeError, OverflowError, RecursionError):
             self._answer(400, {"error": "bad_request"})
         except EditError as exc:
             self._answer(422, {"error": exc.code, "detail": exc.detail})

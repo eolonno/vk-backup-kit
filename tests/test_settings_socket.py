@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import tomllib
 
@@ -11,6 +12,7 @@ import pytest
 from tests.test_control import Control, control  # noqa: F401
 from tests.test_schedule import BY_HAND, NIGHTLY, in_file, older, planned  # noqa: F401
 from vkbackup import settings_file
+from vkbackup import worker as worker_module
 from vkbackup.errors import RefusedError
 from vkbackup.settings_edit import EditError
 
@@ -206,3 +208,70 @@ def test_over_the_socket(control: Control):
         assert control.call("POST", "/settings", long)[0] == 200  # more than other requests
         assert control.call("POST", "/settings", {"text": "x" * 260_000})[0] == 413
         assert control.call("POST", "/jobs", {"x": "x" * 60_000})[0] == 413
+
+
+def test_the_version_says_nothing_about_the_file(planned):
+    data = config_of(planned).read_bytes()
+    assert planned.box.worker.settings()["version"] != hashlib.sha256(data).hexdigest()
+
+
+def between_looking_and_starting(planned, monkeypatch, change) -> None:
+    worker, note = planned.box.worker, planned.box.worker._note_rules
+
+    def note_and_change():
+        note()
+        monkeypatch.setattr(worker, "_note_rules", note)
+        change(worker)
+
+    monkeypatch.setattr(worker, "_note_rules", note_and_change)
+
+
+def test_a_rule_removed_just_before_its_start_does_not_run(planned, monkeypatch):
+    text = planned.box.worker.settings()["text"]
+    save(planned.box.worker, text=text + BY_HAND)
+    planned.tick()
+    between_looking_and_starting(planned, monkeypatch, lambda w: save(w, text=text))
+    assert planned.tick(48) == []
+    assert planned.box.worker.schedule()["schedule"] == {}
+    assert_nothing_runs(planned)
+
+
+def test_a_rule_added_just_before_the_start_waits_for_its_time(planned, monkeypatch):
+    planned.tick()
+    between_looking_and_starting(
+        planned, monkeypatch, lambda w: save(w, text=w.settings()["text"] + BY_HAND)
+    )
+    assert planned.tick(48) == [] and planned.tick() == []
+    assert planned.tick(24) == ["fetch --retry-failed"]
+
+
+def test_the_schedule_is_right_at_once(planned):
+    worker = planned.box.worker
+    save(worker, text=worker.settings()["text"] + BY_HAND)
+    assert worker.schedule()["schedule"].keys() == {"retry"}
+
+
+def test_a_full_state_disk_undoes_the_save(planned, monkeypatch):
+    older(planned, {"retry": {**NIGHTLY, "on": 0}})
+    before = config_of(planned).read_bytes()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(worker_module, "write_json_atomic", fail)
+    with pytest.raises(RefusedError, match="not_saved"):
+        save(planned.box.worker, text=planned.box.worker.settings()["text"] + BY_HAND)
+    assert config_of(planned).read_bytes() == before
+
+
+def test_a_huge_number_gets_an_answer(control: Control):
+    with control:
+        version = control.call("GET", "/settings")[1]["version"]
+        for value in (10**400, 10**20):
+            change = {"version": version, "values": {"fetch.interval_s": value}}
+            assert control.call("POST", "/settings", change)[0] == 422
+        text = f"[fetch]\ninterval_s = 1{'0' * 400}\n"
+        assert control.call("POST", "/settings", {"version": version, "text": text})[0] in (
+            400,
+            422,
+        )
