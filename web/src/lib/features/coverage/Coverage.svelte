@@ -27,7 +27,7 @@
     {/if}
 </div>
 <Section title={t.coverage.byCategory}><CoverageTable categories={data.categories} /></Section>
-<div class="grid gap-x-12 gap-y-10 xl:grid-cols-2">
+<div class="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-2">
     <Section title={t.coverage.whyMissing}>
         {#if data.reasons.length}
             <ul class="divide-y">

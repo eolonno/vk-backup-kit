@@ -35,7 +35,10 @@
     const pictures = $derived(list.entries.some((entry) => entry.picture));
 
     /** Photos are there to be looked at, the other pictures only go with a text. */
-    const tiles = $derived(section === 'photos' && pictures);
+    const tiles = $derived(section === 'photos');
+    /** A long title would make the whole row of tiles as high as itself. */
+    const LONG = 90;
+    let opened = $state<number[]>([]);
 
     const LINK = 'font-medium text-primary hover:underline';
     const CHIP =
@@ -140,7 +143,7 @@
                                 size={tiles ? 640 : 320}
                             />
                         </a>
-                    {:else if pictures}
+                    {:else if pictures || tiles}
                         <span
                             class={[
                                 'grid shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground',
@@ -155,7 +158,13 @@
                     <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4">
                         <div class="min-w-0 flex-1 basis-24 wrap-anywhere">
                             {#if name}
-                                <p class={section === 'profile' ? 'text-muted-foreground' : ''}>
+                                {const long = $derived(tiles && name.length > LONG)}
+                                <p
+                                    class={[
+                                        section === 'profile' && 'text-muted-foreground',
+                                        long && !opened.includes(entry.id) && 'line-clamp-3',
+                                    ]}
+                                >
                                     {#if entry.person !== null}
                                         <a href="/people/{entry.person}" class={LINK}>{name}</a>
                                     {:else if entry.link}
@@ -169,6 +178,15 @@
                                         </a>
                                     {:else}{name}{/if}
                                 </p>
+                                {#if long && !opened.includes(entry.id)}
+                                    <button
+                                        type="button"
+                                        class="min-h-11 md:min-h-9 {LINK}"
+                                        onclick={() => (opened = [...opened, entry.id])}
+                                    >
+                                        {t.archive.showAll}
+                                    </button>
+                                {/if}
                             {/if}
                             {#if entry.hidden}
                                 <p class="text-muted-foreground italic">{t.archive.hidden}</p>

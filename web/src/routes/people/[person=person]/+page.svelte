@@ -67,7 +67,9 @@
     <div class="min-w-0">
         <h1 class="truncate leading-tight font-semibold">{person.name}</h1>
         <p class="truncate text-xs text-muted-foreground">
-            <a href="/people" class="hover:underline">{t.people.title}</a>
+            <a href="/people" class="hover:underline focus-visible:-outline-offset-2">
+                {t.people.title}
+            </a>
             / {person.id < 0 ? t.kinds.community : t.people.person}
         </p>
     </div>
