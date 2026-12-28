@@ -59,7 +59,7 @@ const DAY = 86_400_000;
 /** The time zone of the data, `VKBACKUP_TIMEZONE`. */
 const OFFSET = 3 * 3_600_000;
 
-const STORE = 'vkbackup-demo-worker';
+const STORE = `vkbackup-demo-${new URL('./', self.location.href).pathname}worker`;
 const KEY = 'https://worker.invalid/memory';
 
 let memory: Memory | undefined;
@@ -136,6 +136,8 @@ function finish(now: Memory, result: string, finished: number): void {
 async function current(): Promise<Memory> {
     const now = await recall();
     if (!now.job) return now;
+    // The clock was set back.
+    now.job.started = Math.min(now.job.started, Date.now());
     const end = now.job.started + now.job.takes * 1000;
     if (Date.now() < end) return now;
     const { action, total } = now.job;
@@ -218,7 +220,7 @@ export async function workerFetch(path: string, init: RequestInit = {}): Promise
         if (path === '/schedule') return Response.json(scheduleOf(now));
         return Response.json({ error: 'not_found' }, { status: 404 });
     }
-    // The demo has no upload button. Whoever sends a file anyway keeps it: it never leaves the browser.
+    // The demo has no upload button, and what is sent anyway stays in the browser.
     if (path === '/upload') return refuse('not_writable');
     const body = JSON.parse(String(init.body)) as unknown;
     if (path === '/plan') {

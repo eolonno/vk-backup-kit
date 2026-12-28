@@ -19,7 +19,8 @@ declare const VERSION: string;
 declare const KEPT: string[];
 
 const BASE = new URL('./', self.location.href);
-const PREFIX = 'vkbackup-demo-';
+/** With the path, because all sites of a host share their caches. */
+const PREFIX = `vkbackup-demo-${BASE.pathname}`;
 const NAME = `${PREFIX}files-${VERSION}`;
 const at = (path: string) => new URL(path, BASE).href;
 
@@ -181,8 +182,17 @@ async function answer(request: Request, url: URL): Promise<Response> {
 self.addEventListener('install', (event) => {
     event.waitUntil(
         (async () => {
+            const known = await caches.has(NAME);
             const cache = await caches.open(NAME);
-            await cache.addAll(KEPT.map((path) => new Request(at(path), { cache: 'no-cache' })));
+            try {
+                await cache.addAll(
+                    KEPT.map((path) => new Request(at(path), { cache: 'no-cache' })),
+                );
+            } catch (error) {
+                // Or `activate` would later take it for the version before, and delete the real one.
+                if (!known) await caches.delete(NAME);
+                throw error;
+            }
             await self.skipWaiting();
         })(),
     );

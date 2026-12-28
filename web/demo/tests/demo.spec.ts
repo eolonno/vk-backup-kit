@@ -7,12 +7,13 @@ const LATE_SIZE = 'ResizeObserver loop completed with undelivered notifications.
 /** Fails on script errors, and on requests that leave the demo. */
 const test = base.extend<{ problems: string[] }>({
     problems: [
-        async ({ page }, use) => {
+        async ({ page, context }, use) => {
             const problems: string[] = [];
             page.on('pageerror', ({ message }) => {
                 if (message !== LATE_SIZE) problems.push(message);
             });
-            page.on('request', (request) => {
+            // Of the context, because in Chromium this includes those of the service worker.
+            context.on('request', (request) => {
                 const { protocol, hostname } = new URL(request.url());
                 if (protocol.startsWith('http') && hostname !== 'localhost')
                     problems.push(request.url());
@@ -54,6 +55,24 @@ for (const path of PATHS)
                 expect(response?.status(), name).toBe(200);
                 expect(page.url()).toBe(root + name);
                 await expect(page.getByRole('main')).not.toBeEmpty();
+                // The app has started. If a page is left before, SvelteKit can open it again.
+                await expect(page.locator('#svelte-announcer')).toBeAttached();
+            }
+        });
+
+        test('hard reloads are not taken for a broken start', async ({ page }) => {
+            await page.goto(root);
+            await expect(chats(page).first()).toBeVisible();
+            const start = Date.now();
+            for (let count = 1; count <= 6; count++) {
+                await page.clock.setFixedTime(start + count * 10_000);
+                // Like a hard reload, this gets the start page from the host.
+                await page.evaluate(async () => {
+                    for (const it of await navigator.serviceWorker.getRegistrations())
+                        await it.unregister();
+                });
+                await page.reload();
+                await expect(chats(page).first()).toBeVisible();
             }
         });
 

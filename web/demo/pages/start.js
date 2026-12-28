@@ -23,9 +23,14 @@
     /** Reloading again and again would not help. */
     function tooOften() {
         try {
-            const count = Number(sessionStorage.getItem('vkbackup-demo.starts')) + 1;
-            sessionStorage.setItem('vkbackup-demo.starts', String(count));
-            return count > 4;
+            const key = 'vkbackup-demo.starts';
+            const now = Date.now();
+            // Only those in quick succession: a hard reload by the visitor also ends up here.
+            const starts = JSON.parse(sessionStorage.getItem(key) ?? '[]')
+                .filter((time) => time <= now && now - time < 20_000)
+                .concat(now);
+            sessionStorage.setItem(key, JSON.stringify(starts));
+            return starts.length > 4;
         } catch {
             return false;
         }

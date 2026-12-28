@@ -175,7 +175,6 @@ try {
     await Bun.write(join(DIST, '404.html'), start);
     await Bun.write(join(DIST, 'demo.css'), Bun.file(join(HERE, 'pages/demo.css')));
     await Bun.write(join(DIST, 'demo.json'), JSON.stringify({ demo: 'vk-backup-kit' }));
-    await Bun.write(join(DIST, '.nojekyll'), ''); // or GitHub Pages would leave out `_app`
     await buildWorker(join(output, 'server'));
 } finally {
     rmSync(copy, { recursive: true, force: true });
