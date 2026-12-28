@@ -37,7 +37,7 @@
     }
 </script>
 
-<div class="max-w-4xl px-1 py-3 md:px-3">
+<div class="@container px-2 py-3 md:px-6">
     <p class="px-2 text-sm text-muted-foreground" role="status">
         {t.search.results(initial.total)}
     </p>
@@ -56,7 +56,7 @@
             {/each}
         </div>
     {/if}
-    <ol class="mt-2">
+    <ol class="mt-2 grid grid-cols-1 gap-x-12 @6xl:grid-cols-2">
         {#each hits as { chat, message, snippet } (`${chat.id}/${message.id}`)}
             <li class="[contain-intrinsic-size:auto_4.5rem] [content-visibility:auto]">
                 <a

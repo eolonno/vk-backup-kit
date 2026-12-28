@@ -9,13 +9,13 @@
 
 <dl
     aria-label={label}
-    class="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4"
+    class="grid grid-cols-2 gap-x-6 gap-y-5 @4xl:grid-cols-4 @4xl:gap-x-12"
     data-testid="figures"
 >
     {#each items as item (item.label)}
         <div>
             <dt class="text-sm text-muted-foreground">{item.label}</dt>
-            <dd class="text-xl font-semibold tracking-tight tabular-nums">{item.value}</dd>
+            <dd class="text-2xl font-semibold tracking-tight tabular-nums">{item.value}</dd>
             {#if item.note}<dd class="text-sm text-muted-foreground">{item.note}</dd>{/if}
         </div>
     {/each}

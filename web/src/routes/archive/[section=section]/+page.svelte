@@ -1,5 +1,6 @@
 <script lang="ts">
     import { untrack } from 'svelte';
+    import ImageOff from '@lucide/svelte/icons/image-off';
     import { mediaUrl, query } from '#lib/api.ts';
     import Empty from '#lib/components/common/Empty.svelte';
     import ListPage from '#lib/components/common/ListPage.svelte';
@@ -32,6 +33,9 @@
     const rows = $derived(list.entries.map((entry) => ({ entry, name: heading(entry) })));
     /** Then the names of all rows start at the same place. */
     const pictures = $derived(list.entries.some((entry) => entry.picture));
+
+    /** Photos are there to be looked at, the other pictures only go with a text. */
+    const tiles = $derived(section === 'photos' && pictures);
 
     const LINK = 'font-medium text-primary hover:underline';
     const CHIP =
@@ -105,9 +109,17 @@
         </p>
     {/if}
     {#if list.entries.length}
-        <ul class="mt-1 divide-y text-sm" data-testid="entries">
+        <ul
+            class={[
+                'mt-2 grid text-sm',
+                tiles
+                    ? 'grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-3 @4xl:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]'
+                    : 'grid-cols-1 gap-x-10 @4xl:grid-cols-2 @7xl:grid-cols-3',
+            ]}
+            data-testid="entries"
+        >
             {#each rows as { entry, name } (entry.id)}
-                <li class="flex gap-4 py-2.5">
+                <li class={tiles ? 'flex flex-col gap-2' : 'flex gap-4 border-b py-2.5'}>
                     {#if entry.picture}
                         <a
                             href={mediaUrl(entry.picture)}
@@ -118,12 +130,27 @@
                                     .filter(Boolean)
                                     .join(', '),
                             )}
-                            class="relative size-[80px] shrink-0 overflow-hidden rounded-lg [&_img]:bg-white"
+                            class={[
+                                'relative shrink-0 overflow-hidden rounded-lg [&_img]:bg-white',
+                                tiles ? 'aspect-square w-full' : 'size-[80px]',
+                            ]}
                         >
-                            <Thumb file={{ sha256: entry.picture, kind: 'photo' }} />
+                            <Thumb
+                                file={{ sha256: entry.picture, kind: 'photo' }}
+                                size={tiles ? 640 : 320}
+                            />
                         </a>
                     {:else if pictures}
-                        <span class="w-[80px] shrink-0"></span>
+                        <span
+                            class={[
+                                'grid shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground',
+                                tiles ? 'aspect-square w-full' : 'size-[80px]',
+                            ]}
+                            title={t.archive.noPicture}
+                        >
+                            <ImageOff class="size-5" />
+                            <span class="sr-only">{t.archive.noPicture}</span>
+                        </span>
                     {/if}
                     <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4">
                         <div class="min-w-0 flex-1 basis-24 wrap-anywhere">
@@ -149,6 +176,8 @@
                                 <p class="text-muted-foreground italic">{t.people.textLeftOut}</p>
                             {:else if entry.text}
                                 <p class="whitespace-pre-line">{entry.text}</p>
+                            {:else if section === 'gifts'}
+                                <p class="text-muted-foreground">{t.people.giftOnly}</p>
                             {/if}
                             {#if entry.extra}
                                 <p class="text-muted-foreground">{entry.extra}</p>

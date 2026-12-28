@@ -61,7 +61,8 @@
         return people.flatMap(({ id, name, own }) => (id === null || own ? [] : [{ id, name }]));
     }
 
-    const DATE = 'h-11 rounded-lg border border-input bg-background px-2 text-foreground md:h-9';
+    const DATE =
+        'h-11 min-w-0 rounded-lg max-md:flex-1 border border-input bg-background px-2 text-foreground md:h-9';
 </script>
 
 <svelte:head>
@@ -96,7 +97,7 @@
         />
     </form>
 </PageHeader>
-<div class="flex flex-wrap items-center gap-2 border-b px-3 py-2 md:px-5">
+<div class="flex flex-wrap items-center gap-2 border-b px-4 py-2 md:px-8">
     <Picker
         label={t.search.chat}
         placeholder={t.search.findChat}
@@ -124,8 +125,10 @@
         find={findPeople}
         onchoose={(sender) => change({ sender })}
     />
-    <label class="flex items-center gap-1.5 text-sm text-muted-foreground">
-        {t.search.from}
+    <label
+        class="flex items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1 max-md:basis-40"
+    >
+        <span class="max-md:w-9">{t.search.from}</span>
         <input
             type="date"
             value={filter.from ?? ''}
@@ -134,8 +137,10 @@
             class={DATE}
         />
     </label>
-    <label class="flex items-center gap-1.5 text-sm text-muted-foreground">
-        {t.search.to}
+    <label
+        class="flex items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1 max-md:basis-40"
+    >
+        <span class="max-md:w-9">{t.search.to}</span>
         <input
             type="date"
             value={filter.to ?? ''}
