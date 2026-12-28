@@ -76,6 +76,42 @@ for (const path of PATHS)
             }
         });
 
+        test('gives up when slow starts do not end', async ({ page }) => {
+            await page.goto(root);
+            await expect(chats(page).first()).toBeVisible();
+            // Ten starts, each too slow for the limit of quick ones.
+            await page.evaluate(() => {
+                const starts = Array.from({ length: 10 }, (_, i) => Date.now() - (i + 1) * 8000);
+                sessionStorage.setItem('vkbackup-demo.starts', JSON.stringify(starts));
+            });
+            await page.evaluate(async () => {
+                for (const it of await navigator.serviceWorker.getRegistrations())
+                    await it.unregister();
+            });
+            await page.reload();
+            await expect(page.getByText('The demo could not be loaded.')).toBeVisible();
+        });
+
+        test('the schedule is saved, but not over a newer one', async ({ page }) => {
+            await page.goto(`${root}backup`);
+            await expect(page.locator('#svelte-announcer')).toBeAttached();
+            const result = await page.evaluate(async (root) => {
+                const address = `${root}api/v1/backup/schedule`;
+                const read = async () => (await fetch(address)).json();
+                const save = async (body: object) => {
+                    const headers = { 'Content-Type': 'application/json' };
+                    const init = { method: 'POST', headers, body: JSON.stringify(body) };
+                    return (await fetch(address, init)).status;
+                };
+                const { version } = await read();
+                const schedule = { verify: { every: 'day', time: '03:00' } };
+                const first = await save({ schedule, version });
+                const second = await save({ schedule: {}, version });
+                return { first, second, after: (await read()).schedule.verify };
+            }, root);
+            expect(result).toMatchObject({ first: 202, second: 409, after: { every: 'day' } });
+        });
+
         test('the first visit can begin on any page', async ({ page }) => {
             await page.goto(`${root}stats/coverage`);
             await expect(page.getByTestId('feature-coverage')).toBeVisible();

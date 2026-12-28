@@ -25,12 +25,13 @@
         try {
             const key = 'vkbackup-demo.starts';
             const now = Date.now();
-            // Only those in quick succession: a hard reload by the visitor also ends up here.
+            // A hard reload by the visitor also ends up here, so a few now and then are fine.
             const starts = JSON.parse(sessionStorage.getItem(key) ?? '[]')
-                .filter((time) => time <= now && now - time < 20_000)
+                .filter((time) => time <= now && now - time < 300_000)
                 .concat(now);
             sessionStorage.setItem(key, JSON.stringify(starts));
-            return starts.length > 4;
+            // The second limit is for slow connections, where every start takes a while.
+            return starts.filter((time) => now - time < 20_000).length > 4 || starts.length > 10;
         } catch {
             return false;
         }

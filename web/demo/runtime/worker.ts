@@ -45,6 +45,8 @@ interface Memory {
     last: Ended | null;
     runs: Run[];
     schedule: Record<string, Rule>;
+    /** Counts the changes of the schedule. */
+    changes: number;
 }
 
 const STATES: Record<Action, string> = {
@@ -75,6 +77,7 @@ async function recall(): Promise<Memory> {
               last: null,
               runs: [],
               schedule: { verify: { every: 'month', on: 1, time: '04:00' } },
+              changes: 0,
           };
     return memory;
 }
@@ -197,7 +200,7 @@ export function nextDue({ every, on, time }: Rule, now: number): string {
     }
 }
 
-function scheduleOf({ schedule }: Memory): object {
+function scheduleOf({ schedule, changes }: Memory): object {
     return {
         schedule: Object.fromEntries(
             Object.entries(schedule).map(([action, rule]) => [action, { on: 0, ...rule }]),
@@ -206,6 +209,7 @@ function scheduleOf({ schedule }: Memory): object {
             Object.entries(schedule).map(([action, rule]) => [action, nextDue(rule, Date.now())]),
         ),
         timezone: 'UTC+03:00',
+        version: String(changes),
     };
 }
 
@@ -235,7 +239,10 @@ export async function workerFetch(path: string, init: RequestInit = {}): Promise
         if (!now.job || (id !== undefined && id !== now.job.id)) return refuse('no_job');
         finish(now, 'stopped', Date.now());
     } else if (path === '/schedule') {
-        now.schedule = body as Memory['schedule'];
+        const { schedule, version } = body as { schedule?: Memory['schedule']; version?: string };
+        if (version !== undefined && version !== String(now.changes)) return refuse('changed');
+        now.schedule = version === undefined ? (body as Memory['schedule']) : schedule!;
+        now.changes++;
     } else return Response.json({ error: 'not_found' }, { status: 404 });
     await remember(now);
     return Response.json({ ok: true }, { status: 202 });
