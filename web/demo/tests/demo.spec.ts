@@ -32,6 +32,18 @@ interface Chat {
 
 const chats = (page: Page) => page.getByTestId('chat-list').getByRole('link');
 
+/** As if this tab had already shown the start page so many times. */
+const startedBefore = (page: Page, count: number, apart: number) =>
+    page.addInitScript(
+        ([count, apart]) => {
+            const key = 'vkbackup-demo.starts';
+            if (sessionStorage.getItem(key)) return;
+            const starts = Array.from({ length: count }, (_, i) => Date.now() - (i + 1) * apart);
+            sessionStorage.setItem(key, JSON.stringify(starts));
+        },
+        [count, apart] as const,
+    );
+
 for (const path of PATHS)
     test.describe(`under ${path}`, () => {
         const root = address(path);
@@ -60,37 +72,22 @@ for (const path of PATHS)
             }
         });
 
+        // Both begin with a first visit, because WebKit can hang after a service worker was removed.
         test('hard reloads are not taken for a broken start', async ({ page }) => {
+            await startedBefore(page, 8, 30_000);
             await page.goto(root);
             await expect(chats(page).first()).toBeVisible();
-            const start = Date.now();
-            for (let count = 1; count <= 6; count++) {
-                await page.clock.setFixedTime(start + count * 10_000);
-                // Like a hard reload, this gets the start page from the host.
-                await page.evaluate(async () => {
-                    for (const it of await navigator.serviceWorker.getRegistrations())
-                        await it.unregister();
-                });
-                await page.reload();
-                await expect(chats(page).first()).toBeVisible();
-            }
         });
 
-        test('gives up when slow starts do not end', async ({ page }) => {
-            await page.goto(root);
-            await expect(chats(page).first()).toBeVisible();
-            // Ten starts, each too slow for the limit of quick ones.
-            await page.evaluate(() => {
-                const starts = Array.from({ length: 10 }, (_, i) => Date.now() - (i + 1) * 8000);
-                sessionStorage.setItem('vkbackup-demo.starts', JSON.stringify(starts));
+        for (const [name, count, apart] of [
+            ['quick', 4, 1000],
+            ['slow', 10, 8000],
+        ] as const)
+            test(`gives up when ${name} starts do not end`, async ({ page }) => {
+                await startedBefore(page, count, apart);
+                await page.goto(root);
+                await expect(page.getByText('The demo could not be loaded.')).toBeVisible();
             });
-            await page.evaluate(async () => {
-                for (const it of await navigator.serviceWorker.getRegistrations())
-                    await it.unregister();
-            });
-            await page.reload();
-            await expect(page.getByText('The demo could not be loaded.')).toBeVisible();
-        });
 
         test('the schedule is saved, but not over a newer one', async ({ page }) => {
             await page.goto(`${root}backup`);
