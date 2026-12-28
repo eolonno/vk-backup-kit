@@ -95,6 +95,18 @@ SECRETS = [
     # An option that is harmless for one backend can be a secret of another one
     '[storage]\nbackend = "my-plugin"\noptions = { remote = "hunter2" }\n',
     '[enriched]\nbackend = "my-plugin"\noptions = { path = "hunter2" }\n',
+    # Options of a remote whose names do not sound like a secret
+    '[storage]\nbackend = "rclone"\noptions = { remote = "nc,bearer=hunter2:VK" }\n',
+    '[storage]\nid = "rclone:nc,bearer=hunter2:VK/"\n',
+    # Values in the wrong place, and logins in addresses
+    '[storage]\nbackend = "rclone"\noptions = { remote = "x:", binary = "rclone --p hunter2" }\n',
+    '[enriched]\nbackend = "rclone"\noptions = { remote = "x:", binary = "rclone --p hunter2" }\n',
+    '[storage]\nid = "s3://key:hunter2@host/b"\n',
+    '[storage]\nbackend = "rclone"\noptions = { remote = "https://u:hunter2@host/x" }\n',
+    '[storage]\nbackend = "nc,pass=hunter2:VK"\n',
+    '[storage]\nlayout = "pass=hunter2/{sha256}.{ext}"\n',
+    '[export]\npath = "https://host/hunter2/Archive.zip"\n',
+    '[fetch]\nuser_agent = "x token=hunter2"\n',
     # Mistakes that only the backend itself would notice
     '[storage]\nbackend = "rclone"\noptions = { remote = ["hunter2"] }\n',
     '[storage]\noptions = { path = { pass = "hunter2" } }\n',
@@ -148,6 +160,73 @@ def test_json(tmp_path, capsys):
         "variable": None, "hidden": False,
     }  # fmt: skip
     assert by_key["export.path"]["value"] is None
+
+
+def test_shows_harmless_values(tmp_path):
+    text = """
+        [export]
+        path = "/a/Archive, new.zip"
+        [storage]
+        backend = "rclone"
+        id = "local:/srv/backup"
+        [storage.options]
+        remote = "nc:Backups/VK"
+        config = "/r.conf"
+        binary = "/opt/rclone"
+        transfers = 2
+        verify_server_copy = "size"
+        extra_args = ["--bwlimit"]
+    """
+    found = settings(tmp_path, text)
+    assert [s.key for s in found.values() if s.hidden] == ["storage.options.extra_args"]
+    assert found["storage.options.remote"].value == "nc:Backups/VK"
+    assert not found["fetch.user_agent"].hidden  # the default has an address in it
+
+
+def test_odd_characters_keep_the_output_valid(tmp_path, capsys):
+    path = write(
+        tmp_path,
+        '[export]\nowner_name = "a\\u007fb"\n[fetch]\ninterval_s = inf\n[storage]\nbackend = "x"\n'
+        '[storage.options]\n"a\\nviewer.port = 1 #\\u001b" = 1\n',
+    )
+    assert main(["-c", str(path), "config"]) == 0
+    out = capsys.readouterr().out
+    data = tomllib.loads(out)
+    assert data["export"]["owner_name"] == "a\x7fb"
+    assert data["viewer"]["port"] == 8080
+    assert "\x1b" not in out and "\x7f" not in out
+
+    def strict(name):
+        raise AssertionError(name)
+
+    assert main(["-c", str(path), "config", "--format", "json"]) == 0
+    items = json.loads(capsys.readouterr().out, parse_constant=strict)["settings"]
+    assert {s["key"]: s["value"] for s in items}["fetch.interval_s"] == "inf"
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "latin-1"])
+@pytest.mark.parametrize("form", ["text", "json"])
+def test_a_terminal_without_these_letters(tmp_path, monkeypatch, encoding, form):
+    import io
+    import sys
+
+    path = write(tmp_path, '[export]\nowner_name = "Ольга é 😀"\n')
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding=encoding))
+    assert main(["-c", str(path), "config", "--format", form]) == 0
+    sys.stdout.flush()
+    out = raw.getvalue().decode(encoding)
+    if form == "text":
+        name = tomllib.loads(out)["export"]["owner_name"]
+    else:
+        name = {s["key"]: s["value"] for s in json.loads(out)["settings"]}["export.owner_name"]
+    assert name == "Ольга é 😀"
+
+
+def test_an_empty_path_names_its_source(tmp_path, capsys):
+    path = write(tmp_path, '[fetch.session]\ncookies_file = ""\n')
+    assert main(["-c", str(path), "config", "--changed"]) == 0
+    assert "# fetch.session.cookies_file: not set  # file" in capsys.readouterr().out
 
 
 def test_changes_nothing_and_reports_mistakes(tmp_path, capsys):

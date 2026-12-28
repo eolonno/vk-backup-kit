@@ -261,7 +261,8 @@ def cmd_config(args: argparse.Namespace) -> int:
     settings = read_settings(args.config_path)
     if args.changed:
         settings = [s for s in settings if s.source != "default"]
-    print(settings_text(args.config_path, settings, args.format))
+    encoding = sys.stdout.encoding or "utf-8"
+    print(settings_text(args.config_path, settings, args.format, encoding))
     return 0
 
 

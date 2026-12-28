@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -11,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from vkbackup.config import Config, load_with_sources
+from vkbackup.logs import redact
 
 #: Options that cannot hold a password. Those of plugins are not known, so they are hidden.
 _PLAIN_OPTIONS = {
@@ -34,7 +37,7 @@ def read_settings(path: Path, env: Mapping[str, str] | None = None) -> list[Sett
     for keys, value in _values(cfg, ()):
         variable = sources.get(keys)
         source = "default" if variable is None else "environment" if variable else "file"
-        hidden = _may_be_secret(cfg, keys, value)
+        hidden = source != "default" and _may_be_secret(cfg, keys, value)
         shown = None if hidden else _plain(value)
         found.append(Setting(".".join(keys), shown, source, variable or None, hidden))
     return found
@@ -54,6 +57,10 @@ def _values(node: Any, prefix: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...
 
 
 def _may_be_secret(cfg: Config, keys: tuple[str, ...], value: Any) -> bool:
+    text = str(value)
+    # Addresses can have a login or a signature. `Path` makes one slash of two.
+    if redact(text) != text or re.search(r"\bhttps?:/|://", text):
+        return True
     if keys[0] not in ("storage", "enriched"):
         return False
     section = cfg.storage if keys[0] == "storage" else cfg.enriched
@@ -62,7 +69,9 @@ def _may_be_secret(cfg: Config, keys: tuple[str, ...], value: Any) -> bool:
         if not known or not isinstance(value, str | int):
             return True
     # A remote such as `nc,pass=...:VK` has its options between commas.
-    return keys[-1] in ("id", "remote") and "," in str(value)
+    if keys[-1] in ("id", "remote"):
+        return "," in text
+    return keys[-1] == "binary" and len(text.split()) > 1  # with arguments, by mistake
 
 
 def _plain(value: Any) -> Any:
@@ -70,28 +79,60 @@ def _plain(value: Any) -> Any:
         return value.isoformat()
     if isinstance(value, Path):
         return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)  # JSON has no such numbers
     return list(value) if isinstance(value, tuple) else value
 
 
-def settings_text(path: Path, settings: Sequence[Setting], form: str) -> str:
+def settings_text(
+    path: Path, settings: Sequence[Setting], form: str, encoding: str = "utf-8"
+) -> str:
+    """Valid TOML or JSON, also if the encoding of the terminal lacks some letters."""
     if form == "json":
         data = {"file": str(path), "settings": [dataclasses.asdict(s) for s in settings]}
-        return json.dumps(data, ensure_ascii=False, indent=2)
-    lines = [f"# {json.dumps(str(path), ensure_ascii=False)}"]
+        text = json.dumps(data, ensure_ascii=False, indent=2)
+        return text if _fits(text, encoding) else json.dumps(data, indent=2)
+    lines = [f"# {_string(str(path))}"]
     for s in settings:
         source = s.variable or s.source
         if s.hidden:
-            lines.append(f"# {s.key}: hidden, it may contain a password  # {source}")
+            lines.append(f"# {_key(s.key)}: hidden, it may contain a password  # {source}")
         elif s.value is None:
-            lines.append(f"# {s.key}: not set")
+            lines.append(f"# {s.key}: not set" + ("" if source == "default" else f"  # {source}"))
         else:
             lines.append(f"{s.key} = {_toml(s)}  # {source}")
-    return "\n".join(lines)
+    text = "\n".join(lines)
+    if _fits(text, encoding):
+        return text
+    return re.sub(r"[^\x00-\x7f]", lambda m: f"\\U{ord(m[0]):08x}", text)
+
+
+def _fits(text: str, encoding: str) -> bool:
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _string(text: str) -> str:
+    """JSON leaves DEL as it is. Bytes of a path that are not UTF-8 cannot be shown in TOML."""
+    text = re.sub(r"[\ud800-\udfff]", "\ufffd", text)
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _key(key: str) -> str:
+    """The name of an option is free text, which must not look like another line."""
+    return key if re.fullmatch(r"[\w.-]+", key, re.ASCII) else _string(key)
 
 
 def _toml(setting: Setting) -> str:
     if setting.key in ("scope.date_from", "scope.date_to"):
         return str(setting.value)
-    if isinstance(setting.value, float):
-        return repr(setting.value)
-    return json.dumps(setting.value, ensure_ascii=False)
+    if setting.value in ("inf", "nan", "-inf") and setting.key.endswith("_s"):
+        return str(setting.value)
+    if isinstance(setting.value, str):
+        return _string(setting.value)
+    if isinstance(setting.value, list):
+        return f"[{', '.join(_string(v) if isinstance(v, str) else str(v) for v in setting.value)}]"
+    return json.dumps(setting.value)
