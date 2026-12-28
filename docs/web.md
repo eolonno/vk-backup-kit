@@ -100,6 +100,9 @@ those of another website and refuses them.
 
 ## Good to know
 
+- The site is in English or Russian, by the language of your browser. The button next to the name of
+  the site changes it, and a cookie remembers that. Texts from the archive such as "left the chat",
+  reasons of failed runs, the log and the API stay as they are. Empty date fields follow the browser.
 - People lists everyone who wrote in one of your chats or is in your friends, requests, subscriptions
   or gifts. You are not in it yourself. Friends and gifts need an archive that was imported with this
   version.

@@ -5,6 +5,6 @@ import type { ChatOverviewData } from './server.ts';
 export const chatOverview = defineFeature<ChatOverviewData>({
     id: 'chat-overview',
     scope: 'chat',
-    title: t.overview.title,
+    title: () => t.overview.title,
     page: () => import('./ChatOverview.svelte'),
 });

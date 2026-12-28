@@ -5,6 +5,6 @@ import type { CoverageData } from './server.ts';
 export const coverage = defineFeature<CoverageData>({
     id: 'coverage',
     scope: 'archive',
-    title: t.coverage.title,
+    title: () => t.coverage.title,
     page: () => import('./Coverage.svelte'),
 });
