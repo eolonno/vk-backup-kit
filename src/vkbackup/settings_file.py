@@ -5,13 +5,16 @@ Comments stay, a wrong file is never saved, and what somebody else wrote is not 
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 import threading
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +25,9 @@ from vkbackup.config import build_config
 from vkbackup.errors import ConfigError, RefusedError
 
 _saving = threading.Lock()
+#: The file of the image, and a copy to compare it with. Changes would be lost with the container.
+_IMAGE_FILE = Path("/etc/vkbackup/vkbackup.toml")
+_IMAGE_COPY = Path("/usr/local/share/vkbackup/container.toml")
 
 
 def _version(data: bytes) -> str:
@@ -37,8 +43,18 @@ def read(path: Path) -> tuple[str, str]:
         raise ConfigError(f"{path}: not UTF-8") from None
 
 
-def save(path: Path, text: str, version: str, env: Mapping[str, str] | None = None) -> str:
-    """Returns the new version. RefusedError if the file is not the one with `version` any more."""
+def save(
+    path: Path,
+    text: str,
+    version: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    keep: bool = True,
+) -> str:
+    """Returns the new version. RefusedError if the file is not the one with `version` any more.
+
+    With `keep`, the version before stays next to it.
+    """
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
@@ -47,17 +63,32 @@ def save(path: Path, text: str, version: str, env: Mapping[str, str] | None = No
     new = text.encode("utf-8")
     with _saving:
         old = path.read_bytes()
-        if _version(old) != version:
-            raise RefusedError("changed")
+
+        def check() -> None:
+            if _version(path.read_bytes()) != version:
+                raise RefusedError("changed")
+
+        check()
         if new != old:
             target = path.resolve()
-            write_atomic(target.with_name(f"{target.name}.previous"), old, like=target)
-            write_atomic(target, new, like=target)
+            if target == _IMAGE_FILE and _IMAGE_COPY.is_file() and _IMAGE_COPY.read_bytes() == old:
+                raise OSError(errno.EROFS, "belongs to the image")
+            if keep:
+                write_atomic(target.with_name(f"{target.name}.previous"), old, like=target)
+            write_atomic(target, new, like=target, check=check)
     return _version(new)
 
 
-def write_atomic(path: Path, data: bytes, like: Path | None = None) -> None:
-    """All or nothing. Only for the owner, or with the mode of `like`."""
+def write_atomic(
+    path: Path,
+    data: bytes,
+    like: Path | None = None,
+    check: Callable[[], None] = lambda: None,
+) -> None:
+    """All or nothing. Only for the owner, or with the mode and owner of `like`.
+
+    `check` can still refuse it in the last moment.
+    """
     handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".part", dir=path.parent)
     part = Path(name)
     try:
@@ -66,7 +97,11 @@ def write_atomic(path: Path, data: bytes, like: Path | None = None) -> None:
             file.flush()
             os.fsync(file.fileno())
         if like:
+            owner = like.stat()
+            with suppress(OSError):  # only root may do this
+                os.chown(part, owner.st_uid, owner.st_gid)
             shutil.copymode(like, part)
+        check()
         os.replace(part, path)  # noqa: PTH105
     finally:
         part.unlink(missing_ok=True)
@@ -89,6 +124,8 @@ def with_schedule(text: str, rules: Mapping[str, Mapping[str, Any]]) -> str:
             if rules:
                 _put(doc, rules)
             out = tomlkit.dumps(doc)
+            if "\r\n" in text and not re.search(r"(?<!\r)\n", text):
+                out = re.sub(r"(?<!\r)\n", "\r\n", out)
             if tomllib.loads(out) == wanted:
                 return out
         except (TOMLKitError, ValueError, KeyError, TypeError, AttributeError):

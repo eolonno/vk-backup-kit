@@ -385,13 +385,16 @@ class Worker:
         text, version = settings_file.read(path)
         new = settings_file.with_schedule(text, as_tables(rules))
         after = settings_file.save(path, new, version)
-        return lambda: settings_file.save(path, text, after)
+        return lambda: settings_file.save(path, text, after, keep=False)
 
     def _note_rules(self) -> None:
         """A rule that was edited by hand must not run for a time before that."""
         with self._memory_lock:
             rules, known = self._rules(), self._known_rules()
-            if rules == known:
+            # Without this, a copy of rules in the file would later pass for those of an older
+            # version, and come back after the user has deleted them.
+            in_file = bool(self.cfg.schedule.rules() or self._memory.get("schedule_in_file"))
+            if rules == known and in_file == bool(self._memory.get("schedule_in_file")):
                 return
             now, times = int(self.wall()), self._saved_times("planned")
             kept = [action for action, rule in rules.items() if known.get(action) == rule]
@@ -401,6 +404,7 @@ class Worker:
                     schedule={action: asdict(rule) for action, rule in rules.items()},
                     planned={a: times.get(a, now) if a in kept else now for a in rules},
                     lowered={a: at for a, at in lowered.items() if a in kept},
+                    schedule_in_file=in_file,
                 )
             except OSError as exc:  # nothing is started before it works
                 log.warning("cannot save the schedule: %s", type(exc).__name__)
@@ -454,6 +458,11 @@ class Worker:
             before, used = self._rules(), self._saved_times("planned")
             if version not in (None, rules_version(before)):
                 raise RefusedError("changed")
+            if fresh.rules() and not self._memory.get("schedule_in_file"):
+                try:  # before the file changes, or older rules could come back after a crash
+                    self._save_schedule(schedule_in_file=True)
+                except OSError:
+                    raise RefusedError("not_saved") from None
             now = int(self.wall())  # a new rule must not run for a time before it was set
             kept = {
                 action: used.get(action, now) if rule == before.get(action) else now

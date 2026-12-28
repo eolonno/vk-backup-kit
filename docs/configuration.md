@@ -332,8 +332,8 @@ seconds, and then with pauses of up to an hour.
 ## `[schedule]`
 
 Jobs that `vkbackup worker` starts by itself. Nothing is planned by default. The Backup page of the web
-app changes this section too; your comments stay, and the version before is kept next to the file as
-`vkbackup.toml.previous`.
+app changes this section too. Your comments stay, except for those in the table of a job that you turn
+off, and the version before is kept next to the file as `vkbackup.toml.previous`.
 
 ```toml
 [schedule.retry]
@@ -350,7 +350,8 @@ time = "03:00"
 | `time` | Such as `03:00`, in `viewer.timezone` |
 
 Older versions kept the rules in the state folder. The worker moves them here at its next start. If it
-cannot write the file, they stay there, and rules in the file win.
+cannot write the file, they stay there, and rules in the file win. An older version refuses a file with
+`[schedule]`, so remove the section before you go back to one.
 
 ## `[logging]`
 

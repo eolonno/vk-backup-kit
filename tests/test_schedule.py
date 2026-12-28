@@ -486,6 +486,116 @@ def test_an_old_page_does_not_replace_newer_rules(planned):
         worker.set_schedule({"schedule": {}, "version": version})
 
 
+BY_HAND = '\n[schedule.retry]\nevery = "day"\ntime = "03:00"\n'
+
+
+def delete_by_hand(planned) -> None:
+    config = planned.box.root / "vkbackup.toml"
+    config.write_text(config.read_text("utf-8").replace(BY_HAND, ""), "utf-8")
+    assert in_file(planned) == {}
+
+
+def assert_nothing_comes_back(planned) -> None:
+    planned.tick()
+    planned.tick()
+    assert planned.tick(48) == [] and planned.tick() == []
+    planned.restart()
+    planned.tick()
+    assert planned.tick(48) == [] and in_file(planned) == {}
+
+
+def test_a_rule_deleted_by_hand_after_a_refused_save_stays_away(planned):
+    worker = planned.box.worker
+    planned.tick()
+    version = worker.schedule()["version"]
+    edit(planned, BY_HAND)
+    with pytest.raises(RefusedError, match="changed"):
+        worker.set_schedule({"schedule": {}, "version": version})
+    planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_a_rule_deleted_by_hand_after_a_read_only_answer_stays_away(planned, monkeypatch):
+    planned.tick()
+    edit(planned, BY_HAND)
+    with monkeypatch.context() as patch:
+        read_only(patch)
+        with pytest.raises(RefusedError, match="read_only"):
+            planned.box.worker.set_schedule({})
+        planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_that_the_file_counts_is_saved_again_after_a_failure(planned, monkeypatch):
+    worker = planned.box.worker
+    planned.tick()
+    edit(planned, BY_HAND)
+    worker._reload()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_module, "write_json_atomic", fail)
+        worker._move_rules()
+    planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_the_same_rule_in_both_places_does_not_come_back_either(planned, monkeypatch):
+    older(planned, {"retry": {**NIGHTLY, "on": 0}})
+    edit(planned, BY_HAND)
+    worker = planned.box.worker
+    worker._reload()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_module, "write_json_atomic", fail)
+        worker._move_rules()
+    planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_a_failed_save_keeps_the_version_before(planned, monkeypatch):
+    worker = planned.box.worker
+    worker.set_schedule({"verify": NIGHTLY})
+    previous = planned.box.root / "vkbackup.toml.previous"
+    config = planned.box.root / "vkbackup.toml"
+    good = config.read_bytes()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(worker_module, "write_json_atomic", fail)
+    with pytest.raises(RefusedError, match="not_saved"):
+        worker.set_schedule({"retry": NIGHTLY})
+    assert config.read_bytes() == good
+    assert b"schedule.retry" not in previous.read_bytes()
+
+
+def test_a_crash_while_rules_are_cleared_brings_none_back(planned, monkeypatch):
+    older(planned, {"retry": {**NIGHTLY, "on": 0}})
+    worker, save = planned.box.worker, planned.box.worker._save_schedule
+    edit(planned, BY_HAND)
+
+    def crash(**values):
+        if "schedule" in values:
+            raise KeyboardInterrupt
+        save(**values)
+
+    monkeypatch.setattr(worker, "_save_schedule", crash)
+    with pytest.raises(KeyboardInterrupt):
+        worker.set_schedule({})
+    planned.restart()
+    assert_nothing_comes_back(planned)
+
+
 def test_a_broken_file_is_not_touched(planned):
     edit(planned, "\nbroken = \n")
     before = (planned.box.root / "vkbackup.toml").read_bytes()

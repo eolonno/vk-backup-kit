@@ -559,7 +559,7 @@ _CONTAINER_LINES = {
     "logging.console": 'console = "plain"',
     "storage.options.config": '# config = "rclone.conf"',
     "fetch.session.cookies_file": '# cookies_file = "/import/cookies.txt"',
-    # The folder of the settings file is read-only there.
+    # Not next to the settings file, where most containers cannot write.
     "logging.json_file": '# json_file = "/data/logs/events.jsonl"',
     "logging.metrics_file": '# metrics_file = "/data/metrics.json"',
 }
