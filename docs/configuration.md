@@ -7,6 +7,15 @@ current folder.
 Relative paths are resolved against the folder of the config file, and `~` works. Unknown keys are
 errors, and every message names the key. `vkbackup doctor` checks the rest.
 
+## See what is in use
+
+`vkbackup config` prints every setting with its value and where that comes from: `default`, `file`, or
+the name of the [environment variable](#environment-variables) that replaces it. With `--changed`, it
+leaves out the defaults, and `--format json` is for scripts. What may contain a password, such as the
+options of plugins or of a remote like `nc,pass=...:VK`, is hidden.
+
+With Docker: `docker compose exec worker vkbackup config --changed`
+
 ## Help in your editor
 
 A [JSON Schema](../src/vkbackup/config.schema.json) describes the file. Editors with TOML support by

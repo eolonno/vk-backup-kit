@@ -25,6 +25,7 @@ All notable changes are listed here. The format follows
 - The pages of the web app use the whole width of the screen: lists in columns and photos as
   a grid. The coverage page links to the download.
 - `fetch` also gets the pictures of gifts, albums and the profile, and the archive pages show them.
+- `vkbackup config` shows every setting and where its value comes from, without passwords.
 - `open_range` for storage backends, with a default for existing plugins.
 - `compose.yaml` with the web app and the worker, and ready-made images. See
   [docs/docker.md](docs/docker.md).
