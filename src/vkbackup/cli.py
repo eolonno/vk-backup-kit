@@ -39,6 +39,7 @@ from vkbackup.publish import (
 from vkbackup.report import chat_summary, plan_text, report_text, status_text
 from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.session import add_cookies, check_login, load_cookies
+from vkbackup.settings import read_settings, settings_text
 from vkbackup.storage import (
     StorageBackend,
     create_backends,
@@ -253,6 +254,15 @@ def cmd_init(args: argparse.Namespace) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(config_template(), "utf-8")
     print(f"wrote {path}; edit it, then run `vkbackup doctor`")
+    return 0
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    settings = read_settings(args.config_path)
+    if args.changed:
+        settings = [s for s in settings if s.source != "default"]
+    encoding = sys.stdout.encoding or "utf-8"
+    print(settings_text(args.config_path, settings, args.format, encoding))
     return 0
 
 
@@ -568,6 +578,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = add("init", cmd_init, "write a commented example config")
     init.add_argument("--force", action="store_true", help="replace an existing file")
+    config = add("config", cmd_config, "show every setting and where its value comes from")
+    config.add_argument("--changed", action="store_true", help="leave out the defaults")
+    config.add_argument("--format", choices=("text", "json"), default="text")
     add("index", cmd_index, "read the export into the catalog")
     add_queue_options(add("plan", cmd_plan, "show what fetch would do, without any request"))
     add("status", cmd_status, "show progress by chat kind, type and status")
@@ -607,6 +620,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_init(args)
         path = Path(args.config or os.environ.get("VKBACKUP_CONFIG") or DEFAULT_CONFIG_NAME)
         args.config_path = path.expanduser().absolute()
+        if args.command == "config":  # before anything is created
+            return cmd_config(args)
         cfg = load_config(args.config_path)
         serving = args.command == "serve"  # works on a read-only state folder
         if not serving:
