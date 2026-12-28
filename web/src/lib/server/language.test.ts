@@ -51,9 +51,10 @@ describe('Russian', () => {
             '22 сообщения',
             '112 сообщений',
         ]);
-        expect(russian(() => [1, 3, 21].map(ru.archive.pending))).toEqual([
+        expect(russian(() => [1, 3, 5, 21].map(ru.archive.pending))).toEqual([
             '1 картинка ещё не скачана',
             '3 картинки ещё не скачаны',
+            '5 картинок ещё не скачано',
             '21 картинка ещё не скачана',
         ]);
         expect(russian(() => [60, 300, 7200, 21 * 3600].map(roughTime))).toEqual([
