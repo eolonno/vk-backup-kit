@@ -5,7 +5,8 @@
 # Anyone who can open the port can read your messages and start backups; there is no login. Keep it
 # on this computer, your own network or a VPN. Never publish it on the internet.
 #
-# Settings are in .env, see .env.example. Needs Docker Compose 2.24 or newer.
+# Settings are in config/vkbackup.toml, which the first start creates. Ports, folders and passwords
+# are in .env, see .env.example. Needs Docker Compose 2.24 or newer.
 
 name: vk-backup
 
@@ -14,7 +15,7 @@ x-common: &common
   init: true
   # Owner of the files in ./import and ./backup.
   user: "${PUID:-1000}:${PGID:-1000}"
-  # Storage, time zone and rclone remote. Every VKBACKUP_* and RCLONE_* variable works.
+  # Every VKBACKUP_* and RCLONE_* variable works, and wins over config/vkbackup.toml.
   env_file:
     - path: .env
       required: false
@@ -30,7 +31,7 @@ x-common: &common
 x-paths: &paths
   HOST: 0.0.0.0
   PORT: "8080"
-  VKBACKUP_CONFIG: /etc/vkbackup/vkbackup.toml
+  VKBACKUP_CONFIG: /config/vkbackup.toml
   VKBACKUP_STATE_DIR: /data
   VKBACKUP_IMPORT_DIR: /import
   VKBACKUP_PUBLISH_PATH: /published/catalog.sqlite
@@ -57,10 +58,11 @@ services:
     volumes:
       - published:/published:ro
       - control:/control:ro
+      - "${CONFIG_DIR:-./config}:/config:ro"
       - "${BACKUP_DIR:-./backup}:/backup:ro"
       - cache:/cache
     depends_on:
-      folders:
+      settings:
         condition: service_completed_successfully
     mem_limit: 1g
 
@@ -71,16 +73,16 @@ services:
     command: [worker]
     environment:
       <<: *paths
-      VKBACKUP_PUBLISH_UPLOAD: "${VKBACKUP_PUBLISH_UPLOAD:-true}"
     volumes:
       # Writable for uploads. The site itself does not see this folder.
       - "${IMPORT_DIR:-./import}:/import"
       - "${STATE_DIR:-worker-state}:/data"
       - published:/published
       - control:/control
+      - "${CONFIG_DIR:-./config}:/config:ro"
       - "${BACKUP_DIR:-./backup}:/backup"
     depends_on:
-      folders:
+      settings:
         condition: service_completed_successfully
     mem_limit: 2g
     # Time to finish the current file and to publish the catalog.
@@ -102,7 +104,10 @@ services:
     entrypoint: [sh, -c]
     command:
       - |
-        chown "${PUID:-1000}:${PGID:-1000}" /import /backup
+        chown "${PUID:-1000}:${PGID:-1000}" /import /backup /config
+        if [ -f /config/vkbackup.toml ]; then
+          chown "${PUID:-1000}:${PGID:-1000}" /config/vkbackup.toml
+        fi
         chown -R "${PUID:-1000}:${PGID:-1000}" /data /published /control /cache /viewer-cache
         true
     volumes:
@@ -110,6 +115,7 @@ services:
       - "${STATE_DIR:-worker-state}:/data"
       - published:/published
       - control:/control
+      - "${CONFIG_DIR:-./config}:/config"
       - "${BACKUP_DIR:-./backup}:/backup"
       - cache:/cache
       - viewer-cache:/viewer-cache
@@ -120,6 +126,21 @@ services:
       - DAC_READ_SEARCH
     security_opt:
       - no-new-privileges:true
+
+  # Creates config/vkbackup.toml if there is none, and then ends.
+  settings:
+    <<: *common
+    image: "ghcr.io/eolonno/vk-backup-kit:${VERSION:-edge}"
+    build: .
+    restart: "no"
+    network_mode: none
+    entrypoint: [sh, -c]
+    command: ["[ -e /config/vkbackup.toml ] || vkbackup -c /config/vkbackup.toml init --container"]
+    volumes:
+      - "${CONFIG_DIR:-./config}:/config"
+    depends_on:
+      folders:
+        condition: service_completed_successfully
 
   # The smaller viewer without statistics: docker compose --profile old-viewer up -d
   viewer:
@@ -135,8 +156,12 @@ services:
       VKBACKUP_STATE_DIR: /published
     volumes:
       - published:/published:ro
+      - "${CONFIG_DIR:-./config}:/config:ro"
       - "${BACKUP_DIR:-./backup}:/backup:ro"
       - viewer-cache:/cache
+    depends_on:
+      settings:
+        condition: service_completed_successfully
 
 volumes:
   # Not "state", so that STATE_DIR=state is an error and not this volume.

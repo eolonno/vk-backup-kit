@@ -1,0 +1,10 @@
+# Settings of the image, if VKBACKUP_CONFIG names no other file. Variables win over them.
+
+[publish]
+path = "/data/catalog.sqlite"
+
+[storage.options]
+path = "/backup"
+
+[viewer]
+cache_dir = "/cache/web"

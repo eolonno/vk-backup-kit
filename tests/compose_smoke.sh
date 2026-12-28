@@ -12,6 +12,7 @@ git ls-files -z | xargs -0 cp --parents -t "$work/src"
 cd "$work/src"
 for name in $(env | grep -oE '^(COMPOSE|VKBACKUP|RCLONE)_[A-Z0-9_]*'); do unset "$name"; done
 unset STATE_DIR WEB_BIND
+export CONFIG_DIR="$work/config"
 export COMPOSE_PROJECT_NAME=vkbackup-smoke VERSION=smoke
 export IMPORT_DIR="$work/import" BACKUP_DIR="$work/backup" WEB_PORT=18080 OLD_VIEWER_PORT=18081
 PUID="$(id -u)" PGID="$(id -g)"
@@ -42,6 +43,12 @@ docker compose up -d --build web worker
 wait_for "curl -fsSL $site/healthz" '"setup"'
 wait_for "curl -fsS $site/api/v1/setup" '"waiting"'
 curl -fsSL "$site/" | grep -q "Set up your backup"
+
+echo "== the first start creates the settings file"
+test "$(stat -c "%u %a" "$work/config/vkbackup.toml")" = "$PUID 600"
+docker compose exec -T worker vkbackup config --changed | grep -q '^publish.upload = true  # file$'
+docker compose exec -T web sh -c '! touch /config/x' 2>/dev/null
+docker compose exec -T worker sh -c '! touch /config/x' 2>/dev/null
 
 echo "== an archive in the folder is imported"
 python3 - "$work/import/Archive.zip" <<'EOF'
@@ -86,6 +93,21 @@ compose down -v
 docker compose up -d web worker
 wait_for "curl -fsS $site/healthz" '"ok"'
 test "$(curl -fsS "$site/api/v1/chats" | grep -o '"title"' | wc -l)" = 3
+
+echo "== site and worker use the settings file, and a new start keeps it"
+sed -i 's/^timezone = .*/timezone = "Asia\/Tbilisi"/' "$work/config/vkbackup.toml"
+docker compose up -d --force-recreate web worker
+wait_for "curl -fsS $site/healthz" '"ok"'
+docker compose logs --no-color web | grep -q '"timezone":"Asia/Tbilisi"'
+docker compose exec -T worker vkbackup config --changed | grep -q '^export.timezone = "Asia/Tbilisi"  # file$'
+
+echo "== a file mounted at the old place is not ignored"
+code=0
+timeout 60 docker compose run --rm --no-deps -v "$work/config/vkbackup.toml:/etc/vkbackup/vkbackup.toml:ro" worker status >"$work/old.log" 2>&1 || code=$?
+[ "$code" = 3 ] && grep -q "not used any more" "$work/old.log"
+
+echo "== the image of the site works without compose.yaml"
+docker run --rm --entrypoint sh ghcr.io/eolonno/vk-backup-kit-web:smoke -c 'cat "$VKBACKUP_CONFIG"' | grep -q '^path = "/backup"$'
 
 echo "== jobs need a page of this site, and run in the worker"
 job() { # expected status, origin

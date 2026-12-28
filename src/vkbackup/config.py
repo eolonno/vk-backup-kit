@@ -535,6 +535,41 @@ def _leaves(node: dict[str, Any], prefix: tuple[str, ...]) -> Iterator[tuple[str
             yield keys
 
 
-def config_template() -> str:
+def config_template(container: bool = False) -> str:
     """The commented example that `vkbackup init` writes."""
-    return resources.files("vkbackup").joinpath("config_template.toml").read_text("utf-8")
+    text = resources.files("vkbackup").joinpath("config_template.toml").read_text("utf-8")
+    return _for_containers(text) if container else text
+
+
+#: Places inside the containers, which compose.yaml sets.
+_CONTAINER_PLACES = {
+    "export.path", "state.dir", "storage.options.path", "viewer.host", "viewer.port",
+    "viewer.cache_dir", "publish.path", "worker.import_dir", "worker.status_file", "worker.socket",
+}  # fmt: skip
+_CONTAINER_LINES = {
+    "publish.upload": "upload = true",
+    "logging.console": 'console = "plain"',
+    "storage.options.config": '# config = "rclone.conf"',
+    "fetch.session.cookies_file": '# cookies_file = "/import/cookies.txt"',
+}
+
+
+def _for_containers(text: str) -> str:
+    """Without the places that compose.yaml sets, and with the defaults of the containers."""
+    lines: list[str] = []
+    table = ""
+    for line in text.splitlines():
+        if m := re.match(r"(?:# )?\[([a-z.]+)\]$", line):
+            table = m[1]
+        elif m := re.match(r"(?:# )?([a-z_]+) = ", line):
+            key = f"{table}.{m[1]}"
+            if key in _CONTAINER_PLACES:
+                while re.match(r"# (?![a-z_]+ = )", lines[-1]):  # the comment on this key
+                    lines.pop()
+                continue
+            line = _CONTAINER_LINES.get(key, line)
+        lines.append(line)
+    text = "\n".join(lines) + "\n"
+    text = text.replace("[state]\n\n", "")  # nothing is left in it
+    note = "# Folders and ports of the containers are not here: see .env and compose.yaml.\n"
+    return text.replace("# Full reference:", note + "# Full reference:", 1)

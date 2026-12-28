@@ -3,6 +3,7 @@
 set -eu
 
 if [ -n "${VKBACKUP_CATALOG_REMOTE:-}" ]; then
+    export VKBACKUP_CATALOG="${VKBACKUP_CATALOG:-/data/catalog.sqlite}"
     target="$VKBACKUP_CATALOG"
     echo "checking for a newer catalog"
     # A download is a new file with another inode. The number of the old one is kept until the

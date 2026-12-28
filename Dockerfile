@@ -43,6 +43,7 @@ RUN apt-get update \
 COPY --from=build /usr/local/bin/rclone /usr/local/bin/rclone
 COPY --from=build /opt/vkbackup /opt/vkbackup
 COPY deploy/container.toml /etc/vkbackup/vkbackup.toml
+COPY deploy/container.toml /usr/local/share/vkbackup/container.toml
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/entrypoint
 COPY --chmod=0755 deploy/worker-health.sh /usr/local/bin/worker-health
 
