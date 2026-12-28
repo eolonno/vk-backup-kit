@@ -9,6 +9,9 @@ const NOT_FOUND = new Set([3, 4]); // rclone exit codes: directory / file not fo
 export interface RcloneOptions {
     remote: string;
     binary?: string;
+    configFile?: string | null;
+    /** For every call, such as `--bwlimit`. */
+    extraArgs?: string[];
     /** Streams at a time. Each is an rclone process with some 50 MB of memory. */
     concurrency?: number;
     /** The same for short work: thumbnails and `stat`. Paused videos must not block it. */
@@ -21,6 +24,9 @@ export interface RcloneOptions {
     idleMs?: number;
 }
 
+/** An argument without the name of its option. A value can start with one dash. */
+const valueOf = (argument: string) => argument.replace(/^--[\w-]+=?/, '');
+
 type Reader = Subprocess<'ignore', 'pipe', 'pipe'>;
 
 /**
@@ -31,6 +37,9 @@ export class RcloneStorage implements Storage {
     readonly label: string;
     readonly #remote: string;
     readonly #binary: string;
+    readonly #args: string[];
+    /** Parts of the settings that rclone may repeat in its errors. */
+    readonly #private: string[];
     readonly #streams: Limit;
     readonly #short: Limit;
     readonly #queueMs: number;
@@ -44,6 +53,13 @@ export class RcloneStorage implements Storage {
         const name = remote.split(/[,:]/)[0];
         this.label = name ? `rclone (${name})` : 'rclone';
         this.#binary = options.binary ?? 'rclone';
+        const { configFile, extraArgs = [] } = options;
+        const comma = remote.indexOf(',');
+        this.#private = [...extraArgs.map(valueOf), comma < 0 ? '' : remote.slice(comma)]
+            .flatMap((text) => text.split(/[\s,;:=@/?&"']+/))
+            .filter((part) => part.length > 3)
+            .sort((a, b) => b.length - a.length);
+        this.#args = [...(configFile ? ['--config', configFile] : []), ...extraArgs];
         this.#streams = new Limit(options.concurrency ?? 6);
         this.#short = new Limit(options.shortConcurrency ?? 3);
         this.#queueMs = options.queueMs ?? 20_000;
@@ -53,13 +69,15 @@ export class RcloneStorage implements Storage {
 
     #spawn(...args: string[]): Reader {
         try {
-            return Bun.spawn([this.#binary, ...args], {
+            return Bun.spawn([this.#binary, ...this.#args, ...args], {
                 stdin: 'ignore',
                 stdout: 'pipe',
                 stderr: 'pipe',
             });
         } catch (error) {
-            throw new StorageError(`cannot start ${this.#binary}; is rclone installed?`, {
+            // With arguments, by mistake, it can hold a password.
+            const name = /\s/.test(this.#binary) ? 'the rclone program' : this.#binary;
+            throw new StorageError(`cannot start ${name}; is rclone installed?`, {
                 cause: error,
             });
         }
@@ -69,7 +87,11 @@ export class RcloneStorage implements Storage {
         const lines = (await new Response(process.stderr).text()).trim().split('\n');
         // Options within the name of the remote can be secrets.
         const line = (lines.at(-1) ?? '').replaceAll(this.#remote, `${this.label}:`);
-        const reason = redact(line).slice(-300) || 'no error output';
+        // First by the names of options, which the second step can hide.
+        const reason =
+            this.#private
+                .reduce((text, part) => text.replaceAll(part, '***'), redact(line))
+                .slice(-300) || 'no error output';
         return new StorageError(`rclone ${action} failed (exit ${process.exitCode}): ${reason}`);
     }
 

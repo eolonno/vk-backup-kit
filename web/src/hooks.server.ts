@@ -12,6 +12,7 @@ export const init: ServerInit = async () => {
     try {
         const { config, setup, storage } = await getApp();
         log.info('ready', {
+            settings: config.settings,
             storage: storage.label,
             timezone: config.timezone,
             catalog: setup.catalog(),
@@ -72,7 +73,7 @@ async function respond(
     else if (!(await knownHost(event)))
         response = problem(
             403,
-            'unknown host name; add it to VKBACKUP_VIEWER_ALLOWED_HOSTS',
+            'unknown host name; add it to viewer.allowed_hosts or VKBACKUP_VIEWER_ALLOWED_HOSTS',
             event,
         );
     else
