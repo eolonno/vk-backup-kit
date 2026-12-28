@@ -12,7 +12,7 @@ import os
 import re
 import tomllib
 import types
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from importlib import resources
@@ -446,14 +446,18 @@ def _env_value(name: str, keys: tuple[str, ...], text: str) -> Any:
     return text
 
 
-def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> None:
-    def put(keys: tuple[str, ...], value: str) -> None:
+def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> dict[tuple[str, ...], str]:
+    """Put the variables into the data. Returns which variable set which key."""
+    used: dict[tuple[str, ...], str] = {}
+
+    def put(name: str, keys: tuple[str, ...], value: Any) -> None:
         node = data
         for key in keys[:-1]:
             node = node.setdefault(key, {})
             if not isinstance(node, dict):
                 return  # reported as a type error by the validation that follows
         node[keys[-1]] = value
+        used[keys] = name
 
     in_file = data.get("storage", {})
     chosen = env.get("VKBACKUP_STORAGE_BACKEND")
@@ -462,18 +466,20 @@ def _apply_env(data: dict[str, Any], env: Mapping[str, str]) -> None:
             in_file.pop(key, None)
     for name, keys in ENV_KEYS.items():
         if value := env.get(name):
-            put(keys, _env_value(name, keys, value))
+            put(name, keys, _env_value(name, keys, value))
     storage = data.get("storage", {})
     backend = storage.get("backend", "local") if isinstance(storage, dict) else None
-    if (value := env.get("VKBACKUP_STORAGE_PATH")) and backend == "local":
-        put(("storage", "options", "path"), str(Path(value).expanduser().absolute()))
-    if (value := env.get("VKBACKUP_RCLONE_REMOTE")) and backend == "rclone":
-        put(("storage", "options", "remote"), value)
-    if value := env.get("VKBACKUP_RCLONE_CONFIG"):
+    if (value := env.get(name := "VKBACKUP_STORAGE_PATH")) and backend == "local":
+        put(name, ("storage", "options", "path"), str(Path(value).expanduser().absolute()))
+    if (value := env.get(name := "VKBACKUP_RCLONE_REMOTE")) and backend == "rclone":
+        put(name, ("storage", "options", "remote"), value)
+    if value := env.get(name := "VKBACKUP_RCLONE_CONFIG"):
         for section in ("storage", "enriched"):
             node = data.get(section)
             if isinstance(node, dict) and node.get("backend") == "rclone":
-                put((section, "options", "config"), str(Path(value).expanduser().absolute()))
+                config = str(Path(value).expanduser().absolute())
+                put(name, (section, "options", "config"), config)
+    return used
 
 
 def build_config(
@@ -490,17 +496,43 @@ def build_config(
     return cfg
 
 
-def load_config(path: Path, env: Mapping[str, str] | None = None) -> Config:
+def _read(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as fh:
-            data = tomllib.load(fh)
+            return tomllib.load(fh)
     except FileNotFoundError:
         raise ConfigError(f"{path}: not found; create one with `vkbackup init`") from None
     except OSError as exc:
         raise ConfigError(f"{path}: {exc.strerror}") from exc
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
-    return build_config(data, path.absolute().parent, env)
+
+
+def load_config(path: Path, env: Mapping[str, str] | None = None) -> Config:
+    return build_config(_read(path), path.absolute().parent, env)
+
+
+def load_with_sources(
+    path: Path, env: Mapping[str, str] | None = None
+) -> tuple[Config, dict[tuple[str, ...], str]]:
+    """Also what sets each key: the name of a variable, or "" for the file.
+
+    Keys with their default are missing.
+    """
+    env = os.environ if env is None else env
+    data = _read(path)
+    used = _apply_env(data, env)
+    cfg = build_config(data, path.absolute().parent, env)  # the same variables again
+    return cfg, {keys: used.get(keys, "") for keys in _leaves(data, ())}
+
+
+def _leaves(node: dict[str, Any], prefix: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
+    for name, value in node.items():
+        keys = (*prefix, name)
+        if isinstance(value, dict) and "options" not in prefix:
+            yield from _leaves(value, keys)
+        else:
+            yield keys
 
 
 def config_template() -> str:
