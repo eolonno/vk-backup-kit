@@ -1,0 +1,118 @@
+name: Demo
+
+# Keeps the branch `demo` up to date with main and publishes it on GitHub Pages. `demo` is main plus
+# `web/demo/`, which has the made-up data and what runs the web app in a browser. It gets the new
+# main only after the demo was built and tested with it, so the last working demo stays online.
+#
+# This file belongs to main: a push to main starts only workflows that main has.
+
+on:
+  push:
+    branches: [main, demo]
+  pull_request: # only tries this file out: nothing is pushed or published
+    paths: [.github/workflows/demo.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      main: ${{ steps.merge.outputs.main }}
+      demo: ${{ steps.merge.outputs.demo }}
+      tree: ${{ steps.merge.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: demo
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge main
+        id: merge
+        env:
+          PULL: ${{ github.event.pull_request.number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit origin/main
+          if [ -n "$PULL" ]; then
+            git fetch origin "refs/pull/$PULL/head"
+            git merge --no-edit FETCH_HEAD
+          fi
+          {
+            echo "main=$(git rev-parse origin/main)"
+            echo "demo=$(git rev-parse origin/demo)"
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+          } >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      - run: bun install --frozen-lockfile
+        working-directory: web/demo
+      - run: bun test demo/data
+        working-directory: web
+      - run: bun run build
+        working-directory: web/demo
+      - run: ../node_modules/.bin/playwright install --with-deps chromium firefox webkit
+        working-directory: web/demo
+      - run: ../node_modules/.bin/playwright test
+        working-directory: web/demo
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: demo-report
+          path: web/demo/playwright-report
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/demo/dist
+
+  # A job of its own, so that the code of the build and its packages never has the right to write.
+  push:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: demo
+          fetch-depth: 0
+      - name: Push the merge that was tested
+        env:
+          MAIN: ${{ needs.build.outputs.main }}
+          DEMO: ${{ needs.build.outputs.demo }}
+          TREE: ${{ needs.build.outputs.tree }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$(git rev-parse HEAD)" != "$DEMO" ]; then
+            echo "demo has changed meanwhile; its own run publishes it" >&2
+            exit 1
+          fi
+          git merge -m "Merge main into demo" "$MAIN"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          git push origin HEAD:demo
+
+  deploy:
+    needs: push
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
