@@ -105,7 +105,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "$(git rev-parse HEAD)" != "$DEMO" ]; then
-            echo "demo has changed meanwhile; its own run publishes it" >&2
+            echo "demo has changed meanwhile. If no newer run publishes it, re-run all jobs." >&2
             exit 1
           fi
           git merge -m "Merge main into demo" "$MAIN"
@@ -130,7 +130,7 @@ jobs:
         run: |
           newest=$(git ls-remote "$REPOSITORY" refs/heads/demo | cut -f1)
           if [ "$newest" != "$COMMIT" ]; then
-            echo "demo has changed meanwhile; its own run publishes it" >&2
+            echo "demo has changed meanwhile. If no newer run publishes it, re-run all jobs." >&2
             exit 1
           fi
       - id: deploy
