@@ -1,12 +1,17 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import { address, PATHS } from '../playwright.config.ts';
 
+/** Not an error: the browser tells a size that changed during the layout one frame later. */
+const LATE_SIZE = 'ResizeObserver loop completed with undelivered notifications.';
+
 /** Fails on script errors, and on requests that leave the demo. */
 const test = base.extend<{ problems: string[] }>({
     problems: [
         async ({ page }, use) => {
             const problems: string[] = [];
-            page.on('pageerror', (error) => problems.push(error.message));
+            page.on('pageerror', ({ message }) => {
+                if (message !== LATE_SIZE) problems.push(message);
+            });
             page.on('request', (request) => {
                 const { protocol, hostname } = new URL(request.url());
                 if (protocol.startsWith('http') && hostname !== 'localhost')
@@ -187,8 +192,8 @@ test('speaks Russian if the browser does, and can be switched', async ({
     const context = await browser.newContext({ locale: 'ru-RU' });
     const page = await context.newPage();
     await page.goto(`${root}stats`);
-    // Elsewhere, the language that Playwright sets does not reach service workers.
-    if (browserName !== 'chromium') await page.getByRole('button', { name: 'Русский' }).click();
+    // In Firefox, the language that Playwright sets does not reach service workers.
+    if (browserName === 'firefox') await page.getByRole('button', { name: 'Русский' }).click();
     await expect(page.getByRole('heading', { name: 'Статистика' })).toBeVisible();
     await expect(page.getByText('Демо с вымышленными данными')).toBeVisible();
     await page.getByRole('button', { name: 'English' }).click();
