@@ -1,0 +1,16 @@
+{
+  "name": "vk-backup-web-demo",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "bun build.ts",
+    "start": "bun serve.ts",
+    "check": "tsc -p tsconfig.json && tsc -p runtime/tsconfig.json",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "rolldown": "1.5.1"
+  }
+}

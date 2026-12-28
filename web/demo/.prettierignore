@@ -1,0 +1,5 @@
+dist/
+data.local/
+test-results/
+playwright-report/
+bun.lock
