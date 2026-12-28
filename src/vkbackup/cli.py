@@ -252,8 +252,15 @@ def cmd_init(args: argparse.Namespace) -> int:
     if path.exists() and not args.force:
         raise ConfigError(f"{path} already exists; use --force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(mode=0o600)  # it can hold a password
-    path.write_text(config_template(args.container), "utf-8")
+    target = path.resolve()  # a link stays a link
+    part = target.with_name(f".{target.name}.part")
+    try:
+        part.unlink(missing_ok=True)
+        part.touch(mode=0o600)  # it can hold a password
+        part.write_text(config_template(args.container), "utf-8")
+        part.replace(target)  # half a file would be valid, but lack settings
+    finally:
+        part.unlink(missing_ok=True)
     print(f"wrote {path}; edit it, then run `vkbackup doctor`")
     return 0
 

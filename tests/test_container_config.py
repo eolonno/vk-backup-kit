@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -67,7 +68,45 @@ def test_compose_sets_every_fixed_place_and_nothing_else():
     assert env["VKBACKUP_CONFIG"] == "/config/vkbackup.toml"
     build_config({}, ROOT, env)
     text = (ROOT / "compose.yaml").read_text("utf-8")
-    assert "VKBACKUP_PUBLISH_UPLOAD" not in text  # it would win over the file
+    # From the shell or another --env-file. A default here would win over the settings file.
+    assert re.findall(r"VKBACKUP_PUBLISH_UPLOAD: (.*)", text) == ['"${VKBACKUP_PUBLISH_UPLOAD:-}"']
+
+
+@pytest.mark.parametrize(("value", "upload"), [("", True), ("false", False)])
+def test_an_empty_variable_leaves_the_upload_to_the_file(tmp_path, value, upload):
+    path = tmp_path / "vkbackup.toml"
+    path.write_text(config_template(container=True), "utf-8")
+    env = {**compose_paths(), "VKBACKUP_PUBLISH_UPLOAD": value}
+    assert load_config(path, env).publish.upload is upload
+
+
+def test_logs_go_to_a_writable_folder(tmp_path):
+    text = config_template(container=True)
+    for name in ("json_file", "metrics_file"):
+        text, count = re.subn(rf"^# ({name} = )", r"\1", text, flags=re.M)
+        assert count == 1
+    path = tmp_path / "vkbackup.toml"
+    path.write_text(text, "utf-8")
+    cfg = load_config(path, compose_paths())
+    for file in (cfg.logging.json_file, cfg.logging.metrics_file):
+        assert file and file.is_relative_to("/data")
+
+
+def test_a_failed_start_leaves_no_half_written_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("vkbackup.cli.config_template", lambda container: "a = 1\n\ud800")
+    path = tmp_path / "vkbackup.toml"
+    with contextlib.suppress(Exception):
+        main(["-c", str(path), "init", "--container"])
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_init_replaces_the_target_of_a_link(tmp_path):
+    target, link = tmp_path / "real.toml", tmp_path / "vkbackup.toml"
+    target.write_text("old", "utf-8")
+    link.symlink_to(target)
+    assert main(["-c", str(link), "init", "--force"]) == 0
+    assert link.is_symlink() and target.read_text("utf-8") == config_template()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["real.toml", "vkbackup.toml"]
 
 
 def test_rclone_needs_no_line_removed(tmp_path):
@@ -106,3 +145,6 @@ def test_an_older_mounted_file_is_not_ignored(tmp_path, shell):
     result = run("/config/vkbackup.toml")
     assert result.returncode == 3 and "started" not in result.stdout
     assert "config/vkbackup.toml" in result.stderr
+    assert "upload = true" in result.stderr  # compose.yaml set it before
+    shipped.unlink()  # an image of your own that has only the script
+    assert run("/config/vkbackup.toml").stdout == "started\n"

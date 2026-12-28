@@ -82,10 +82,11 @@ run `docker compose up -d` again.
 | `CONFIG_DIR`, `IMPORT_DIR`, `BACKUP_DIR`, `STATE_DIR` | Folders on this machine |
 | `RCLONE_CONFIG_...` | Address and password of your server |
 
-Every [environment variable](configuration.md#environment-variables) of `vkbackup` works in `.env` too, and
-wins over the file. Put values with `$` or `#` between single quotes. Both files can contain passwords, so
-keep them private. Folders and ports inside the containers are set by `compose.yaml` and are not in the
-settings file.
+The other [environment variables](configuration.md#environment-variables) of `vkbackup` work in `.env`
+too, and win over the file. Put values with `$` or `#` between single quotes. Both files can contain
+passwords, so keep them private. The site can read the `config` folder, so do not put `cookies.txt`
+there. Folders and ports inside the containers are set by `compose.yaml` and are not in the settings
+file.
 
 ## Where the data is
 
@@ -120,8 +121,9 @@ Do this before the first start:
    Both must start with `/` or `./`. Everything in the state folder will belong to `PUID` and `PGID`, so
    set them first, and check the path.
 3. **Name of the storage:** the catalog remembers it, and the container sees another path. Run
-   `docker compose run --rm worker status` and set `storage.id` to the name listed under
-   "storage". See [the reference](configuration.md#storage).
+   `docker compose run --rm worker status` and set `storage.id` to the name listed under "storage". If
+   `VKBACKUP_STORAGE_BACKEND` is in your `.env`, set `VKBACKUP_STORAGE_ID` there instead. See
+   [the reference](configuration.md#storage).
 
 ## Update
 

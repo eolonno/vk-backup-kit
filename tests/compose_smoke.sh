@@ -104,7 +104,8 @@ docker compose exec -T worker vkbackup config --changed | grep -q '^export.timez
 echo "== a file mounted at the old place is not ignored"
 code=0
 timeout 60 docker compose run --rm --no-deps -v "$work/config/vkbackup.toml:/etc/vkbackup/vkbackup.toml:ro" worker status >"$work/old.log" 2>&1 || code=$?
-[ "$code" = 3 ] && grep -q "not used any more" "$work/old.log"
+test "$code" = 3
+grep -q "not used any more" "$work/old.log"
 
 echo "== the image of the site works without compose.yaml"
 docker run --rm --entrypoint sh ghcr.io/eolonno/vk-backup-kit-web:smoke -c 'cat "$VKBACKUP_CONFIG"' | grep -q '^path = "/backup"$'

@@ -551,6 +551,9 @@ _CONTAINER_LINES = {
     "logging.console": 'console = "plain"',
     "storage.options.config": '# config = "rclone.conf"',
     "fetch.session.cookies_file": '# cookies_file = "/import/cookies.txt"',
+    # The folder of the settings file is read-only there.
+    "logging.json_file": '# json_file = "/data/logs/events.jsonl"',
+    "logging.metrics_file": '# metrics_file = "/data/metrics.json"',
 }
 
 
@@ -571,5 +574,10 @@ def _for_containers(text: str) -> str:
         lines.append(line)
     text = "\n".join(lines) + "\n"
     text = text.replace("[state]\n\n", "")  # nothing is left in it
+    text = text.replace(" `vkbackup doctor --infer-tz` can guess it.", "")  # needs export.path
+    text = text.replace(
+        "# [enriched.options]\n",
+        "# Mount the folder in compose.yaml first.\n# [enriched.options]\n",
+    )
     note = "# Folders and ports of the containers are not here: see .env and compose.yaml.\n"
     return text.replace("# Full reference:", note + "# Full reference:", 1)

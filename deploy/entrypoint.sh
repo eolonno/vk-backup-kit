@@ -5,10 +5,12 @@ set -eu
 # Older versions of compose.yaml read this file, and some people mounted their own over it. Without
 # it, a setting such as `index_text = false` would be lost without a word.
 old=/etc/vkbackup/vkbackup.toml
-if [ "${VKBACKUP_CONFIG:-$old}" != "$old" ] && [ -f "$old" ] &&
-    ! cmp -s "$old" /usr/local/share/vkbackup/container.toml; then
+shipped=/usr/local/share/vkbackup/container.toml
+if [ "${VKBACKUP_CONFIG:-$old}" != "$old" ] && [ -f "$old" ] && [ -f "$shipped" ] &&
+    ! cmp -s "$old" "$shipped"; then
     echo "your settings file is mounted at $old, which is not used any more;" \
-        "copy it to config/vkbackup.toml and remove the mount" >&2
+        "copy it to config/vkbackup.toml and remove the mount. For a copy of the catalog in the" \
+        "storage, as before, add upload = true under [publish]" >&2
     exit 3
 fi
 
