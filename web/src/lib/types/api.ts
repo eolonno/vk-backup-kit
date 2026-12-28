@@ -360,6 +360,8 @@ export interface BackupSchedule {
     /** When each job starts next, as ISO text. */
     next: Partial<Record<PlannedAction, string>>;
     timezone: string;
+    /** Goes back with a change, so that nothing newer is overwritten. Older workers have none. */
+    version?: string;
 }
 
 export interface BackupInfo {

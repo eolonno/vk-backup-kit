@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import sqlite3
 import time
+import tomllib
 from contextlib import closing
 from datetime import datetime
 
@@ -12,12 +14,13 @@ import pytest
 
 from tests.test_control import Control, control  # noqa: F401 - a fixture
 from tests.test_worker import Box
+from vkbackup import settings_file
 from vkbackup import worker as worker_module
 from vkbackup.config import load_config, parse_timezone
 from vkbackup.errors import RefusedError
 from vkbackup.locking import state_lock
 from vkbackup.publish import IMPORT_RUNNING
-from vkbackup.schedule import Rule, last_due, next_due, parse_schedule
+from vkbackup.schedule import Rule, last_due, next_due, parse_schedule, rules_version
 
 UTC3 = parse_timezone("UTC+03:00")
 BERLIN = parse_timezone("Europe/Berlin")
@@ -328,6 +331,279 @@ def test_a_schedule_that_cannot_be_saved_is_refused(planned, monkeypatch):
     assert worker.schedule()["schedule"] == {"verify": {**NIGHTLY, "on": 0}}
 
 
+def in_file(planned) -> dict:
+    return tomllib.loads((planned.box.root / "vkbackup.toml").read_text("utf-8")).get(
+        "schedule", {}
+    )
+
+
+def edit(planned, text: str) -> None:
+    config = planned.box.root / "vkbackup.toml"
+    config.write_text(config.read_text("utf-8") + text, "utf-8")
+
+
+def older(planned, rules: dict, /, **more) -> None:
+    """As a version left it that kept the rules in the state folder."""
+    path = planned.box.worker._memory_path
+    data = json.loads(path.read_text("utf-8"))
+    data.pop("schedule_in_file", None)
+    path.write_text(json.dumps({**data, "schedule": rules, **more}), "utf-8")
+    planned.restart()
+
+
+def read_only(monkeypatch) -> None:
+    def fail(*_args, **_more):
+        raise PermissionError(errno.EACCES, "read-only")
+
+    monkeypatch.setattr(settings_file, "write_atomic", fail)
+
+
+def test_the_rules_are_in_the_settings_file(planned):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    assert in_file(planned) == {"verify": NIGHTLY}
+    planned.box.worker.set_schedule({})
+    assert in_file(planned) == {}
+
+
+def test_a_rule_written_by_hand_does_not_run_for_an_earlier_time(planned):
+    edit(planned, '\n[schedule.verify]\nevery = "day"\ntime = "11:00"\n')  # it is noon
+    assert planned.tick() == []
+    assert planned.tick(22) == []
+    assert planned.tick(1.1) == ["verify"]
+
+
+def test_a_rule_changed_by_hand_begins_anew(planned):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    planned.tick()
+    config = planned.box.root / "vkbackup.toml"
+    config.write_text(config.read_text("utf-8").replace("03:00", "11:30"), "utf-8")
+    assert planned.tick() == []
+    assert planned.tick(24) == ["verify"]
+
+
+def test_older_rules_move_into_the_file_and_keep_their_times(planned):
+    before = (planned.box.root / "vkbackup.toml").read_text("utf-8")
+    older(planned, {"verify": {**NIGHTLY, "on": 0}}, planned={"verify": int(NOON - 24 * HOUR)})
+    planned.tick()  # the first look checks the catalog
+    assert planned.tick() == ["verify"]  # the one at 03:00 was missed
+    assert in_file(planned) == {"verify": NIGHTLY}
+    assert (planned.box.root / "vkbackup.toml").read_text("utf-8").startswith(before.rstrip())
+    planned.box.worker.set_schedule({})
+    planned.restart()
+    assert planned.tick(48) == ["verify"] and in_file(planned) == {}  # they do not come back
+
+
+def test_the_file_wins_over_older_rules(planned):
+    older(planned, {"retry": {**NIGHTLY, "on": 0}})
+    edit(planned, '\n[schedule.verify]\nevery = "day"\ntime = "05:00"\n')
+    planned.tick()
+    assert planned.box.worker.schedule()["schedule"].keys() == {"verify"}
+
+
+def test_with_a_read_only_file_the_rules_stay_in_the_state(planned, monkeypatch):
+    read_only(monkeypatch)
+    older(planned, {"verify": {**NIGHTLY, "on": 0}})
+    planned.tick()
+    assert planned.box.worker.schedule()["schedule"] == {"verify": {**NIGHTLY, "on": 0}}
+    planned.box.worker.set_schedule({"retry": NIGHTLY})
+    planned.restart()
+    assert planned.box.worker.schedule()["schedule"].keys() == {"retry"}
+    planned.tick()
+    assert planned.tick(24) == ["fetch --retry-failed"]
+    assert in_file(planned) == {}
+
+
+def test_the_file_is_as_before_if_the_state_cannot_be_saved(planned, monkeypatch):
+    worker = planned.box.worker
+    before = (planned.box.root / "vkbackup.toml").read_bytes()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(worker_module, "write_json_atomic", fail)
+    with pytest.raises(RefusedError, match="not_saved"):
+        worker.set_schedule({"verify": NIGHTLY})
+    assert (planned.box.root / "vkbackup.toml").read_bytes() == before
+    assert worker.schedule()["schedule"] == {}
+
+
+def test_a_crash_between_the_two_files_loses_no_rule(planned, monkeypatch):
+    older(planned, {"retry": {**NIGHTLY, "on": 0}})
+    worker = planned.box.worker
+
+    def crash(**_values):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(worker, "_save_schedule", crash)
+    with pytest.raises(KeyboardInterrupt):
+        worker.set_schedule({"retry": NIGHTLY, "verify": NIGHTLY})
+    planned.restart()
+    planned.tick()
+    assert planned.box.worker.schedule()["schedule"].keys() == {"retry", "verify"}
+
+
+def test_an_edited_rule_waits_until_that_is_remembered(planned, monkeypatch):
+    worker, config = planned.box.worker, planned.box.root / "vkbackup.toml"
+    worker.set_schedule({"verify": NIGHTLY})
+    planned.tick()
+    planned.time += 2 * HOUR  # 14:00, and the new time has passed already
+    config.write_text(config.read_text("utf-8").replace("03:00", "13:00"), "utf-8")
+    worker.cfg = load_config(config, env={})
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_module, "write_json_atomic", fail)
+        worker._note_rules()
+    assert worker._take_planned() is None  # there is space again, but the change is not noted
+    worker._note_rules()
+    assert worker._take_planned() is None
+    planned.time += 24 * HOUR
+    assert worker._take_planned() == "verify"
+
+
+def test_rules_in_a_read_only_file_cannot_be_changed(planned, monkeypatch):
+    planned.box.worker.set_schedule({"verify": NIGHTLY})
+    read_only(monkeypatch)
+    with pytest.raises(RefusedError, match="read_only"):
+        planned.box.worker.set_schedule({})
+    assert planned.box.worker.schedule()["schedule"].keys() == {"verify"}
+
+
+def test_an_old_page_does_not_replace_newer_rules(planned):
+    worker = planned.box.worker
+    version = worker.schedule()["version"]
+    worker.set_schedule({"schedule": {"verify": NIGHTLY}, "version": version})
+    with pytest.raises(RefusedError, match="changed"):
+        worker.set_schedule({"schedule": {}, "version": version})
+    edit(planned, "\n# another setting\n")  # is no reason to refuse
+    worker.set_schedule({"schedule": {}, "version": worker.schedule()["version"]})
+    # A change by hand counts at once, before the worker has looked at the file.
+    version = worker.schedule()["version"]
+    edit(planned, '\n[schedule.verify]\nevery = "day"\ntime = "05:00"\n')
+    with pytest.raises(RefusedError, match="changed"):
+        worker.set_schedule({"schedule": {}, "version": version})
+
+
+BY_HAND = '\n[schedule.retry]\nevery = "day"\ntime = "03:00"\n'
+
+
+def delete_by_hand(planned) -> None:
+    config = planned.box.root / "vkbackup.toml"
+    config.write_text(config.read_text("utf-8").replace(BY_HAND, ""), "utf-8")
+    assert in_file(planned) == {}
+
+
+def assert_nothing_comes_back(planned) -> None:
+    planned.tick()
+    planned.tick()
+    assert planned.tick(48) == [] and planned.tick() == []
+    planned.restart()
+    planned.tick()
+    assert planned.tick(48) == [] and in_file(planned) == {}
+
+
+def test_a_rule_deleted_by_hand_after_a_refused_save_stays_away(planned):
+    worker = planned.box.worker
+    planned.tick()
+    version = worker.schedule()["version"]
+    edit(planned, BY_HAND)
+    with pytest.raises(RefusedError, match="changed"):
+        worker.set_schedule({"schedule": {}, "version": version})
+    planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_a_rule_deleted_by_hand_after_a_read_only_answer_stays_away(planned, monkeypatch):
+    planned.tick()
+    edit(planned, BY_HAND)
+    with monkeypatch.context() as patch:
+        read_only(patch)
+        with pytest.raises(RefusedError, match="read_only"):
+            planned.box.worker.set_schedule({})
+        planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_that_the_file_counts_is_saved_again_after_a_failure(planned, monkeypatch):
+    worker = planned.box.worker
+    planned.tick()
+    edit(planned, BY_HAND)
+    worker._reload()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_module, "write_json_atomic", fail)
+        worker._move_rules()
+    planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_the_same_rule_in_both_places_does_not_come_back_either(planned, monkeypatch):
+    older(planned, {"retry": {**NIGHTLY, "on": 0}})
+    edit(planned, BY_HAND)
+    worker = planned.box.worker
+    worker._reload()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker_module, "write_json_atomic", fail)
+        worker._move_rules()
+    planned.tick()
+    delete_by_hand(planned)
+    assert_nothing_comes_back(planned)
+
+
+def test_a_failed_save_keeps_the_version_before(planned, monkeypatch):
+    worker = planned.box.worker
+    worker.set_schedule({"verify": NIGHTLY})
+    previous = planned.box.root / "vkbackup.toml.previous"
+    config = planned.box.root / "vkbackup.toml"
+    good = config.read_bytes()
+
+    def fail(*_args, **_more):
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(worker_module, "write_json_atomic", fail)
+    with pytest.raises(RefusedError, match="not_saved"):
+        worker.set_schedule({"retry": NIGHTLY})
+    assert config.read_bytes() == good
+    assert b"schedule.retry" not in previous.read_bytes()
+
+
+def test_a_crash_while_rules_are_cleared_brings_none_back(planned, monkeypatch):
+    older(planned, {"retry": {**NIGHTLY, "on": 0}})
+    worker, save = planned.box.worker, planned.box.worker._save_schedule
+    edit(planned, BY_HAND)
+
+    def crash(**values):
+        if "schedule" in values:
+            raise KeyboardInterrupt
+        save(**values)
+
+    monkeypatch.setattr(worker, "_save_schedule", crash)
+    with pytest.raises(KeyboardInterrupt):
+        worker.set_schedule({})
+    planned.restart()
+    assert_nothing_comes_back(planned)
+
+
+def test_a_broken_file_is_not_touched(planned):
+    edit(planned, "\nbroken = \n")
+    before = (planned.box.root / "vkbackup.toml").read_bytes()
+    with pytest.raises(RefusedError, match="bad_settings"):
+        planned.box.worker.set_schedule({"verify": NIGHTLY})
+    assert (planned.box.root / "vkbackup.toml").read_bytes() == before
+
+
 def test_a_long_pause_between_looks_does_not_delay_a_job(planned):
     config = planned.box.root / "vkbackup.toml"
     config.write_text(config.read_text().replace("poll_s = 1\n", "poll_s = 86400\n"))
@@ -342,7 +618,7 @@ def test_the_schedule_over_the_socket(control: Control):  # noqa: F811
     with control:
         assert control.call("GET", "/schedule") == (
             200,
-            {"schedule": {}, "next": {}, "timezone": "UTC+03:00"},
+            {"schedule": {}, "next": {}, "timezone": "UTC+03:00", "version": rules_version({})},
         )
         assert control.call("POST", "/schedule", {"retry": weekly}) == (202, {"ok": True})
         status, answer = control.call("GET", "/schedule")
@@ -357,7 +633,7 @@ def test_the_schedule_over_the_socket(control: Control):  # noqa: F811
     config = control.worker.config_path
     again = worker_module.Worker(load_config(config, env={}), config)
     assert again.schedule()["schedule"] == {"retry": weekly}
-    assert json.loads(control.worker._memory_path.read_text())["schedule"] == {"retry": weekly}
+    assert tomllib.loads(config.read_text("utf-8"))["schedule"] == {"retry": weekly}
 
 
 def test_a_clock_that_is_far_behind_at_boot_repeats_nothing(planned):

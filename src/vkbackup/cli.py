@@ -40,6 +40,7 @@ from vkbackup.report import chat_summary, plan_text, report_text, status_text
 from vkbackup.resolvers import Registry, ResolverContext
 from vkbackup.session import add_cookies, check_login, load_cookies
 from vkbackup.settings import read_settings, settings_text
+from vkbackup.settings_file import write_atomic
 from vkbackup.storage import (
     StorageBackend,
     create_backends,
@@ -252,15 +253,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     if path.exists() and not args.force:
         raise ConfigError(f"{path} already exists; use --force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
-    target = path.resolve()  # a link stays a link
-    part = target.with_name(f".{target.name}.part")
-    try:
-        part.unlink(missing_ok=True)
-        part.touch(mode=0o600)  # it can hold a password
-        part.write_text(config_template(args.container), "utf-8")
-        part.replace(target)  # half a file would be valid, but lack settings
-    finally:
-        part.unlink(missing_ok=True)
+    # A link stays a link. Half a file would be valid, but lack settings.
+    write_atomic(path.resolve(), config_template(args.container).encode("utf-8"))
     print(f"wrote {path}; edit it, then run `vkbackup doctor`")
     return 0
 

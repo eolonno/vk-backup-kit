@@ -48,7 +48,6 @@ echo "== the first start creates the settings file"
 test "$(stat -c "%u %a" "$work/config/vkbackup.toml")" = "$PUID 600"
 docker compose exec -T worker vkbackup config --changed | grep -q '^publish.upload = true  # file$'
 docker compose exec -T web sh -c '! touch /config/x' 2>/dev/null
-docker compose exec -T worker sh -c '! touch /config/x' 2>/dev/null
 
 echo "== an archive in the folder is imported"
 python3 - "$work/import/Archive.zip" <<'EOF'
@@ -119,6 +118,14 @@ wait_for "curl -fsS $site/api/v1/backup" '"state":"idle"'
 job 403 http://evil.example
 job 202 "$site"
 wait_for "curl -fsS $site/api/v1/backup" '"action":"verify","result":"done"'
+
+echo "== the schedule of the site is saved in the settings file"
+curl -fsS -o /dev/null -H "Origin: $site" --json '{"verify":{"every":"month","on":28,"time":"04:30"}}' "$site/api/v1/backup/schedule"
+grep -A 3 '^\[schedule.verify\]$' "$work/config/vkbackup.toml" | grep -q '^time = "04:30"$'
+grep -q '^# vk-backup-kit configuration' "$work/config/vkbackup.toml"
+test "$(stat -c "%u %a" "$work/config/vkbackup.toml")" = "$PUID 600"
+docker compose restart worker
+wait_for "curl -fsS $site/api/v1/backup/schedule" '"time":"04:30"'
 
 echo "== an archive can be uploaded through the site"
 python3 - "$work/New.zip" <<'EOF'
