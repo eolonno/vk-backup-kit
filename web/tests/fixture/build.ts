@@ -456,6 +456,27 @@ export async function buildFixture(root: string): Promise<Fixture> {
         picture: 'https://sun9-1.userapi.com/story.jpg',
         stored: await store(square),
     });
+    // Fits into three lines of a tile as wide as a phone, but not of the others
+    entry(
+        'photos',
+        null,
+        'A hundred letters, about the long way from the station to the old mill and back again before the rain',
+        null,
+        {
+            group: '1',
+            album: 'Summer trip',
+            url: 'https://vk.com/photo1_900',
+            picture: 'https://sun9-1.userapi.com/mill.jpg',
+            stored: await store(square),
+        },
+    );
+    entry('photos', null, 'With a poem', null, {
+        group: '1',
+        album: 'Summer trip',
+        text: Array.from({ length: 40 }, (_, i) => `Line ${i + 1}`).join('\n'),
+        picture: 'https://sun9-1.userapi.com/poem.jpg',
+        stored: await store(square),
+    });
     entry('photos', null, 'Not here yet', '2019-08-01T10:00:00', {
         group: '2',
         album: 'Waiting',

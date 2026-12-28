@@ -82,26 +82,52 @@ test.describe('on a wide screen', () => {
         }
     });
 
-    test('photos are tiles in every album, and a long title does not stretch them', async ({
+    test('photos are tiles in every album, and long texts do not stretch them', async ({
         page,
     }) => {
         await page.goto('/archive/photos');
         const items = page.getByTestId('entries').locator('> li');
-        await expect(items).toHaveCount(3);
+        await expect(items).toHaveCount(5);
         const picture = page.getByRole('link', { name: /Open the picture/ }).first();
         expect((await picture.boundingBox())!.width).toBeGreaterThan(150);
-        for (const item of await items.all())
-            expect((await item.boundingBox())!.height).toBeLessThan(420);
-        await page.getByRole('button', { name: 'Show all' }).click();
-        expect(await page.getByRole('button', { name: 'Show all' }).count()).toBe(0);
-        const heights = await items.evaluateAll((all) =>
-            all.map((e) => e.getBoundingClientRect().height),
-        );
-        expect(Math.max(...heights)).toBeGreaterThan(420);
+        const heights = () =>
+            items.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().height));
+        // The long title, the one with a hundred letters, and the poem
+        await expect(page.getByRole('button', { name: /^Show all/ })).toHaveCount(3);
+        expect(Math.max(...(await heights()))).toBeLessThan(420);
+        const story = page.getByRole('button', { name: /^Show all: A long story/ });
+        await story.focus();
+        await page.keyboard.press('Enter');
+        const less = page.getByRole('button', { name: /^Show less: A long story/ });
+        await expect(less).toBeFocused();
+        await expect(page.getByRole('button', { name: /^Show all/ })).toHaveCount(2);
+        expect(Math.max(...(await heights()))).toBeGreaterThan(420);
+        await page.keyboard.press('Enter');
+        await expect(story).toBeFocused();
+        expect(Math.max(...(await heights()))).toBeLessThan(420);
         await page.goto('/archive/photos?group=2');
         await expect(items).toHaveCount(1);
         const empty = items.getByTitle('No picture stored');
         expect((await empty.boundingBox())!.width).toBeGreaterThan(150);
+    });
+
+    test('only texts that are really cut have a button', async ({ page }) => {
+        await page.goto('/archive/photos');
+        const mill = page.getByRole('button', { name: /A hundred letters/ });
+        await expect(mill).toBeVisible();
+        await page.setViewportSize({ width: 320, height: 800 }); // one tile per row, so it fits
+        await expect(mill).toBeHidden();
+        await expect(page.getByRole('button', { name: /A long story/ })).toBeVisible();
+    });
+
+    test('the focus on a shortened link is not cut off', async ({ page }) => {
+        await page.goto('/archive/photos');
+        const link = page.getByRole('link', { name: /^A hundred letters/ });
+        await page.keyboard.press('Tab');
+        await link.focus();
+        expect(
+            await link.evaluate((e) => parseFloat(getComputedStyle(e).outlineOffset)),
+        ).toBeLessThan(0);
     });
 
     test('a single month is not a bar as wide as the page', async ({ page }) => {
@@ -134,6 +160,17 @@ for (const width of [360, 375, 390, 600]) {
         expect(Math.abs(until.width - since.width)).toBeLessThan(12);
     });
 }
+
+test('the dates of a search have room for the year on narrow phones', async ({ page }) => {
+    for (const width of [320, 340, 355, 360]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('/search?q=a&from=2020-12-28&to=2020-12-29');
+        for (const label of ['Since', 'Until']) {
+            const box = (await page.getByLabel(label).boundingBox())!;
+            expect(box.width, `${label} at ${width} px`).toBeGreaterThanOrEqual(117);
+        }
+    }
+});
 
 test('a long word in a preview does not widen the start page', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });

@@ -2,6 +2,7 @@
     import { untrack } from 'svelte';
     import ImageOff from '@lucide/svelte/icons/image-off';
     import { mediaUrl, query } from '#lib/api.ts';
+    import Clamp from '#lib/components/common/Clamp.svelte';
     import Empty from '#lib/components/common/Empty.svelte';
     import ListPage from '#lib/components/common/ListPage.svelte';
     import Thumb from '#lib/components/media/Thumb.svelte';
@@ -36,9 +37,6 @@
 
     /** Photos are there to be looked at, the other pictures only go with a text. */
     const tiles = $derived(section === 'photos');
-    /** A long title would make the whole row of tiles as high as itself. */
-    const LONG = 90;
-    let opened = $state<number[]>([]);
 
     const LINK = 'font-medium text-primary hover:underline';
     const CHIP =
@@ -157,41 +155,39 @@
                     {/if}
                     <div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4">
                         <div class="min-w-0 flex-1 basis-24 wrap-anywhere">
-                            {#if name}
-                                {const long = $derived(tiles && name.length > LONG)}
-                                <p
-                                    class={[
-                                        section === 'profile' && 'text-muted-foreground',
-                                        long && !opened.includes(entry.id) && 'line-clamp-3',
-                                    ]}
-                                >
-                                    {#if entry.person !== null}
-                                        <a href="/people/{entry.person}" class={LINK}>{name}</a>
-                                    {:else if entry.link}
-                                        <a
-                                            href={entry.link}
-                                            target="_blank"
-                                            rel="noopener noreferrer external"
-                                            class={LINK}
-                                        >
-                                            {name}
-                                        </a>
-                                    {:else}{name}{/if}
-                                </p>
-                                {#if long && !opened.includes(entry.id)}
-                                    <button
-                                        type="button"
-                                        class="min-h-11 md:min-h-9 {LINK}"
-                                        onclick={() => (opened = [...opened, entry.id])}
+                            {#snippet named()}
+                                {#if entry.person !== null}
+                                    <a href="/people/{entry.person}" class={LINK}>{name}</a>
+                                {:else if entry.link}
+                                    <a
+                                        href={entry.link}
+                                        target="_blank"
+                                        rel="noopener noreferrer external"
+                                        class={LINK}
                                     >
-                                        {t.archive.showAll}
-                                    </button>
-                                {/if}
+                                        {name}
+                                    </a>
+                                {:else}{name}{/if}
+                            {/snippet}
+                            {#if name && tiles}
+                                <!-- A long text would make the whole row of tiles as high as itself. -->
+                                <Clamp of={name}>{@render named()}</Clamp>
+                            {:else if name}
+                                <p class={[section === 'profile' && 'text-muted-foreground']}>
+                                    {@render named()}
+                                </p>
                             {/if}
                             {#if entry.hidden}
                                 <p class="text-muted-foreground italic">{t.archive.hidden}</p>
                             {:else if entry.text === null}
                                 <p class="text-muted-foreground italic">{t.people.textLeftOut}</p>
+                            {:else if entry.text && tiles}
+                                <Clamp
+                                    of={name || entry.text.slice(0, 60)}
+                                    class="whitespace-pre-line"
+                                >
+                                    {entry.text}
+                                </Clamp>
                             {:else if entry.text}
                                 <p class="whitespace-pre-line">{entry.text}</p>
                             {:else if section === 'gifts'}
