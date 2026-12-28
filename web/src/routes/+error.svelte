@@ -2,6 +2,7 @@
     import { page } from '$app/state';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
 </script>
 
 <svelte:head><title>{t.app}</title></svelte:head>
@@ -25,7 +26,7 @@
     </p>
     <!-- A full load: the chat list may be missing after an error. -->
     <a
-        href="/"
+        href={link('/')}
         data-sveltekit-reload
         class="mt-2 flex min-h-11 items-center font-medium text-primary hover:underline"
     >

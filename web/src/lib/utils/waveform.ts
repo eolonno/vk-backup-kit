@@ -1,5 +1,3 @@
-import { mediaUrl } from '#lib/api.ts';
-
 export interface Recording {
     /** An object URL. Whoever holds the recording must revoke it. */
     url: string;
@@ -14,12 +12,12 @@ const waiting: (() => void)[] = [];
 let running = 0;
 
 /** Loads a voice message completely; they are small. Gives the length and a real waveform. */
-export async function loadRecording(sha256: string, signal: AbortSignal): Promise<Recording> {
+export async function loadRecording(address: string, signal: AbortSignal): Promise<Recording> {
     if (running >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
     running++;
     try {
         signal.throwIfAborted();
-        const response = await fetch(mediaUrl(sha256), { signal });
+        const response = await fetch(address, { signal });
         if (!response.ok) throw new Error(response.statusText);
         const blob = await response.blob();
         const context = new OfflineAudioContext(1, 1, 8000);

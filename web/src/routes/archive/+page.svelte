@@ -3,6 +3,7 @@
     import Empty from '#lib/components/common/Empty.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { number, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { PageProps } from './$types';
 
     let { data }: PageProps = $props();
@@ -25,7 +26,9 @@
                     {#each overview.sections as section (section.id)}
                         <li>
                             <a
-                                href="/archive/{section.id}{section.entries ? '' : '?old=1'}"
+                                href={link(
+                                    `/archive/${section.id}${section.entries ? '' : '?old=1'}`,
+                                )}
                                 class={[
                                     'flex min-h-14 items-center gap-3 rounded-xl border bg-card px-4 text-sm hover:border-primary',
                                     !section.entries && 'text-muted-foreground',

@@ -20,7 +20,7 @@ export default ts.config(
             '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
             // User content must never become HTML.
             'svelte/no-at-html-tags': 'error',
-            // The app always lives at the root of its host, so plain paths are fine.
+            // `link()` in `links.ts` does that, which the rule does not see. `prefix.spec.ts` checks it.
             'svelte/no-navigation-without-resolve': 'off',
         },
     },

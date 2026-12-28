@@ -5,6 +5,7 @@
     import Note from '#lib/components/common/Note.svelte';
     import ThemeToggle from '#lib/components/shell/ThemeToggle.svelte';
     import { percent, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { SetupInfo } from '#lib/types/api.ts';
     import type { PageProps } from './$types';
 
@@ -19,7 +20,7 @@
         let left = false;
         async function poll() {
             try {
-                const response = await fetch('/api/v1/setup', {
+                const response = await fetch(link('/api/v1/setup'), {
                     signal: AbortSignal.timeout(10_000),
                 });
                 if (!response.ok) throw new Error(String(response.status));
@@ -29,7 +30,7 @@
                 if (info.catalog === 'ready') {
                     // A full load: the layout has no chats yet. It can take a while, and another
                     // round would start it again.
-                    location.replace('/');
+                    location.replace(link('/'));
                     return;
                 }
             } catch {
@@ -78,7 +79,7 @@
 <div class="min-h-0 flex-1 scrollbar-slim overflow-y-auto">
     <div class="mx-auto flex max-w-xl flex-col gap-8 px-5 py-8 md:py-16">
         <header class="flex items-center gap-2.5 font-semibold">
-            <img src="/icon.svg" alt="" class="size-7" />
+            <img src={link('/icon.svg')} alt="" class="size-7" />
             {t.app}
             <div class="-mr-3 ml-auto"><ThemeToggle /></div>
         </header>

@@ -98,6 +98,19 @@ never use your VK session. No job deletes files. A stopped job keeps what is don
 A reverse proxy must pass on the `Host` header unchanged. Otherwise the site takes your own requests for
 those of another website and refuses them.
 
+## Under a path
+
+The site can live under a path, such as `https://example.org/backup/`. Nothing has to be set for
+that, but the proxy must remove the path before it passes a request on. In nginx, both slashes at the
+end do this:
+
+```nginx
+location /backup/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_set_header Host $http_host;
+}
+```
+
 ## Good to know
 
 - People lists everyone who wrote in one of your chats or is in your friends, requests, subscriptions

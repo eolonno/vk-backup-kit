@@ -6,6 +6,7 @@
     import Avatar from '#lib/components/common/Avatar.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { number, shortDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { PersonNote } from '#lib/types/api.ts';
     import type { PageProps } from './$types';
 
@@ -67,7 +68,7 @@
     <div class="min-w-0">
         <h1 class="truncate leading-tight font-semibold">{person.name}</h1>
         <p class="truncate text-xs text-muted-foreground">
-            <a href="/people" class="hover:underline focus-visible:-outline-offset-2">
+            <a href={link('/people')} class="hover:underline focus-visible:-outline-offset-2">
                 {t.people.title}
             </a>
             / {person.id < 0 ? t.kinds.community : t.people.person}
@@ -87,7 +88,7 @@
                 {/if}
                 <div class="flex flex-wrap gap-x-6">
                     {#if person.messages}
-                        <a href="/search?sender={person.id}" class={LINK}>
+                        <a href={link(`/search?sender=${person.id}`)} class={LINK}>
                             <Search class="size-4" />{t.people.search}
                         </a>
                     {/if}
@@ -119,7 +120,7 @@
                             {#each person.chats as chat (chat.id)}
                                 <li>
                                     <a
-                                        href="/chats/{chat.id}"
+                                        href={link(`/chats/${chat.id}`)}
                                         class="-mx-2 flex min-h-12 items-center gap-3 rounded-lg px-2 hover:bg-accent/60"
                                     >
                                         <Avatar

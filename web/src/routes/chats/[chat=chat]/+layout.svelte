@@ -11,13 +11,14 @@
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { Button } from '#lib/components/ui/button/index.ts';
     import { t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { LayoutProps } from './$types';
 
     let { data, children }: LayoutProps & { children: Snippet } = $props();
 
     const chat = $derived(data.chat);
-    const base = $derived(`/chats/${chat.id}`);
-    const path = $derived(page.url.pathname);
+    const base = $derived(link(`/chats/${chat.id}`));
+    const route = $derived(page.route.id);
 
     let picking = $state(false);
     let day = $state('');
@@ -36,7 +37,7 @@
     <div class="min-w-0">
         <h1 class="truncate leading-tight font-semibold">
             {#if chat.kind === 'dm' || chat.kind === 'community'}
-                <a href="/people/{chat.id}" class="hover:underline">{chat.title}</a>
+                <a href={link(`/people/${chat.id}`)} class="hover:underline">{chat.title}</a>
             {:else}
                 {chat.title}
             {/if}
@@ -49,12 +50,16 @@
         <Tabs
             label={t.chat.tabs}
             items={[
-                { href: base, label: t.chat.messages, active: path === base },
-                { href: `${base}/media`, label: t.chat.media, active: path === `${base}/media` },
+                { href: base, label: t.chat.messages, active: route === '/chats/[chat=chat]' },
+                {
+                    href: `${base}/media`,
+                    label: t.chat.media,
+                    active: route === '/chats/[chat=chat]/media',
+                },
                 {
                     href: `${base}/stats`,
                     label: t.chat.stats,
-                    active: path.startsWith(`${base}/stats`),
+                    active: route === '/chats/[chat=chat]/stats/[[feature=slug]]',
                 },
             ]}
         />
@@ -94,7 +99,11 @@
                 </Popover.Portal>
             </Popover.Root>
         {/if}
-        <IconButton label={t.chat.searchHere} icon={Search} href="/search?chat={chat.id}" />
+        <IconButton
+            label={t.chat.searchHere}
+            icon={Search}
+            href={link(`/search?chat=${chat.id}`)}
+        />
     {/snippet}
 </PageHeader>
 {@render children()}

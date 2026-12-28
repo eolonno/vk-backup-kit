@@ -4,6 +4,7 @@
     import DocumentCard from '#lib/components/media/DocumentCard.svelte';
     import VoicePlayer from '#lib/components/media/VoicePlayer.svelte';
     import { fullDate, longDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { Attachment, MediaFile } from '#lib/types/api.ts';
     import type { MessageRowModel } from '#lib/utils/conversation.ts';
     import Album from './Album.svelte';
@@ -87,7 +88,7 @@
                 {#if named}
                     <p class="px-3 pt-1.5 text-[0.8125rem] font-semibold text-muted-foreground">
                         {#if message.senderId !== null && !own}
-                            <a href="/people/{message.senderId}" class="hover:underline">
+                            <a href={link(`/people/${message.senderId}`)} class="hover:underline">
                                 {author}
                             </a>
                         {:else}

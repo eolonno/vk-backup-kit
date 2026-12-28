@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks';
+import { link } from '#lib/links.ts';
 import { getApp } from '#lib/server/app.ts';
 import { AppError } from '#lib/server/errors.ts';
 import { problem } from '#lib/server/http/api.ts';
@@ -102,8 +103,8 @@ async function notReady(event: Parameters<Handle>[0]['event']): Promise<Response
     if (id.startsWith('/api/v1/backup')) return null;
     if ((await getApp()).setup.catalog() === 'ready') return null;
     if (id.startsWith('/api/')) return problem(503, 'the catalog cannot be read', event);
-    if (event.isDataRequest) redirect(307, '/setup'); // SvelteKit turns this into its own format
-    return new Response(null, { status: 307, headers: { Location: '/setup' } });
+    if (event.isDataRequest) redirect(307, link('/setup')); // SvelteKit turns this into its own format
+    return new Response(null, { status: 307, headers: { Location: link('/setup') } });
 }
 
 async function compress(request: Request, response: Response): Promise<Response> {

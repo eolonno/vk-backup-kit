@@ -1,6 +1,7 @@
 <script lang="ts">
     import Avatar from '#lib/components/common/Avatar.svelte';
     import { compact, shortDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { Chat } from '#lib/types/api.ts';
 
     interface Props {
@@ -21,7 +22,7 @@
 </script>
 
 <a
-    href="/chats/{chat.id}"
+    href={link(`/chats/${chat.id}`)}
     aria-current={active ? 'page' : undefined}
     class="mx-2 flex h-16 items-center gap-3 rounded-lg px-2 hover:bg-accent/60 focus-visible:-outline-offset-2 aria-[current=page]:bg-accent"
 >

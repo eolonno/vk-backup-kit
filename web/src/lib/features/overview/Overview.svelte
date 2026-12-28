@@ -7,6 +7,7 @@
     import Section from '#lib/components/charts/Section.svelte';
     import WeekGrid from '#lib/components/charts/WeekGrid.svelte';
     import { bytes, number, percent, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { OverviewData } from './server.ts';
 
     let { data }: { data: OverviewData } = $props();
@@ -65,7 +66,7 @@
             {#each top as chat (chat.id)}
                 <li>
                     <a
-                        href="/chats/{chat.id}/stats"
+                        href={link(`/chats/${chat.id}/stats`)}
                         class="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-accent/60"
                     >
                         <Avatar id={chat.id} name={chat.title} class="size-8 text-[0.6875rem]" />

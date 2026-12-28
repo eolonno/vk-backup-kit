@@ -3,6 +3,7 @@
     import Gallery from '#lib/components/media/Gallery.svelte';
     import MediaViewer from '#lib/components/media/MediaViewer.svelte';
     import { t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { Viewer } from '#lib/state/viewer.svelte.ts';
     import type { PageProps } from './$types';
 
@@ -23,7 +24,7 @@
     <Tabs
         label={t.media.filter}
         items={FILTERS.map(({ kinds, label }, i) => ({
-            href: `/chats/${data.chat.id}/media${i ? `?kind=${kinds}` : ''}`,
+            href: link(`/chats/${data.chat.id}/media${i ? `?kind=${kinds}` : ''}`),
             label,
             active: kinds === chosen,
         }))}

@@ -6,6 +6,10 @@ export const SETUP_URL = `http://127.0.0.1:${SETUP_PORT}`;
 export const SETUP_DATA = 'test-results/.setup';
 const BACKUP_PORT = 4177;
 export const BACKUP_URL = `http://127.0.0.1:${BACKUP_PORT}`;
+const PROXY_PORT = 4178;
+/** The first and the setup server once more, under paths that they do not know. */
+export const PREFIX_URL = `http://127.0.0.1:${PROXY_PORT}/my/backup`;
+export const PREFIX_SETUP_URL = `http://127.0.0.1:${PROXY_PORT}/new`;
 export const BACKUP_SOCKET = 'test-results/worker.sock';
 
 const server = (port: number, data: string, catalog: string, env = {}) => ({
@@ -49,5 +53,10 @@ export default defineConfig({
         server(BACKUP_PORT, 'test-results/.backup', 'catalog.sqlite', {
             VKBACKUP_WORKER_SOCKET: BACKUP_SOCKET,
         }),
+        {
+            command: `exec bun tests/fixture/proxy.ts ${PROXY_PORT} /my/backup=${PORT} /new=${SETUP_PORT}`,
+            url: `http://127.0.0.1:${PROXY_PORT}/healthz`,
+            reuseExistingServer: false,
+        },
     ],
 });

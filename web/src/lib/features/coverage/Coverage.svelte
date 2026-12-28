@@ -4,6 +4,7 @@
     import Section from '#lib/components/charts/Section.svelte';
     import Note from '#lib/components/common/Note.svelte';
     import { number, percent, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { CoverageData } from './server.ts';
 
     let { data }: { data: CoverageData } = $props();
@@ -19,7 +20,7 @@
     {/if}
     {#if data.missing}
         <a
-            href="/backup"
+            href={link('/backup')}
             class="mt-1 inline-flex min-h-11 items-center font-medium text-primary hover:underline"
         >
             {t.coverage.toBackup}
