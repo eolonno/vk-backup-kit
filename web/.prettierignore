@@ -3,3 +3,5 @@ build/
 test-results/
 playwright-report/
 bun.lock
+demo/data.local/
+demo/dist/

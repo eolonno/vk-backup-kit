@@ -5,7 +5,16 @@ import globals from 'globals';
 import ts from 'typescript-eslint';
 
 export default ts.config(
-    { ignores: ['.svelte-kit/', 'build/', 'test-results/', 'playwright-report/'] },
+    {
+        ignores: [
+            '.svelte-kit/',
+            'build/',
+            'test-results/',
+            'playwright-report/',
+            'demo/data.local/',
+            'demo/dist/',
+        ],
+    },
     js.configs.recommended,
     ts.configs.strict,
     svelte.configs.recommended,

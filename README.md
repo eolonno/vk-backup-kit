@@ -18,6 +18,9 @@ checks them, and stores them where you want: a local disk, or any of the service
 - **Readable.** A web viewer shows the chats with their media and searches all messages.
 - **Extensible.** Storage backends, downloaders and enrichers can be added as plugins.
 
+**[Try the web app](https://eolonno.github.io/vk-backup-kit/)** with two years of made-up messages. It runs
+in your browser.
+
 ## Use it responsibly
 
 This tool is for backing up **your own data** from **your own account**. Other people appear in your
