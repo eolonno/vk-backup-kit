@@ -1,6 +1,5 @@
 import { t } from './i18n/index.ts';
 import type {
-    ApiError,
     Attachment,
     MediaKind,
     MediaPage,
@@ -28,8 +27,9 @@ async function get<T>(path: string, params: Params, signal?: AbortSignal): Promi
         throw new Error(t.errors.network, { cause: error });
     }
     if (response.ok) return (await response.json()) as T;
-    const body = (await response.json().catch(() => null)) as ApiError | null;
-    throw new Error(body?.error ?? response.statusText);
+    // The answer itself is in English, for programs.
+    if (response.status === 404) throw new Error(t.errors.notFoundHint);
+    throw new Error(response.status === 503 ? t.errors.catalog : t.errors.server);
 }
 
 export type Cursor = { before?: string; after?: string; around?: string };

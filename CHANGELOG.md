@@ -29,6 +29,7 @@ All notable changes are listed here. The format follows
 - `compose.yaml` keeps all settings in `config/vkbackup.toml`, which the first start creates. Variables
   in `.env` still work and win. If you mounted a file over `/etc/vkbackup/vkbackup.toml`, copy it to
   `config/vkbackup.toml`; the containers stop with a message until the mount is removed.
+- The web app is also in Russian. It follows the language of the browser, and a button changes it.
 - `fetch` also gets the pictures of gifts, albums and the profile, and the archive pages show them.
 - `vkbackup config` shows every setting and where its value comes from, without passwords.
 - `open_range` for storage backends, with a default for existing plugins.

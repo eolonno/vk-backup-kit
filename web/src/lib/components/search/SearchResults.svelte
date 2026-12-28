@@ -4,7 +4,7 @@
     import { api, messageHref } from '#lib/api.ts';
     import Avatar from '#lib/components/common/Avatar.svelte';
     import Sentinel from '#lib/components/common/Sentinel.svelte';
-    import { number, shortDate, t } from '#lib/i18n/index.ts';
+    import { chatName, number, shortDate, t } from '#lib/i18n/index.ts';
     import type { SearchPage } from '#lib/types/api.ts';
 
     interface Props {
@@ -50,7 +50,7 @@
                     onclick={() => onchat(chat.id)}
                     class="flex min-h-9 max-w-56 items-baseline gap-1.5 rounded-md px-2 py-1.5 hover:bg-accent"
                 >
-                    <span class="truncate">{chat.title}</span>
+                    <span class="truncate">{chatName(chat)}</span>
                     <span class="figures text-xs text-muted-foreground">{number(chat.count)}</span>
                 </button>
             {/each}
@@ -64,10 +64,10 @@
                     data-testid="search-hit"
                     class="flex gap-3 rounded-lg px-2 py-2.5 hover:bg-accent/60 focus-visible:-outline-offset-2"
                 >
-                    <Avatar id={chat.id} name={chat.title} class="mt-0.5 size-9 text-xs" />
+                    <Avatar id={chat.id} name={chatName(chat)} class="mt-0.5 size-9 text-xs" />
                     <span class="min-w-0 flex-1">
                         <span class="flex items-baseline gap-2 text-sm">
-                            <span class="truncate font-medium">{chat.title}</span>
+                            <span class="truncate font-medium">{chatName(chat)}</span>
                             {#if message.own || chat.kind !== 'dm'}
                                 <span class="truncate text-muted-foreground">
                                     {message.own ? t.you : message.sender}

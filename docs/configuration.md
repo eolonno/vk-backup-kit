@@ -223,7 +223,7 @@ Used by `vkbackup serve`, see [the viewer](viewer.md). The [web app](web.md#sett
 | --- | --- | --- |
 | `host` | `"127.0.0.1"` | Address to listen on; `0.0.0.0` makes the viewer reachable from your network |
 | `port` | `8080` | Port; `0` picks a free one |
-| `cache_dir` | `<state>/viewer-cache` | Folder for thumbnails; can be deleted at any time |
+| `cache_dir` | `<state>/viewer-cache` | Folder for thumbnails; can be deleted at any time. Default of the web app: a temporary folder |
 | `thumb_cache_mb` | `500` | Size limit of that folder; the least recently used thumbnails go first |
 | `page_size` | `50` | Messages per request, at most 200 |
 | `prefer_enriched` | `true` | Show the enriched copy of a file if there is one |

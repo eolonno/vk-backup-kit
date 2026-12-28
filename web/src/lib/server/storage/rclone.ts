@@ -24,8 +24,8 @@ export interface RcloneOptions {
     idleMs?: number;
 }
 
-/** An argument without the name of its option. */
-const valueOf = (argument: string) => argument.replace(/^--?[\w-]+=?/, '');
+/** An argument without the name of its option. A value can start with one dash. */
+const valueOf = (argument: string) => argument.replace(/^--[\w-]+=?/, '');
 
 type Reader = Subprocess<'ignore', 'pipe', 'pipe'>;
 
@@ -87,8 +87,11 @@ export class RcloneStorage implements Storage {
         const lines = (await new Response(process.stderr).text()).trim().split('\n');
         // Options within the name of the remote can be secrets.
         const line = (lines.at(-1) ?? '').replaceAll(this.#remote, `${this.label}:`);
-        const hidden = this.#private.reduce((text, part) => text.replaceAll(part, '***'), line);
-        const reason = redact(hidden).slice(-300) || 'no error output';
+        // First by the names of options, which the second step can hide.
+        const reason =
+            this.#private
+                .reduce((text, part) => text.replaceAll(part, '***'), redact(line))
+                .slice(-300) || 'no error output';
         return new StorageError(`rclone ${action} failed (exit ${process.exitCode}): ${reason}`);
     }
 

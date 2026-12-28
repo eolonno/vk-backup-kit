@@ -45,6 +45,8 @@
             ? attachment.type
             : t.categories[attachment.category],
     );
+    /** Inside of a line. `VK` at the beginning stays as it is. */
+    const inLine = (text: string) => text.replace(/^\p{Lu}(?=\p{Ll})/u, (c) => c.toLowerCase());
     const onVk = $derived(/^https?:\/\/([\w-]+\.)*vk\.(com|ru)\//.test(attachment.link ?? ''));
 </script>
 
@@ -55,7 +57,7 @@
     >
         <Icon class="size-3.5 shrink-0 opacity-75" />
         <span>
-            {label}{reason === 'not_in_export' ? '' : `: ${t.reasons[reason].toLowerCase()}`}
+            {label}{reason === 'not_in_export' ? '' : `: ${inLine(t.reasons[reason])}`}
         </span>
     </Popover.Trigger>
     <Popover.Portal>

@@ -6,6 +6,12 @@
     import type { PageProps } from './$types';
 
     let { data }: PageProps = $props();
+
+    /** Translates the result, and leaves the reason as vkbackup wrote it. */
+    function result(status: string): string {
+        const [, state = '', reason = ''] = /^([^:]*)(.*)$/s.exec(status) ?? [];
+        return Object.hasOwn(t.about.states, state) ? t.about.states[state] + reason : status;
+    }
 </script>
 
 <svelte:head><title>{t.about.title}</title></svelte:head>
@@ -40,7 +46,10 @@
             <Section title={t.about.viewer}>
                 {@render facts([
                     [t.about.version, data.info.version],
-                    [t.about.backend, data.storage],
+                    [
+                        t.about.backend,
+                        data.storage === 'local folder' ? t.about.localFolder : data.storage,
+                    ],
                     [
                         t.about.cache,
                         t.about.cacheUse(
@@ -72,7 +81,7 @@
                                             {run.time}
                                         </span>
                                     </td>
-                                    <td class="py-2">{run.status}</td>
+                                    <td class="py-2">{result(run.status)}</td>
                                 </tr>
                             {/each}
                         </tbody>
