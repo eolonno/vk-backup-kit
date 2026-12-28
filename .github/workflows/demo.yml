@@ -28,6 +28,7 @@ jobs:
       main: ${{ steps.merge.outputs.main }}
       demo: ${{ steps.merge.outputs.demo }}
       tree: ${{ steps.merge.outputs.tree }}
+      site: ${{ steps.site.outputs.name }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,8 +73,12 @@ jobs:
         with:
           name: demo-report
           path: web/demo/playwright-report
+      # A name of its own for every attempt, because a deployment refuses two of the same name.
+      - id: site
+        run: echo "name=github-pages-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ steps.site.outputs.name }}
           path: web/demo/dist
 
   # A job of its own, so that the code of the build and its packages never has the right to write.
@@ -83,12 +88,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      commit: ${{ steps.push.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: demo
           fetch-depth: 0
       - name: Push the merge that was tested
+        id: push
         env:
           MAIN: ${{ needs.build.outputs.main }}
           DEMO: ${{ needs.build.outputs.demo }}
@@ -103,9 +111,10 @@ jobs:
           git merge -m "Merge main into demo" "$MAIN"
           test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
           git push origin HEAD:demo
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   deploy:
-    needs: push
+    needs: [build, push]
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -114,5 +123,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      - name: Check that this is still the newest demo
+        env:
+          COMMIT: ${{ needs.push.outputs.commit }}
+          REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          newest=$(git ls-remote "$REPOSITORY" refs/heads/demo | cut -f1)
+          if [ "$newest" != "$COMMIT" ]; then
+            echo "demo has changed meanwhile; its own run publishes it" >&2
+            exit 1
+          fi
       - id: deploy
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.site }}
