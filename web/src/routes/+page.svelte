@@ -6,6 +6,7 @@
     import ChatRow from '#lib/components/shell/ChatRow.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { longDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { shell } from '#lib/state/shell.svelte.ts';
     import type { PageProps } from './$types';
 
@@ -29,7 +30,7 @@
     <div class="page-body py-6 md:py-8">
         <div class="flex flex-col gap-10">
             <div>
-                <form action="/search" role="search" class="relative max-w-2xl">
+                <form action={link('/search')} role="search" class="relative max-w-2xl">
                     <Search
                         class="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted-foreground"
                     />

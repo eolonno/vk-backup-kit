@@ -37,6 +37,8 @@ const PAGES = [
     '/chats/2002/media?kind=other',
     '/chats/2002/stats',
     '/chats/2000000001',
+    '/nothing-here',
+    '/people/nothing/here',
 ];
 
 for (const javaScriptEnabled of [false, true])
@@ -45,13 +47,17 @@ for (const javaScriptEnabled of [false, true])
         for (const path of PAGES)
             test(`every address on ${path} stays under the path`, async ({ page }) => {
                 await page.goto(ROOT + path, { waitUntil: 'load' });
-                const links = page.locator('a[href], img[src], video[src], link[href]');
+                const links = page.locator(
+                    'a[href], img[src], video[src], link[href], form[action]',
+                );
                 await expect(links.first()).toBeAttached();
                 const all = await links.evaluateAll((found) =>
                     found.map((item) =>
                         item instanceof SVGAElement
                             ? new URL(item.href.baseVal, item.baseURI).href
-                            : (item as HTMLAnchorElement).href || (item as HTMLImageElement).src,
+                            : item instanceof HTMLFormElement
+                              ? item.action
+                              : (item as HTMLAnchorElement).href || (item as HTMLImageElement).src,
                     ),
                 );
                 const own = all.filter((url) => new URL(url).origin === new URL(ROOT).origin);
@@ -93,4 +99,58 @@ test('search, lists and the menu', async ({ page }) => {
     await expect(
         page.getByRole('navigation', { name: 'Main' }).locator('[aria-current=page]'),
     ).toHaveText('People');
+});
+
+test('the search on the start page, and its shortcut', async ({ page }) => {
+    await page.goto(`${ROOT}/`);
+    await page.getByRole('searchbox', { name: 'Search all messages' }).fill('noon');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(`${ROOT}/search?q=noon`);
+    await expect(page.getByTestId('search-hit').first()).toBeVisible();
+    await page.goto(`${ROOT}/chats/2002`);
+    await expect(page.getByTestId('conversation')).toHaveAttribute('aria-busy', 'false');
+    await page.keyboard.press('/');
+    await expect(page).toHaveURL(`${ROOT}/search?chat=2002`);
+});
+
+test('from an old day to the newest messages, and a voice message', async ({ page }) => {
+    await page.goto(`${ROOT}/chats/2002?date=2020-01-01`);
+    await expect(page.getByTestId('conversation')).toHaveAttribute('aria-busy', 'false');
+    await page.getByRole('button', { name: 'Latest messages' }).click();
+    await expect(page).toHaveURL(`${ROOT}/chats/2002`);
+    await expect(page.getByText('Спасибо!').last()).toBeInViewport();
+    const voice = page.getByTestId('voice');
+    await voice.scrollIntoViewIfNeeded();
+    await expect(voice.getByText('0:03')).toBeVisible();
+});
+
+test('leads back from a page that does not exist', async ({ page }) => {
+    await page.goto(`${ROOT}/people/nothing/here`);
+    await page.getByRole('link', { name: 'Go to the start page' }).click();
+    await expect(page).toHaveURL(`${ROOT}/`);
+});
+
+/** Two slashes at the beginning of a link mean another host. */
+base('a prepared address cannot turn links to another host', async ({ page }) => {
+    const { origin, pathname } = new URL(ROOT);
+    for (const start of [`//evil.example/..%2f..${pathname}`, `/${pathname}`]) {
+        // The proxy resolves such addresses, as nginx does.
+        await page.route('**/*', async (route) => {
+            const url = route.request().url();
+            const inner = url.slice(url.lastIndexOf(pathname));
+            if (url.startsWith(`${origin}//`))
+                await route.fulfill({ response: await route.fetch({ url: origin + inner }) });
+            else await route.continue();
+        });
+        await page.goto(`${origin}${start}/people`);
+        const menu = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
+        await expect(page.getByTestId('chat-list').getByRole('link').first()).toBeVisible();
+        // Only the browser knows the whole path, so wait until it has taken over.
+        await expect(menu.first()).toHaveAttribute('href', /^\//);
+        const hosts = await page
+            .locator('a[href^="/"]')
+            .evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).host));
+        expect([...new Set(hosts)]).toEqual([new URL(ROOT).host]);
+        await page.unroute('**/*');
+    }
 });

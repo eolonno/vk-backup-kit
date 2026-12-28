@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { BACKUP_SOCKET, BACKUP_URL } from '../../playwright.config.ts';
+import { BACKUP_SOCKET, BACKUP_URL, PREFIX_BACKUP_URL } from '../../playwright.config.ts';
 
 /** A made-up worker, so that the tests decide what happens and nothing is downloaded. */
 test.use({ baseURL: BACKUP_URL });
@@ -485,6 +485,16 @@ test('uploads an archive', async ({ page }) => {
     expect(uploads).toEqual([{ bytes: 3_000_000, complete: true }]);
     expect(posts).toEqual([]);
     await expect(page.getByRole('progressbar', { name: 'Uploading' })).toHaveCount(0);
+});
+
+test('jobs and uploads work under a path of its own', async ({ page }) => {
+    await page.goto(`${PREFIX_BACKUP_URL}/backup`);
+    await expect(heading(page, 'Nothing is running')).toBeVisible();
+    await page.getByRole('button', { name: 'Check stored files' }).click();
+    await expect.poll(() => posts.map(({ path }) => path)).toEqual(['/jobs']);
+    await page.getByLabel('Archive to upload').setInputFiles(archive(1000));
+    await expect(page.getByText('The archive was uploaded.')).toBeVisible();
+    expect(uploads).toEqual([{ bytes: 1000, complete: true }]);
 });
 
 test('an upload is possible while a job runs', async ({ page }) => {
