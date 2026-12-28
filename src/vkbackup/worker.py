@@ -14,6 +14,7 @@ itself, unless the user sets a schedule, see `schedule.py`.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -26,12 +27,12 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, closing, nullcontext, suppress
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from vkbackup import __version__
+from vkbackup import __version__, settings_file
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config, load_config
 from vkbackup.errors import BadExportError, ConfigError, RefusedError, VkBackupError
@@ -42,7 +43,16 @@ from vkbackup.logs import log_event
 from vkbackup.progress import progress_path
 from vkbackup.publish import IMPORT_RUNNING, is_uploaded
 from vkbackup.report import estimate
-from vkbackup.schedule import ACTIONS, Rule, last_due, next_due, parse_schedule
+from vkbackup.schedule import (
+    ACTIONS,
+    Rule,
+    ScheduleConfig,
+    as_tables,
+    last_due,
+    next_due,
+    parse_schedule,
+    rules_version,
+)
 from vkbackup.storage import RcloneBackend, create_backends
 from vkbackup.upload import Body, Uploads
 from vkbackup.util import StopFlag, now_iso, write_json_atomic
@@ -104,6 +114,10 @@ def _read_fingerprint(note: str | None) -> Fingerprint | None:
         return None
 
 
+#: The settings file cannot be replaced at all, unlike with a full disk. EBUSY: it is a mount.
+_READ_ONLY = (errno.EROFS, errno.EACCES, errno.EPERM, errno.EBUSY)
+
+
 def _in_future(archive: Fingerprint) -> bool:
     return archive[2] > time.time_ns() + _FUTURE_NS
 
@@ -149,6 +163,7 @@ class Worker:
         self._job_begun = False
         self._planning = threading.Lock()
         self._schedule_changed = False
+        self._moved = False  # whether older rules were looked at
         self._uploads = Uploads()
         self._stop_job = threading.Event()  # only while a job runs, so it stops nothing else
         self._imports = 0
@@ -165,15 +180,16 @@ class Worker:
 
     def _reload(self) -> None:
         """The commands read the settings each time, so the worker must not use older ones."""
-        cfg = load_config(self.config_path)
-        if cfg == self.cfg:
-            return
-        if cfg.state.dir != self.cfg.state.dir:
-            raise ConfigError("state.dir: changed; restart the worker to use it")
-        if cfg.worker.socket != self.cfg.worker.socket:
-            raise ConfigError("worker.socket: changed; restart the worker to use it")
-        self._use(cfg)
-        self._checked = False
+        with self._memory_lock:  # `set_schedule` changes the file from another thread
+            cfg = load_config(self.config_path)
+            if cfg == self.cfg:
+                return
+            if cfg.state.dir != self.cfg.state.dir:
+                raise ConfigError("state.dir: changed; restart the worker to use it")
+            if cfg.worker.socket != self.cfg.worker.socket:
+                raise ConfigError("worker.socket: changed; restart the worker to use it")
+            self._use(cfg)
+        self._moved = self._checked = False
         self._pauses.clear()
         log.info("the settings have changed")
 
@@ -217,6 +233,8 @@ class Worker:
         """One look at everything. Returns when there is nothing left to do."""
         self._schedule_changed = False
         self._reload()
+        self._move_rules()
+        self._note_rules()
         if is_locked(self.cfg.state.dir):  # somebody runs a command by hand
             self._checked = False  # it may change or publish the catalog
             self._write_status("busy")
@@ -331,11 +349,65 @@ class Worker:
 
     # -- jobs at planned times ----------------------------------------------------------
 
+    # The rules are in the settings file. Older versions had them in the state folder, where they
+    # stay if the file is read-only, as in an image. `schedule` in the memory has the rules that the
+    # saved times belong to, and `schedule_in_file` says that the file counts, even if it has none.
+
     def _rules(self) -> dict[str, Rule]:
+        rules = self.cfg.schedule.rules()
+        return rules if rules or self._memory.get("schedule_in_file") else self._known_rules()
+
+    def _known_rules(self) -> dict[str, Rule]:
         try:
             return parse_schedule(self._memory.get("schedule", {}))
         except ValueError:
             return {}  # better no job than one at a wrong time
+
+    def _move_rules(self) -> None:
+        """Bring rules of an older version into the settings file, once."""
+        if self._moved or self._memory.get("schedule_in_file"):
+            return
+        self._moved = True
+        with self._memory_lock:
+            try:
+                if not self.cfg.schedule.rules():
+                    if not (known := self._known_rules()):
+                        return
+                    self._write_rules(known)
+                    self.cfg = replace(self.cfg, schedule=ScheduleConfig(**known))
+                self._save_schedule(schedule_in_file=True)
+            except (OSError, ConfigError, RefusedError) as exc:
+                log.info("the schedule stays in the state folder: %s", type(exc).__name__)
+
+    def _write_rules(self, rules: dict[str, Rule]) -> Callable[[], object]:
+        """Returns what brings the file back as it was."""
+        path = self.config_path
+        text, version = settings_file.read(path)
+        new = settings_file.with_schedule(text, as_tables(rules))
+        after = settings_file.save(path, new, version)
+        return lambda: settings_file.save(path, text, after, keep=False)
+
+    def _note_rules(self) -> None:
+        """A rule that was edited by hand must not run for a time before that."""
+        with self._memory_lock:
+            rules, known = self._rules(), self._known_rules()
+            # Without this, a copy of rules in the file would later pass for those of an older
+            # version, and come back after the user has deleted them.
+            in_file = bool(self.cfg.schedule.rules() or self._memory.get("schedule_in_file"))
+            if rules == known and in_file == bool(self._memory.get("schedule_in_file")):
+                return
+            now, times = int(self.wall()), self._saved_times("planned")
+            kept = [action for action, rule in rules.items() if known.get(action) == rule]
+            lowered = self._saved_times("lowered")
+            try:
+                self._save_schedule(
+                    schedule={action: asdict(rule) for action, rule in rules.items()},
+                    planned={a: times.get(a, now) if a in kept else now for a in rules},
+                    lowered={a: at for a, at in lowered.items() if a in kept},
+                    schedule_in_file=in_file,
+                )
+            except OSError as exc:  # nothing is started before it works
+                log.warning("cannot save the schedule: %s", type(exc).__name__)
 
     def _saved_times(self, key: str) -> dict[str, int]:
         """`planned`: until when the planned times of each job are done with.
@@ -363,13 +435,34 @@ class Worker:
                 for action, at in due.items()
             },
             "timezone": cfg.viewer.timezone or cfg.export.timezone,
+            "version": rules_version(rules),
         }
 
     def set_schedule(self, data: object) -> None:
-        """Replace all rules. ValueError if they are wrong."""
+        """Replace all rules. ValueError if they are wrong.
+
+        With `{"schedule": rules, "version": ...}` only if the present ones have this version.
+        """
+        version = None
+        if isinstance(data, dict) and "version" in data:
+            if data.keys() != {"schedule", "version"} or not isinstance(data["version"], str):
+                raise ValueError("unknown fields")
+            data, version = data["schedule"], data["version"]
         rules = parse_schedule(data)
         with self._memory_lock:
+            try:  # it may have been edited since the last look
+                fresh = load_config(self.config_path).schedule
+            except ConfigError:
+                raise RefusedError("bad_settings") from None
+            self.cfg = replace(self.cfg, schedule=fresh)
             before, used = self._rules(), self._saved_times("planned")
+            if version not in (None, rules_version(before)):
+                raise RefusedError("changed")
+            if fresh.rules() and not self._memory.get("schedule_in_file"):
+                try:  # before the file changes, or older rules could come back after a crash
+                    self._save_schedule(schedule_in_file=True)
+                except OSError:
+                    raise RefusedError("not_saved") from None
             now = int(self.wall())  # a new rule must not run for a time before it was set
             kept = {
                 action: used.get(action, now) if rule == before.get(action) else now
@@ -381,10 +474,28 @@ class Worker:
                 if action in rules and rules[action] == before.get(action)
             }
             saved = {action: asdict(rule) for action, rule in rules.items()}
+            # The file first: after a crash in between, it counts, and `_note_rules` does the rest.
+            undo: Callable[[], object] | None = None
             try:
-                self._save_schedule(schedule=saved, planned=kept, lowered=lowered)
+                undo = self._write_rules(rules)
+            except ConfigError:
+                raise RefusedError("bad_settings") from None
+            except OSError as exc:
+                if exc.errno not in _READ_ONLY:
+                    raise RefusedError("not_saved") from None
+                if fresh.rules():
+                    raise RefusedError("read_only") from None
+            try:
+                self._save_schedule(
+                    schedule=saved, planned=kept, lowered=lowered, schedule_in_file=undo is not None
+                )
             except OSError:
+                if undo:
+                    with suppress(OSError, ConfigError, RefusedError):
+                        undo()
                 raise RefusedError("not_saved") from None
+            if undo:
+                self.cfg = replace(self.cfg, schedule=ScheduleConfig(**rules))
         self._schedule_changed = True
         log_event(log, "schedule_changed", f"schedule changed: {', '.join(rules) or 'empty'}")
 
@@ -410,6 +521,8 @@ class Worker:
         """The time is used up before the job begins, or a crash would repeat it for ever."""
         rules, now = self._rules(), self.wall()
         used, before = self._saved_times("planned"), self._saved_times("lowered")
+        if rules != self._known_rules():
+            return None
         times, lowered = {}, {}
         for action in rules:
             at = used.get(action)

@@ -173,12 +173,13 @@
             return;
         }
         const sent = rules;
+        const version = saved?.version;
         let accepted = false;
         try {
             const response = await ask('/schedule', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(sent),
+                body: JSON.stringify(version ? { schedule: sent, version } : sent),
             });
             accepted = response.ok;
             if (accepted) toast.success(t.backup.scheduleSaved);

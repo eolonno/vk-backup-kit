@@ -4,6 +4,8 @@
 /import/
 /config/
 /vkbackup.toml
+/vkbackup.toml.previous
+/.vkbackup.toml.*.part
 *.sqlite
 *.sqlite-*
 cookies*

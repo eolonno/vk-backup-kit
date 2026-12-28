@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from vkbackup.errors import ConfigError
 from vkbackup.layout import ENRICHED_VARS, ORIGINAL_VARS, Template
 from vkbackup.models import CATEGORIES, CHAT_KINDS, MEDIA_KINDS
+from vkbackup.schedule import ScheduleConfig, as_tables, parse_schedule
 
 DEFAULT_CONFIG_NAME = "vkbackup.toml"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -161,6 +162,7 @@ class Config:
     viewer: ViewerConfig = field(default_factory=ViewerConfig)
     publish: PublishConfig = field(default_factory=PublishConfig)
     worker: WorkerConfig = field(default_factory=WorkerConfig)
+    schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     base_dir: Path = field(default_factory=Path.cwd)
 
@@ -368,6 +370,12 @@ def _validate(cfg: Config) -> None:
     _check(cfg.worker.settle_s >= 0, "worker.settle_s", "must not be negative")
     _check(cfg.worker.max_upload_mb >= 1, "worker.max_upload_mb", "must be at least 1")
 
+    for action, rule in as_tables(cfg.schedule.rules()).items():
+        try:
+            parse_schedule({action: rule})
+        except ValueError as exc:
+            raise ConfigError(f"schedule.{action}: {exc}") from exc
+
     viewer = cfg.viewer
     _check(0 <= viewer.port <= 65535, "viewer.port", "must be between 0 and 65535")
     _check(viewer.thumb_cache_mb >= 1, "viewer.thumb_cache_mb", "must be at least 1")
@@ -551,7 +559,7 @@ _CONTAINER_LINES = {
     "logging.console": 'console = "plain"',
     "storage.options.config": '# config = "rclone.conf"',
     "fetch.session.cookies_file": '# cookies_file = "/import/cookies.txt"',
-    # The folder of the settings file is read-only there.
+    # Not next to the settings file, where most containers cannot write.
     "logging.json_file": '# json_file = "/data/logs/events.jsonl"',
     "logging.metrics_file": '# metrics_file = "/data/metrics.json"',
 }
