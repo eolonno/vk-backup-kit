@@ -134,6 +134,14 @@ enabled = false
 # Largest archive that the web app can upload.
 # max_upload_mb = 10000
 
+# Jobs that `vkbackup worker` starts by itself, if worker.socket is set. The site changes these too.
+# Possible: "day", "week" with a day from 1 (Monday) to 7, or "month" with a day from 1 to 28.
+# "retry" downloads what is missing from VK, "verify" checks the stored files.
+# [schedule.retry]
+# every = "week"
+# on = 1
+# time = "03:00"
+
 [logging]
 # level = "INFO"
 # "human" (uses rich if installed), "plain" or "json".

@@ -82,7 +82,8 @@ services:
       - "${STATE_DIR:-worker-state}:/data"
       - published:/published
       - control:/control
-      - "${CONFIG_DIR:-./config}:/config:ro"
+      # Writable, because the worker saves what you change on the site.
+      - "${CONFIG_DIR:-./config}:/config"
       - "${BACKUP_DIR:-./backup}:/backup"
     depends_on:
       settings:

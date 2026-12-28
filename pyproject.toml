@@ -25,7 +25,7 @@ classifiers = [
   "Topic :: System :: Archiving :: Backup",
   "Typing :: Typed",
 ]
-dependencies = ["requests>=2.32", "lxml>=5.3", "pillow>=11.0"]
+dependencies = ["requests>=2.32", "lxml>=5.3", "pillow>=11.0", "tomlkit>=0.13"]
 
 [project.optional-dependencies]
 video = ["yt-dlp>=2025.1.15"]

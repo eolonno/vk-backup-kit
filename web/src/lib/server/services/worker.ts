@@ -70,6 +70,9 @@ const refusedSchema = z.object({
         'no_job',
         'plan_failed',
         'not_saved',
+        'changed',
+        'read_only',
+        'bad_settings',
     ]),
 });
 
@@ -99,6 +102,7 @@ const ruleSchema = z.discriminatedUnion('every', [
     z.strictObject({ every: z.literal('month'), on: z.int().min(1).max(28), time }),
 ]);
 const rulesSchema = z.partialRecord(z.enum(PLANNED_ACTIONS), ruleSchema);
+const versionedSchema = z.strictObject({ schedule: z.unknown(), version: z.string().max(100) });
 const scheduleSchema = z.object({
     schedule: z.partialRecord(
         z.enum(PLANNED_ACTIONS),
@@ -106,6 +110,7 @@ const scheduleSchema = z.object({
     ),
     next: z.partialRecord(z.enum(PLANNED_ACTIONS), z.string()),
     timezone: z.string(),
+    version: z.string().optional(),
 });
 
 const MAX_ANSWER = 1e6;
@@ -188,13 +193,19 @@ export class WorkerClient {
         return this.#ask('/schedule', scheduleSchema, { signal, missing: null });
     }
 
-    /** Replaces all rules; `{}` turns the schedule off. */
-    async setSchedule(rules: unknown): Promise<void> {
+    /**
+     * Replaces all rules; `{}` turns the schedule off. With `{ schedule, version }` only if nobody
+     * has changed them since that version.
+     */
+    async setSchedule(change: unknown): Promise<void> {
+        const versioned = versionedSchema.safeParse(change);
+        const rules = versioned.success ? versioned.data.schedule : change;
         const { success, data } = rulesSchema.safeParse(rules);
         // `__proto__` would be left out, and "nothing" turns everything off.
         if (!success || Object.keys(data).length !== Object.keys(rules as object).length)
             throw new BadRequest('unknown schedule');
-        await this.#ask('/schedule', okSchema, { body: data });
+        const body = versioned.success ? { schedule: data, version: versioned.data.version } : data;
+        await this.#ask('/schedule', okSchema, { body });
     }
 
     /** Passes an archive on without holding it in memory. The worker ends it if it stands still. */

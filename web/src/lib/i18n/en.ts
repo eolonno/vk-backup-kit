@@ -570,6 +570,12 @@ export const en = {
                 'This archive is larger than allowed. Put it into the import folder instead.',
             no_job: 'There is no job to stop. It may have just ended.',
             not_saved: 'The schedule could not be saved. Check whether the disk is full.',
+            changed:
+                'The schedule was changed elsewhere. Check it, and save again if it is still right.',
+            read_only:
+                'The worker cannot write to the settings file. Change the schedule there, or check who owns the file.',
+            bad_settings:
+                'The settings file has a mistake, so nothing was saved. The log of the worker names it.',
         } as Record<string, string>,
         refusedOther: 'The site refused this. Reload the page and try again.',
         unsure: 'No clear answer. Check above whether the job is running before you try again.',

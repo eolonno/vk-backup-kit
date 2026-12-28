@@ -160,6 +160,36 @@ describe('the worker', () => {
         expect(seen).toEqual([]);
     });
 
+    test('passes on the version of the schedule that the page has seen', async () => {
+        answer = () => Response.json({ schedule: {}, next: {}, timezone: 'UTC', version: 'v1' });
+        expect(await worker.schedule()).toMatchObject({ version: 'v1' });
+        seen = [];
+        answer = () => Response.json({ ok: true }, { status: 202 });
+        const body = { schedule: { verify: { every: 'day', time: '03:00' } }, version: 'v1' };
+        await worker.setSchedule(body);
+        await worker.setSchedule({ schedule: {}, version: 'v1' });
+        expect(seen.map((s) => JSON.parse(s.body))).toEqual([
+            body,
+            { schedule: {}, version: 'v1' },
+        ]);
+        seen = [];
+        for (const bad of [
+            { schedule: {} },
+            { version: 'v1' },
+            { schedule: {}, version: 1 },
+            { schedule: { fetch: {} }, version: 'v1' },
+            { schedule: {}, version: 'v1', more: 1 },
+            JSON.parse('{"schedule": {"__proto__": {}}, "version": "v1"}'),
+        ])
+            await expect(worker.setSchedule(bad)).rejects.toMatchObject({ status: 400 });
+        expect(seen).toEqual([]);
+    });
+
+    test.each(['changed', 'read_only', 'bad_settings'])('says why: %s', async (error) => {
+        answer = () => Response.json({ error }, { status: 409 });
+        await expect(worker.setSchedule({})).rejects.toMatchObject({ status: 409, message: error });
+    });
+
     test('says that a schedule was not saved', async () => {
         answer = () => Response.json({ error: 'not_saved' }, { status: 409 });
         await expect(worker.setSchedule({})).rejects.toMatchObject({

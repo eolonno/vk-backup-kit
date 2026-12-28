@@ -93,6 +93,13 @@ def test_rejects_what_the_program_rejects(tables, message):
         {"enriched": {"enabled": True, "backend": "local", "options": {"path": "/mnt/x"}}},
         {"enriched": {"enabled": True, "backend": "local", "prefix": "", "options": {"path": "x"}}},
         {"enriched": {"template": "{chat_kind}/{chat_title}/{date}_{msg_id}-{ord}.{ext}"}},
+        {"schedule": {"retry": {"every": "day", "time": "03:00"}}},
+        {
+            "schedule": {
+                "retry": {"every": "week", "on": 7, "time": "23:59"},
+                "verify": {"every": "month", "on": 28, "time": "00:00"},
+            }
+        },
         {"viewer": {"port": 0, "allowed_hosts": ["vk.example.org"]}},
     ],
 )

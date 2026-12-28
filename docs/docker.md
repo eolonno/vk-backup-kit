@@ -63,7 +63,9 @@ docker compose restart
 docker compose exec worker vkbackup config --changed
 ```
 
-The second command shows what is in use, and where each value comes from. The most useful settings:
+The worker saves the schedule from the site in this file too, and keeps the version before as
+`vkbackup.toml.previous`. The second command shows what is in use, and where each value comes from. The
+most useful settings:
 
 | Setting | For |
 | --- | --- |
