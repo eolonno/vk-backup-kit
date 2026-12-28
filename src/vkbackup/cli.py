@@ -252,7 +252,15 @@ def cmd_init(args: argparse.Namespace) -> int:
     if path.exists() and not args.force:
         raise ConfigError(f"{path} already exists; use --force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(config_template(), "utf-8")
+    target = path.resolve()  # a link stays a link
+    part = target.with_name(f".{target.name}.part")
+    try:
+        part.unlink(missing_ok=True)
+        part.touch(mode=0o600)  # it can hold a password
+        part.write_text(config_template(args.container), "utf-8")
+        part.replace(target)  # half a file would be valid, but lack settings
+    finally:
+        part.unlink(missing_ok=True)
     print(f"wrote {path}; edit it, then run `vkbackup doctor`")
     return 0
 
@@ -578,6 +586,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = add("init", cmd_init, "write a commented example config")
     init.add_argument("--force", action="store_true", help="replace an existing file")
+    init.add_argument("--container", action="store_true", help="for the containers of compose.yaml")
     config = add("config", cmd_config, "show every setting and where its value comes from")
     config.add_argument("--changed", action="store_true", help="leave out the defaults")
     config.add_argument("--format", choices=("text", "json"), default="text")

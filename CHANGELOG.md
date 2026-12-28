@@ -26,6 +26,11 @@ All notable changes are listed here. The format follows
   a grid. The coverage page links to the download.
 - The web app reads `vkbackup.toml` as well and has the same names for its variables as the command
   line. The older names still work.
+- `compose.yaml` keeps all settings in `config/vkbackup.toml`, which the first start creates. Variables
+  in `.env` still work and win. If you mounted a file over `/etc/vkbackup/vkbackup.toml`, copy it to
+  `config/vkbackup.toml`; the containers stop with a message until the mount is removed. Add
+  `upload = true` under `[publish]` to it, because `compose.yaml` does not set that any more. Update
+  `compose.yaml` and the images together.
 - The web app is also in Russian. It follows the language of the browser, and a button changes it.
 - `fetch` also gets the pictures of gifts, albums and the profile, and the archive pages show them.
 - `vkbackup config` shows every setting and where its value comes from, without passwords.
