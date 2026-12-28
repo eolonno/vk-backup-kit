@@ -315,6 +315,15 @@ with the rules, the `next` times and a `version`. Send `{"schedule": rules, "ver
 them only if nobody else did meanwhile; otherwise the error is `changed`. The others are `not_saved`,
 `read_only` (the settings file cannot be written) and `bad_settings` (it has a mistake).
 
+`/settings` answers with every setting, its source and whether it is `editable`, the `text` of the
+settings file and a `version`. Send `{"version": "...", "values": {"fetch.interval_s": 2}}` to change
+single settings, where `null` brings back the default, or `{"version": "...", "text": "..."}` for the
+whole file. Whoever can open the web app can do this, so storage, paths, programs, templates, the VK
+session, `[worker]` and the address and names of the viewer can only be changed in the file itself. Such
+a request gets status 422 with `protected` and the key. The other errors there are `locked` (a variable
+sets it) and `invalid` with the reason. Lines that may contain a password are shown as `#:hidden 1`;
+leave them where they are, and they come back when you save. If that is not certain, `text` is `null`.
+
 A planned job waits until the running one has ended. If the worker was off at that time, or for several
 of them, the job runs once after the start. If the worker is stopped during a planned job, `retry`
 goes on at its next time, and `verify` begins again then. A planned job goes before a new archive,
@@ -350,8 +359,11 @@ time = "03:00"
 | `time` | Such as `03:00`, in `viewer.timezone` |
 
 Older versions kept the rules in the state folder. The worker moves them here at its next start. If it
-cannot write the file, they stay there, and rules in the file win. An older version refuses a file with
-`[schedule]`, so remove the section before you go back to one.
+cannot write the file, they stay there, and rules in the file win. If you add rules to the file and delete
+them again before the worker has read it, for example while it is stopped, older ones in the state folder
+count again.
+
+An older version refuses a file with `[schedule]`, so remove the section before you go back to one.
 
 ## `[logging]`
 

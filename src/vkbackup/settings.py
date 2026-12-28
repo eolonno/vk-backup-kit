@@ -34,29 +34,29 @@ class Setting:
 def read_settings(path: Path, env: Mapping[str, str] | None = None) -> list[Setting]:
     cfg, sources = load_with_sources(path, env)
     found = []
-    for keys, value in _values(cfg, ()):
+    for keys, value in values_of(cfg, ()):
         variable = sources.get(keys)
         source = "default" if variable is None else "environment" if variable else "file"
-        hidden = source != "default" and _may_be_secret(cfg, keys, value)
+        hidden = source != "default" and may_be_secret(cfg, keys, value)
         shown = None if hidden else _plain(value)
         found.append(Setting(".".join(keys), shown, source, variable or None, hidden))
     return found
 
 
-def _values(node: Any, prefix: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], Any]]:
+def values_of(node: Any, prefix: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
     for f in dataclasses.fields(node):
         value, keys = getattr(node, f.name), (*prefix, f.name)
         if keys == ("base_dir",):
             continue
         if dataclasses.is_dataclass(value):
-            yield from _values(value, keys)
+            yield from values_of(value, keys)
         elif isinstance(value, dict):
             yield from (((*keys, name), option) for name, option in value.items())
         else:
             yield keys, value
 
 
-def _may_be_secret(cfg: Config, keys: tuple[str, ...], value: Any) -> bool:
+def may_be_secret(cfg: Config, keys: tuple[str, ...], value: Any) -> bool:
     text = str(value)
     # Addresses can have a login or a signature. `Path` makes one slash of two.
     if redact(text) != text or re.search(r"\bhttps?:/|://", text):

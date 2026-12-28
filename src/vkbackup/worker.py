@@ -32,14 +32,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from vkbackup import __version__, settings_file
+from vkbackup import __version__, settings_edit, settings_file
 from vkbackup.catalog import Catalog
 from vkbackup.config import Config, load_config
 from vkbackup.errors import BadExportError, ConfigError, RefusedError, VkBackupError
 from vkbackup.export import Fingerprint, fingerprint
 from vkbackup.indexer import LAST_EXPORT, SECTIONS_VERSION, imported_exports, sections_state
 from vkbackup.locking import is_locked
-from vkbackup.logs import log_event
+from vkbackup.logs import log_event, redact
 from vkbackup.progress import progress_path
 from vkbackup.publish import IMPORT_RUNNING, is_uploaded
 from vkbackup.report import estimate
@@ -53,6 +53,7 @@ from vkbackup.schedule import (
     parse_schedule,
     rules_version,
 )
+from vkbackup.settings import read_settings
 from vkbackup.storage import RcloneBackend, create_backends
 from vkbackup.upload import Body, Uploads
 from vkbackup.util import StopFlag, now_iso, write_json_atomic
@@ -498,6 +499,73 @@ class Worker:
                 self.cfg = replace(self.cfg, schedule=ScheduleConfig(**rules))
         self._schedule_changed = True
         log_event(log, "schedule_changed", f"schedule changed: {', '.join(rules) or 'empty'}")
+
+    # -- settings from the web app ------------------------------------------------------
+
+    def settings(self) -> dict[str, Any]:
+        """All settings with their sources, and the file without passwords."""
+        path = self.config_path
+        try:
+            text, version = settings_file.read(path)
+            found = read_settings(path)
+            if settings_file.read(path)[1] != version:
+                raise RefusedError("changed")  # just now; the next request gets it
+            masked = settings_edit.mask(text) if len(text) <= settings_edit.MAX_TEXT else None
+            writable = settings_file.is_writable(path)
+        except (ConfigError, OSError, ValueError, RecursionError):
+            raise RefusedError("bad_settings") from None
+        return {
+            "settings": [{**asdict(s), "editable": s.key in settings_edit.EDITABLE} for s in found],
+            "text": masked and masked.text,
+            "version": version,
+            "writable": writable,
+        }
+
+    def set_settings(self, data: object) -> str:
+        """Save single `values` or the whole `text`. Returns the new version of the file.
+
+        ValueError for a wrong request, EditError for settings that are wrong or protected.
+        """
+        if not isinstance(data, dict) or not isinstance(expected := data.get("version"), str):
+            raise ValueError("no version")
+        if data.keys() not in ({"version", "values"}, {"version", "text"}):
+            raise ValueError("unknown fields")
+        if not isinstance(data.get("text", ""), str):
+            raise ValueError("unknown text")
+        with self._memory_lock:
+            try:
+                old, version = settings_file.read(self.config_path)
+                if version != expected:
+                    raise RefusedError("changed")
+                before = load_config(self.config_path).schedule
+                if "text" in data:
+                    new = settings_edit.with_text(old, data["text"])
+                else:
+                    new = self._with_values(old, data["values"])
+            except (ConfigError, OSError):
+                raise RefusedError("bad_settings") from None
+            try:
+                if before.rules() and not self._memory.get("schedule_in_file"):
+                    self._save_schedule(schedule_in_file=True)  # as in `set_schedule`
+                after = settings_file.save(self.config_path, new, version)
+            except ConfigError as exc:
+                raise settings_edit.EditError("invalid", redact(str(exc))) from None
+            except OSError as exc:
+                code = "read_only" if exc.errno in _READ_ONLY else "not_saved"
+                raise RefusedError(code) from None
+            if load_config(self.config_path).schedule.rules():
+                with suppress(OSError):  # `_note_rules` tries again
+                    self._save_schedule(schedule_in_file=True)
+        self._schedule_changed = True  # look at the file now
+        log_event(log, "settings_saved", "the settings were changed through the socket")
+        return after
+
+    def _with_values(self, text: str, values: object) -> str:
+        new = settings_edit.with_values(text, values)
+        locked = {s.key for s in read_settings(self.config_path) if s.variable}
+        if isinstance(values, dict) and (keys := sorted(locked & values.keys())):
+            raise settings_edit.EditError("locked", keys[0])
+        return new
 
     def _pause_between_looks(self) -> float:
         poll = self.cfg.worker.poll_s

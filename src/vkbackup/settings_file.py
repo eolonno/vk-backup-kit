@@ -43,6 +43,16 @@ def read(path: Path) -> tuple[str, str]:
         raise ConfigError(f"{path}: not UTF-8") from None
 
 
+def _of_the_image(target: Path, data: bytes) -> bool:
+    return target == _IMAGE_FILE and _IMAGE_COPY.is_file() and _IMAGE_COPY.read_bytes() == data
+
+
+def is_writable(path: Path) -> bool:
+    """Whether `save` will probably work. A file that is itself a mount looks writable too."""
+    target = path.resolve()
+    return os.access(target.parent, os.W_OK) and not _of_the_image(target, target.read_bytes())
+
+
 def save(
     path: Path,
     text: str,
@@ -71,7 +81,7 @@ def save(
         check()
         if new != old:
             target = path.resolve()
-            if target == _IMAGE_FILE and _IMAGE_COPY.is_file() and _IMAGE_COPY.read_bytes() == old:
+            if _of_the_image(target, old):
                 raise OSError(errno.EROFS, "belongs to the image")
             if keep:
                 write_atomic(target.with_name(f"{target.name}.previous"), old, like=target)

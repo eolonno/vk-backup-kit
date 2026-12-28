@@ -31,11 +31,13 @@ from typing import Any, Protocol
 from vkbackup import upload
 from vkbackup.errors import ConfigError, RefusedError
 from vkbackup.models import CATEGORIES
+from vkbackup.settings_edit import EditError
 
 #: What the site can ask for. No action deletes anything or uses a VK session.
 ACTIONS = ("import", "fetch", "retry", "verify", "metadata")
 _DOWNLOADS = ("fetch", "retry")
 _MAX_BODY = 40_000
+_MAX_SETTINGS = 250_000  # the whole file as text
 _MAX_CHATS = 2000
 _MAX_CLIENTS = 16
 #: Seconds to take the rest of a refused upload, so that its client can read the answer.
@@ -52,6 +54,8 @@ class Jobs(Protocol):
     def stop_job(self, number: int | None = None) -> None: ...
     def schedule(self) -> dict[str, Any]: ...
     def set_schedule(self, data: object) -> None: ...
+    def settings(self) -> dict[str, Any]: ...
+    def set_settings(self, data: object) -> str: ...
     def upload_limit(self) -> int: ...
     def upload(self, body: upload.Body) -> None: ...
 
@@ -116,6 +120,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._answer(200, {"runs": self.server.jobs.runs()})
         elif self.path == "/schedule":
             self._answer(200, self.server.jobs.schedule())
+        elif self.path == "/settings":
+            try:
+                answer = self.server.jobs.settings()
+            except RefusedError as exc:
+                self._answer(409, {"error": str(exc)})
+            else:
+                self._answer(200, answer)
         else:
             self._answer(404, {"error": "not_found"})
 
@@ -161,14 +172,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._upload()
             return
         size = self._length(9)
-        body = self.rfile.read(min(size, 64 << 10)) if size > 0 else b""
-        if self.path not in ("/jobs", "/plan", "/schedule", "/stop"):
+        limit = _MAX_SETTINGS if self.path == "/settings" else _MAX_BODY
+        body = self.rfile.read(min(size, limit + (24 << 10))) if size > 0 else b""
+        if self.path not in ("/jobs", "/plan", "/schedule", "/settings", "/stop"):
             self._answer(404, {"error": "not_found"})
             return
         if size < 0 and len(self.headers.get_all("Content-Length", [])) > 1:
             self._answer(400, {"error": "bad_request"})
             return
-        if not 0 <= size <= _MAX_BODY:
+        if not 0 <= size <= limit:
             self._answer(413, {"error": "too_large"})
             return
         if len(body) < size:
@@ -184,6 +196,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             elif self.path == "/schedule":
                 self.server.jobs.set_schedule(json.loads(body))
+            elif self.path == "/settings":
+                status = 200
+                answer["version"] = self.server.jobs.set_settings(json.loads(body))
             elif self.path == "/jobs":
                 self.server.jobs.submit(*parse_job(body))
             else:
@@ -193,6 +208,8 @@ class _Handler(BaseHTTPRequestHandler):
                 status, answer = 200, self.server.jobs.plan(action, kinds, chats)
         except (ValueError, TypeError, RecursionError):
             self._answer(400, {"error": "bad_request"})
+        except EditError as exc:
+            self._answer(422, {"error": exc.code, "detail": exc.detail})
         except RefusedError as exc:
             self._answer(409, {"error": str(exc)})
         else:
