@@ -9,6 +9,7 @@
     import X from '@lucide/svelte/icons/x';
     import { Virtualizer } from 'virtua/svelte';
     import { chatName, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { shell } from '#lib/state/shell.svelte.ts';
     import type { Chat, ChatKind } from '#lib/types/api.ts';
     import { matcher } from '#lib/utils/filter.ts';
@@ -25,7 +26,7 @@
         { href: '/archive', label: t.nav.archive, icon: Archive },
         { href: '/backup', label: t.nav.backup, icon: HardDriveDownload },
         { href: '/about', label: t.nav.aboutShort, icon: Info },
-    ];
+    ] as const;
 
     const shown = $derived.by(() => {
         const matches = matcher(shell.filter);
@@ -48,8 +49,8 @@
 
 <div class="flex h-full flex-col bg-sidebar">
     <div class="flex h-15 shrink-0 items-center gap-2 px-4">
-        <a href="/" class="flex items-center gap-2.5 rounded-md font-semibold">
-            <img src="/icon.svg" alt="" class="size-6" />
+        <a href={link('/')} class="flex items-center gap-2.5 rounded-md font-semibold">
+            <img src={link('/icon.svg')} alt="" class="size-6" />
             {t.app}
         </a>
         <button
@@ -65,8 +66,8 @@
     <nav aria-label={t.nav.label} class="flex px-2 pb-2 lg:gap-1">
         {#each LINKS as { href, label, icon: Icon } (href)}
             <a
-                {href}
-                aria-current={page.url.pathname.startsWith(href) ? 'page' : undefined}
+                href={link(href)}
+                aria-current={page.route.id?.startsWith(href) ? 'page' : undefined}
                 class="flex h-12 flex-auto flex-col items-center justify-center gap-0.5 rounded-lg text-[0.6875rem] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-primary lg:text-xs"
             >
                 <Icon class="size-4" />

@@ -20,6 +20,6 @@ export function findFeature(scope: FeatureScope, id?: string): Feature | undefin
 }
 
 /** The first feature of a scope has the short address. */
-export function featureHref(base: string, feature: Feature): string {
+export function featureHref(base: `/${string}`, feature: Feature): `/${string}` {
     return featuresOf(feature.scope)[0] === feature ? base : `${base}/${feature.id}`;
 }

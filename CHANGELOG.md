@@ -65,6 +65,8 @@ All notable changes are listed here. The format follows
   start and say so.
 - `web/`: a web app on Bun and SvelteKit with chats, galleries, search and statistics. See
   [docs/web.md](docs/web.md). Without a catalog it shows a setup page that follows the import.
+- The web app works under any path, such as `example.org/backup/`, without a setting. See
+  [docs/web.md](docs/web.md#under-a-path).
 
 ### Fixed
 

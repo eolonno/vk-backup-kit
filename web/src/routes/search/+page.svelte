@@ -8,6 +8,7 @@
     import SearchResults from '#lib/components/search/SearchResults.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { chatName, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { matcher } from '#lib/utils/filter.ts';
     import type { PageProps } from './$types';
 
@@ -34,7 +35,7 @@
     function change(next: Partial<Record<keyof typeof params, string>>) {
         clearTimeout(timer);
         const text = field?.value ?? filter.text;
-        void goto(`/search${query({ ...params, q: text, ...next })}`, {
+        void goto(link(`/search${query({ ...params, q: text, ...next })}`), {
             replace: true,
             reset: false,
         });

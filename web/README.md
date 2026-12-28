@@ -49,6 +49,8 @@ src/
 A few things to know before changing something:
 
 - The address is the state. Filters, the open picture and the target message are in the URL.
+- The site works under any path. Addresses of its own go through `link()` in `lib/links.ts`, and
+  `tests/e2e/prefix.spec.ts` opens every page behind a proxy with a path.
 - When the catalog is first read, all counts are collected in one pass (`repositories/snapshot.ts`).
   They stay in memory until the file changes.
 - Lists are paged by the last seen item, never by offset.

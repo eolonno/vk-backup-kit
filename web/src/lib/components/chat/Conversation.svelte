@@ -11,6 +11,7 @@
     import { api, messageHref } from '#lib/api.ts';
     import Empty from '#lib/components/common/Empty.svelte';
     import { longDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { Chat, MessagePage } from '#lib/types/api.ts';
     import { toRows, type MessageRowModel } from '#lib/utils/conversation.ts';
     import MessageRow from './MessageRow.svelte';
@@ -101,7 +102,7 @@
         return () => abort.abort();
     });
 
-    async function link(id: string, event: MouseEvent) {
+    async function copyLink(id: string, event: MouseEvent) {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
         event.preventDefault();
         const href = messageHref(chat.id, id);
@@ -116,7 +117,7 @@
     }
 
     function toEnd() {
-        if (more.newer) void goto(`/chats/${chat.id}`);
+        if (more.newer) void goto(link(`/chats/${chat.id}`));
         else list?.scrollToIndex(rows.length - 1, { align: 'end' });
     }
 </script>
@@ -182,7 +183,7 @@
                         chat={chat.id}
                         {row}
                         anchored={row.message.id === anchor}
-                        onlink={link}
+                        onlink={copyLink}
                         {viewHref}
                         {onview}
                     />

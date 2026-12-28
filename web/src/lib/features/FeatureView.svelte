@@ -2,13 +2,14 @@
 <script lang="ts">
     import Tabs from '#lib/components/common/Tabs.svelte';
     import { t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { featureHref, featuresOf, findFeature } from './registry.ts';
     import type { FeatureScope } from './types.ts';
 
     interface Props {
         scope: FeatureScope;
         /** Address of the first feature. */
-        base: string;
+        base: `/${string}`;
         id: string;
         data: unknown;
     }
@@ -23,7 +24,7 @@
         <Tabs
             label={t.stats.nav}
             items={all.map((item) => ({
-                href: featureHref(base, item),
+                href: link(featureHref(base, item)),
                 label: item.title(),
                 active: item.id === id,
             }))}

@@ -1,7 +1,7 @@
 import { copyFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { SETUP_DATA, SETUP_URL } from '../../playwright.config.ts';
+import { PREFIX_SETUP_URL, SETUP_DATA, SETUP_URL } from '../../playwright.config.ts';
 
 /** This server starts without a catalog, see `playwright.config.ts`. */
 test.use({ baseURL: SETUP_URL });
@@ -87,4 +87,17 @@ test('other pages do not bring the chat list again', async ({ page }) => {
     const body = await (await data).text();
     expect(JSON.parse(body.split('\n')[0]!).nodes[0]?.type ?? 'skip').toBe('skip');
     await expect(page.getByTestId('chat-list').getByRole('link')).toHaveCount(5);
+});
+
+test('leads to the setup page and back under a path of its own', async ({ page }) => {
+    worker('waiting');
+    for (const path of ['/', '/chats/2002/media', '/about']) {
+        await page.goto(PREFIX_SETUP_URL + path);
+        await expect(page).toHaveURL(`${PREFIX_SETUP_URL}/setup`);
+    }
+    copyFileSync(join(SETUP_DATA, 'catalog.sqlite'), published);
+    await expect(page).toHaveURL(`${PREFIX_SETUP_URL}/`);
+    await expect(page.getByTestId('chat-list').getByRole('link')).toHaveCount(5);
+    await page.goto(`${PREFIX_SETUP_URL}/setup`);
+    await expect(page).toHaveURL(`${PREFIX_SETUP_URL}/`);
 });

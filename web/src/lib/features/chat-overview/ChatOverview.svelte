@@ -10,6 +10,7 @@
     import Section from '#lib/components/charts/Section.svelte';
     import WeekGrid from '#lib/components/charts/WeekGrid.svelte';
     import { number, percent, shortDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { ChatOverviewData } from './server.ts';
 
     let { data }: { data: ChatOverviewData } = $props();
@@ -48,7 +49,7 @@
 {#if data.activity}
     <div class="flex flex-col gap-10">
         <Section title={t.stats.perMonth}><MonthChart activity={data.activity} /></Section>
-        <Calendar activity={data.activity} dayHref={(iso) => `/chats/${chat}?date=${iso}`} />
+        <Calendar activity={data.activity} dayHref={(iso) => link(`/chats/${chat}?date=${iso}`)} />
     </div>
 {:else}
     <Empty title={t.stats.noActivity} />
@@ -67,9 +68,11 @@
                         <span class="flex items-baseline justify-between gap-3 text-sm">
                             {#if person.own || person.id !== null}
                                 <a
-                                    href={person.own
-                                        ? `/search?chat=${chat}&sender=me`
-                                        : `/people/${person.id}`}
+                                    href={link(
+                                        person.own
+                                            ? `/search?chat=${chat}&sender=me`
+                                            : `/people/${person.id}`,
+                                    )}
                                     class="truncate hover:underline"
                                 >
                                     {person.own ? t.you : person.name || t.unknownSender}
