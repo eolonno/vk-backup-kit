@@ -311,12 +311,14 @@ or a restart of the worker. Later ones are imported as usual.
 `/schedule` plans the jobs `retry` and `verify`. Nothing is planned unless you do it. `every` is `day`,
 `week` with `on` from 1 (Monday) to 7, or `month` with `on` from 1 to 28; `time` is in
 `viewer.timezone`. A request replaces all rules, and `{}` removes them. Without a body (GET) it answers
-with the rules and the `next` times. If a rule cannot be stored, the error is `not_saved`.
+with the rules, the `next` times and a `version`. Send `{"schedule": rules, "version": "..."}` to change
+them only if nobody else did meanwhile; otherwise the error is `changed`. The others are `not_saved`,
+`read_only` (the settings file cannot be written) and `bad_settings` (it has a mistake).
 
 A planned job waits until the running one has ended. If the worker was off at that time, or for several
 of them, the job runs once after the start. If the worker is stopped during a planned job, `retry`
 goes on at its next time, and `verify` begins again then. A planned job goes before a new archive,
-which is imported afterwards. The rules are in the state folder and need `worker.socket`.
+which is imported afterwards. The rules are in [`[schedule]`](#schedule) and need `worker.socket`.
 
 `retry` downloads from VK everything that is not stored yet, with your `[fetch]` limits. Each time it
 also asks again for links that failed for good. `verify` reads every stored file, so with a remote
@@ -326,6 +328,29 @@ A damaged archive is reported and left alone until you replace it. Chats that co
 damaged page are kept, and an older archive only adds to them. An archive with a date in the future is
 imported after all others. Other problems, such as a storage that is offline, are tried again after 30
 seconds, and then with pauses of up to an hour.
+
+## `[schedule]`
+
+Jobs that `vkbackup worker` starts by itself. Nothing is planned by default. The Backup page of the web
+app changes this section too; your comments stay, and the version before is kept next to the file as
+`vkbackup.toml.previous`.
+
+```toml
+[schedule.retry]
+every = "week"
+on = 1
+time = "03:00"
+```
+
+| Key | Meaning |
+| --- | --- |
+| `retry`, `verify` | One table for each job, see [above](#worker) |
+| `every` | `day`, `week` or `month` |
+| `on` | With `week` from 1 (Monday) to 7, with `month` from 1 to 28. Not used with `day` |
+| `time` | Such as `03:00`, in `viewer.timezone` |
+
+Older versions kept the rules in the state folder. The worker moves them here at its next start. If it
+cannot write the file, they stay there, and rules in the file win.
 
 ## `[logging]`
 

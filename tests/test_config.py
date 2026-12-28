@@ -76,6 +76,12 @@ INVALID = [
     ({"worker": {"poll_s": 1e12}}, "worker.poll_s: must be at most"),
     ({"worker": {"settle_s": -1}}, "worker.settle_s: must not be negative"),
     ({"worker": {"max_upload_mb": 0}}, "worker.max_upload_mb: must be at least 1"),
+    ({"schedule": {"fetch": {}}}, "schedule.fetch: unknown key"),
+    ({"schedule": {"retry": {"every": "hour", "time": "03:00"}}}, "schedule.retry: every must be"),
+    ({"schedule": {"retry": {"every": "day"}}}, "schedule.retry: time must be"),
+    ({"schedule": {"retry": {"every": "week", "time": "03:00"}}}, "schedule.retry: on must be"),
+    ({"schedule": {"verify": {"every": "day", "on": 2, "time": "03:00"}}}, "schedule.verify: on"),
+    ({"schedule": {"verify": {"every": "month", "on": 29, "time": "03:00"}}}, "schedule.verify"),
     ({"logging": {"level": "LOUD"}}, "logging.level: must be one of"),
     ({"logging": {"console": "pretty"}}, "logging.console: must be"),
     ({"fetch": {"session": {"cookies_file": "c", "browser": "firefox"}}}, "fetch.session: set either"),
@@ -160,7 +166,8 @@ def test_template_is_valid_and_documents_the_real_defaults(tmp_path):
     plain = load_config(path, env={})
     text = re.sub(r"^# (?=\w+ = )", "", config_template(), flags=re.M)
     skip = ("cookies_file", "browser", "remote", "config", "binary", "extra_args", "transfers",
-            "verify_server_copy", "json_file", "metrics_file", "include_chats", "date_")  # fmt: skip
+            "verify_server_copy", "json_file", "metrics_file", "include_chats", "date_",
+            "every", "on = ", "time = ")  # fmt: skip
     lines = [line for line in text.splitlines() if not line.startswith(skip)]
     path.write_text("\n".join(lines).replace('path = "/mnt/photos/VK"', ""))
     assert dataclasses.asdict(load_config(path, env={})) == dataclasses.asdict(plain)

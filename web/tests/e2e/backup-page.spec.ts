@@ -25,7 +25,7 @@ let posts: { path: string; body: unknown }[] = [];
 let plans: { files: number; seconds: number }[] = [];
 let planDelay = 0;
 /** Null for a worker that is too old for a schedule. */
-let planned: { schedule: object; next: object; timezone: string } | null = null;
+let planned: { schedule: object; next: object; timezone: string; version?: string } | null = null;
 /** Bytes of the archives that arrived, and whether the worker stops reading in the middle. */
 let uploads: { bytes: number; complete: boolean }[] = [];
 let standStill = false;
@@ -83,7 +83,12 @@ test.beforeEach(async () => {
             posts.push({ path: request.url!, body: JSON.parse(body) });
             if (refuse) return reply(409, { error: refuse });
             if (request.url === '/schedule') {
-                const rules = Object.entries(JSON.parse(body) as Record<string, object>);
+                const sent = JSON.parse(body) as Record<string, object> & { version?: string };
+                if (sent.version && sent.version !== planned!.version)
+                    return reply(409, { error: 'changed' });
+                const rules = Object.entries(
+                    sent.version ? (sent.schedule as Record<string, object>) : sent,
+                );
                 const schedule = rules.map(([action, rule]) => [action, { on: 0, ...rule }]);
                 planned = { ...planned!, schedule: Object.fromEntries(schedule) as object };
             }
@@ -1169,6 +1174,40 @@ test('an old tab does not overwrite a schedule from elsewhere', async ({ page })
         retry: { every: 'week', on: 3, time: '05:15' },
         verify: { every: 'day', time: '03:00' },
     });
+});
+
+test('a change between the look and the save is not overwritten', async ({ page }) => {
+    planned!.version = 'v1';
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    let late = true;
+    await page.route(SCHEDULE, async (route) => {
+        if (route.request().method() === 'POST' && late) {
+            late = false;
+            planned = { ...planned!, schedule: WEEKLY, version: 'v2' };
+        }
+        await route.continue();
+    });
+    await saveButton(page).click();
+    await expect(page.getByText('The schedule was changed elsewhere.')).toBeVisible();
+    await expect(
+        row(page, 'Check stored files').getByText('Saved elsewhere: Every week'),
+    ).toBeVisible();
+    expect(planned!.schedule).toEqual(WEEKLY);
+    await saveButton(page).click();
+    await expect(page.getByText('The schedule was saved.')).toBeVisible();
+    expect(posts.at(-1)!.body).toEqual({
+        schedule: { verify: { every: 'day', time: '03:00' } },
+        version: 'v2',
+    });
+});
+
+test('says that the settings file is read-only', async ({ page }) => {
+    await page.goto('/backup');
+    await often(page).selectOption('Every day');
+    refuse = 'read_only';
+    await saveButton(page).click();
+    await expect(page.getByText('cannot write to the settings file')).toBeVisible();
 });
 
 test('a job that was turned off elsewhere stays off', async ({ page }) => {

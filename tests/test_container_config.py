@@ -53,7 +53,7 @@ def test_changes_nothing_else_compared_with_the_image(tmp_path):
         ROOT / "deploy" / "container.toml", {**env, "VKBACKUP_PUBLISH_UPLOAD": "true"}
     )
     for section in ("export", "state", "scope", "fetch", "storage", "metadata", "enriched",
-                    "viewer", "publish", "worker", "logging"):  # fmt: skip
+                    "viewer", "publish", "worker", "schedule", "logging"):  # fmt: skip
         assert getattr(new, section) == getattr(old, section), section
 
 

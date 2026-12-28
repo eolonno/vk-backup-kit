@@ -47,8 +47,10 @@ All notable changes are listed here. The format follows
   `vkbackup publish` makes it at any time, `vkbackup restore-catalog` brings it back.
 - `vkbackup worker`: imports archives that appear in a folder and keeps the published catalog up to
   date.
-- The worker can start `retry` and `verify` at planned times, see `/schedule` in
-  [docs/configuration.md](docs/configuration.md#worker). Nothing is planned by default.
+- The worker can start `retry` and `verify` at planned times, see
+  [docs/configuration.md](docs/configuration.md#schedule). Nothing is planned by default. The rules are
+  in `[schedule]` of `vkbackup.toml`; the worker moves those of an earlier build there. In your own
+  Compose file, let the worker write to the folder of that file.
 - `worker.socket`: other programs can start and stop imports, downloads and checks in the worker. Off
   by default. `compose.yaml` turns it on, and the web app has a Backup page for it.
 - `--chats` for `plan` and `fetch`: only the chats with these numbers. Jobs of the worker can have them
