@@ -331,6 +331,41 @@ else tail -c "+$(($3 + 1))" "$file" | head -c "$5"; fi
         }
     });
 
+    test('errors that rclone writes in its own way do not repeat a password either', async () => {
+        const said = join(root, 'said.txt');
+        const says = join(root, 'rclone-says');
+        writeFileSync(says, `#!/bin/sh\ncat '${said}' >&2\nexit 1\n`);
+        chmodSync(says, 0o755);
+        for (const [remote, extraArgs, message, secret] of [
+            // Too short for a search, or escaped: only the name of the option gives them away
+            ['nc,pass=zq7:VK', [], 'bad config pass=zq7', 'zq7'],
+            ['nc,secret_access_key=zq7:VK', [], 'bad secret_access_key=zq7', 'zq7'],
+            ['nc,pass="hun\\ter2":VK', [], 'bad pass=\\"hun\\\\ter2\\"', 'ter2'],
+            ['r:', ['--x', 'http://zq7@host/a'], 'dial http://zq7@host/a', 'zq7'],
+            ['r:', ['--bwlimit', '-hunter2'], 'bad value -hunter2', 'hunter2'],
+        ] as const) {
+            writeFileSync(said, `${message}\n`);
+            const storage = new RcloneStorage({ remote, binary: says, extraArgs: [...extraArgs] });
+            const error = await storage.stat('a.txt').catch((e: Error) => e);
+            expect((error as Error).message).toContain('exit 1');
+            expect((error as Error).message, message).not.toContain(secret);
+        }
+    });
+
+    test('normal errors stay readable, and the program is named', async () => {
+        const says = join(root, 'rclone-normal');
+        writeFileSync(
+            says,
+            '#!/bin/sh\necho "couldn\'t connect: connection refused" >&2\nexit 1\n',
+        );
+        chmodSync(says, 0o755);
+        const extraArgs = ['--bwlimit', '2M', '--config-dir=/a'];
+        const refused = new RcloneStorage({ remote: 'r:', binary: says, extraArgs });
+        await expect(refused.stat('a.txt')).rejects.toThrow("couldn't connect: connection refused");
+        const missing = new RcloneStorage({ remote: 'r:', binary: '/no/rclone' });
+        await expect(missing.stat('a.txt')).rejects.toThrow('cannot start /no/rclone;');
+    });
+
     test('does not show credentials of a remote', () => {
         const remote = ':webdav,url=https://x,pass=secret:dir';
         expect(new RcloneStorage({ remote }).label).toBe('rclone');

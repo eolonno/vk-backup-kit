@@ -171,6 +171,12 @@ describe('the settings file', () => {
         );
     });
 
+    test('a missing file is named only if it is missing', () => {
+        expect(() => parseConfig({})).not.toThrow('VKBACKUP_CONFIG:');
+        expect(() => read('')).toThrow('storage.options.path');
+        expect(() => read('')).not.toThrow('no such file');
+    });
+
     test('the path of the file may start at the home folder', () => {
         writeFileSync(path, LOCAL);
         const fromHome = `~/${relative(homedir(), path)}`;
