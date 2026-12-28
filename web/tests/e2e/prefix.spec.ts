@@ -119,6 +119,8 @@ test('from an old day to the newest messages, and a voice message', async ({ pag
     await page.getByRole('button', { name: 'Latest messages' }).click();
     await expect(page).toHaveURL(`${ROOT}/chats/2002`);
     await expect(page.getByText('Спасибо!').last()).toBeInViewport();
+    // Until then the list jumps back to its end, and the message leaves the screen.
+    await expect(page.getByTestId('conversation')).toHaveAttribute('aria-busy', 'false');
     const voice = page.getByTestId('voice');
     await voice.scrollIntoViewIfNeeded();
     await expect(voice.getByText('0:03')).toBeVisible();
