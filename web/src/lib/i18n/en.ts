@@ -302,6 +302,7 @@ export const en = {
         kinds: 'Kinds and albums',
         noPicture: 'No picture stored',
         showAll: 'Show all',
+        showLess: 'Show less',
         openPicture: (of: string) => (of ? `Open the picture: ${of}` : 'Open the picture'),
         pending: (n: number) =>
             `${count(n, 'picture', 'pictures')} ${n === 1 ? 'is' : 'are'} not downloaded yet`,

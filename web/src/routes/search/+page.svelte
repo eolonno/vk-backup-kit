@@ -125,9 +125,9 @@
         find={findPeople}
         onchoose={(sender) => change({ sender })}
     />
-    <div class="flex gap-2 max-md:w-full">
+    <div class="flex gap-2 max-md:w-full max-md:flex-wrap">
         <label
-            class="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1"
+            class="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1 max-md:basis-40"
         >
             <span class="max-md:w-9">{t.search.from}</span>
             <input
@@ -139,7 +139,7 @@
             />
         </label>
         <label
-            class="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1"
+            class="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground max-md:flex-1 max-md:basis-40"
         >
             <span class="max-md:w-9">{t.search.to}</span>
             <input
