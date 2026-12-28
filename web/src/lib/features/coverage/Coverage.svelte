@@ -17,6 +17,14 @@
     {#if data.notInExport}
         <p class="text-muted-foreground">{t.coverage.excluded(data.notInExport)}</p>
     {/if}
+    {#if data.missing}
+        <a
+            href="/backup"
+            class="mt-1 inline-flex min-h-11 items-center font-medium text-primary hover:underline"
+        >
+            {t.coverage.toBackup}
+        </a>
+    {/if}
 </div>
 <Section title={t.coverage.byCategory}><CoverageTable categories={data.categories} /></Section>
 <div class="grid gap-x-12 gap-y-10 xl:grid-cols-2">

@@ -35,8 +35,8 @@
     {#key data}
         {#if feature}
             {#await feature.page() then { default: Page }}
-                <div class="flex max-w-6xl flex-col gap-10 px-4 py-6 md:px-8 md:py-8">
-                    <Page {data} />
+                <div class="page-body py-6 md:py-8">
+                    <div class="flex flex-col gap-10"><Page {data} /></div>
                 </div>
             {:catch}
                 <p class="p-6">{t.errors.server}</p>

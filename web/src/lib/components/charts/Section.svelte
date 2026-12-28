@@ -13,7 +13,7 @@
 </script>
 
 <section class={['min-w-0', className]}>
-    <header class="mb-2 flex min-h-11 flex-wrap items-start gap-x-4 gap-y-1">
+    <header class="mb-3 flex flex-wrap items-start gap-x-4 gap-y-1">
         <div class="mr-auto">
             <h2 class="text-base font-semibold">{title}</h2>
             {#if hint}<p class="text-sm text-muted-foreground">{hint}</p>{/if}

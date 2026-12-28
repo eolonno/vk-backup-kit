@@ -43,12 +43,12 @@
                 {#if author}<span class="text-foreground/80">{author}:</span>{/if}
                 {text}
             </span>
-            <span
-                class="ml-auto shrink-0 figures text-xs"
-                title="{t.chats.messages(chat.messages)}, {t.chats.files(chat.media)}"
-            >
-                {compact(chat.messages)}
-            </span>
+            {#if chat.messages}<span
+                    class="ml-auto shrink-0 figures text-xs"
+                    title="{t.chats.messages(chat.messages)}, {t.chats.files(chat.media)}"
+                >
+                    {compact(chat.messages)}
+                </span>{/if}
         </span>
     </span>
 </a>

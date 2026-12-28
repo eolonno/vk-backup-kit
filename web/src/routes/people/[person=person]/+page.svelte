@@ -36,7 +36,7 @@
         <Section title="{title} ({number(items.length)})">
             <ul class="divide-y text-sm">
                 {#each items as item, i (i)}
-                    <li class="flex items-baseline gap-4 py-2">
+                    <li class="flex items-baseline gap-4 py-3">
                         <span class="min-w-0 flex-1 wrap-anywhere whitespace-pre-line">
                             {#if item.text}{item.text}{:else}<span class="text-muted-foreground">
                                     {item.text === null ? t.people.textLeftOut : empty}
@@ -67,72 +67,81 @@
     <div class="min-w-0">
         <h1 class="truncate leading-tight font-semibold">{person.name}</h1>
         <p class="truncate text-xs text-muted-foreground">
-            {person.id < 0 ? t.kinds.community : t.people.person}
+            <a href="/people" class="hover:underline">{t.people.title}</a>
+            / {person.id < 0 ? t.kinds.community : t.people.person}
         </p>
     </div>
 </PageHeader>
 <div class="min-h-0 flex-1 scrollbar-slim overflow-y-auto">
-    <div class="flex max-w-3xl flex-col gap-8 px-4 py-6 md:px-8 md:py-8">
-        <div class="flex flex-col gap-1">
-            {#each facts as fact (fact)}<p>{fact}</p>{/each}
-            {#if person.otherNames.length}
-                <p class="wrap-anywhere text-muted-foreground">
-                    {t.people.otherNames}
-                    <span class="text-foreground">{person.otherNames.join(', ')}</span>
-                </p>
-            {/if}
-            <div class="flex flex-wrap gap-x-6">
-                {#if person.messages}
-                    <a href="/search?sender={person.id}" class={LINK}>
-                        <Search class="size-4" />{t.people.search}
-                    </a>
+    <div class="page-body py-6 md:py-8">
+        <div class="flex flex-col gap-8">
+            <div class="flex flex-col gap-1">
+                {#each facts as fact (fact)}<p>{fact}</p>{/each}
+                {#if person.otherNames.length}
+                    <p class="wrap-anywhere text-muted-foreground">
+                        {t.people.otherNames}
+                        <span class="text-foreground">{person.otherNames.join(', ')}</span>
+                    </p>
                 {/if}
-                <a href={person.link} target="_blank" rel="noreferrer" class={LINK}>
-                    <ExternalLink class="size-4" />{t.media.openOriginal}
-                </a>
+                <div class="flex flex-wrap gap-x-6">
+                    {#if person.messages}
+                        <a href="/search?sender={person.id}" class={LINK}>
+                            <Search class="size-4" />{t.people.search}
+                        </a>
+                    {/if}
+                    <a href={person.link} target="_blank" rel="noreferrer" class={LINK}>
+                        <ExternalLink class="size-4" />{t.media.openOriginal}
+                    </a>
+                </div>
+            </div>
+            {#if person.messages}
+                <Figures
+                    label={t.chatStats.summary}
+                    items={[
+                        { label: t.people.written, value: number(person.messages) },
+                        ...(person.firstDate && person.lastDate
+                            ? [
+                                  { label: t.people.first, value: shortDate(person.firstDate) },
+                                  { label: t.people.last, value: shortDate(person.lastDate) },
+                              ]
+                            : []),
+                    ]}
+                />
+            {:else}
+                <p class="text-muted-foreground">{t.people.noMessages}</p>
+            {/if}
+            <div class="grid grid-cols-1 items-start gap-x-12 gap-y-8 @4xl:grid-cols-2">
+                {#if person.chats.length}
+                    <Section title="{t.people.chats} ({number(person.chats.length)})">
+                        <ul data-testid="person-chats">
+                            {#each person.chats as chat (chat.id)}
+                                <li>
+                                    <a
+                                        href="/chats/{chat.id}"
+                                        class="-mx-2 flex min-h-12 items-center gap-3 rounded-lg px-2 hover:bg-accent/60"
+                                    >
+                                        <Avatar
+                                            id={chat.id}
+                                            name={chat.title}
+                                            class="size-8 text-[0.6875rem]"
+                                        />
+                                        <span class="min-w-0 flex-1 truncate text-sm">
+                                            {chat.title}
+                                        </span>
+                                        <span
+                                            class="shrink-0 figures text-sm text-muted-foreground"
+                                        >
+                                            {t.chats.messages(chat.messages)}
+                                        </span>
+                                    </a>
+                                </li>
+                            {/each}
+                        </ul>
+                    </Section>
+                {/if}
+                {@render notes(t.people.gifts, person.gifts, t.people.giftOnly)}
+                {@render notes(t.people.comments, person.comments, t.chat.noText)}
             </div>
         </div>
-        {#if person.messages}
-            <Figures
-                label={t.chatStats.summary}
-                items={[
-                    { label: t.people.written, value: number(person.messages) },
-                    ...(person.firstDate && person.lastDate
-                        ? [
-                              { label: t.people.first, value: shortDate(person.firstDate) },
-                              { label: t.people.last, value: shortDate(person.lastDate) },
-                          ]
-                        : []),
-                ]}
-            />
-        {:else}
-            <p class="text-muted-foreground">{t.people.noMessages}</p>
-        {/if}
-        {#if person.chats.length}
-            <Section title="{t.people.chats} ({number(person.chats.length)})">
-                <ul data-testid="person-chats">
-                    {#each person.chats as chat (chat.id)}
-                        <li>
-                            <a
-                                href="/chats/{chat.id}"
-                                class="-mx-2 flex min-h-12 items-center gap-3 rounded-lg px-2 hover:bg-accent/60"
-                            >
-                                <Avatar
-                                    id={chat.id}
-                                    name={chat.title}
-                                    class="size-8 text-[0.6875rem]"
-                                />
-                                <span class="min-w-0 flex-1 truncate text-sm">{chat.title}</span>
-                                <span class="shrink-0 figures text-sm text-muted-foreground">
-                                    {t.chats.messages(chat.messages)}
-                                </span>
-                            </a>
-                        </li>
-                    {/each}
-                </ul>
-            </Section>
-        {/if}
-        {@render notes(t.people.gifts, person.gifts, t.people.giftOnly)}
-        {@render notes(t.people.comments, person.comments, t.chat.noText)}
     </div>
 </div>

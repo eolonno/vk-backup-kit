@@ -38,8 +38,10 @@
     ]}
 />
 {#if data.activity}
-    <Section title={t.stats.perMonth}><MonthChart activity={data.activity} /></Section>
-    <Calendar activity={data.activity} />
+    <div class="grid grid-cols-1 gap-x-12 gap-y-10 @7xl:grid-cols-2">
+        <Section title={t.stats.perMonth}><MonthChart activity={data.activity} /></Section>
+        <Calendar activity={data.activity} />
+    </div>
 {:else}
     <Empty title={t.stats.noActivity} />
 {/if}

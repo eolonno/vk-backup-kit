@@ -162,6 +162,22 @@
     scrollbar-color: var(--color-input) transparent;
 }
 
+/*
+ * The content of a page. It fills the screen, and what is inside arranges itself in columns by the
+ * width that is really there (`@4xl:` and so on), because the chat list can be open or closed.
+ */
+@utility page-body {
+    container-type: inline-size;
+    width: 100%;
+    max-width: 104rem;
+    margin-inline: auto;
+    padding-inline: 1rem;
+
+    @variant md {
+        padding-inline: 2rem;
+    }
+}
+
 /* Numbers in tables and charts. */
 @utility figures {
     font-family: var(--font-mono);

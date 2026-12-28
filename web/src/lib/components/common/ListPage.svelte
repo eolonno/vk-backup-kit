@@ -113,9 +113,10 @@
     data-testid="list"
     class="min-h-0 flex-1 scrollbar-slim overflow-y-auto outline-none"
 >
-    <div class="max-w-3xl px-4 py-4 md:px-8">
+    <div class="page-body py-4 md:py-6">
         <form
             role="search"
+            class="max-w-2xl"
             onsubmit={(event) => {
                 event.preventDefault();
                 void search();

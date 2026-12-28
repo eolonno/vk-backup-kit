@@ -49,7 +49,10 @@
         {t.people.count(list.total)}
     </p>
     {#if list.people.length}
-        <ul class="-mx-2 mt-1" data-testid="people">
+        <ul
+            class="-mx-2 mt-2 grid grid-cols-1 gap-x-6 @4xl:grid-cols-2 @7xl:grid-cols-3"
+            data-testid="people"
+        >
             {#each list.people as person (person.id)}
                 <li>
                     <a
@@ -61,22 +64,20 @@
                             <span class="block truncate text-sm font-medium">
                                 {person.name}
                             </span>
-                            <span class="block truncate text-[0.8125rem] text-muted-foreground">
+                            <span class="block text-[0.8125rem] text-muted-foreground">
                                 {person.messages
-                                    ? t.chats.messages(person.messages)
+                                    ? t.people.wrote(person.messages)
                                     : t.people.silent}{person.friend
                                     ? `, ${t.people.isFriend}`
                                     : ''}
+                                {#if person.lastDate}
+                                    <span aria-hidden="true">·</span>
+                                    <time datetime={person.lastDate}>
+                                        {shortDate(person.lastDate)}
+                                    </time>
+                                {/if}
                             </span>
                         </span>
-                        {#if person.lastDate}
-                            <time
-                                datetime={person.lastDate}
-                                class="shrink-0 text-xs text-muted-foreground"
-                            >
-                                {shortDate(person.lastDate)}
-                            </time>
-                        {/if}
                     </a>
                 </li>
             {/each}

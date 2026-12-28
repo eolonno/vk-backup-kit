@@ -17,7 +17,6 @@
     const SHORT = 12;
     let all = $state(false);
     const people = $derived(all ? data.participants : data.participants.slice(0, SHORT));
-    const highest = $derived(data.participants[0]?.messages ?? 1);
     const chat = $derived(page.params.chat);
 </script>
 
@@ -47,8 +46,10 @@
     ]}
 />
 {#if data.activity}
-    <Section title={t.stats.perMonth}><MonthChart activity={data.activity} /></Section>
-    <Calendar activity={data.activity} dayHref={(iso) => `/chats/${chat}?date=${iso}`} />
+    <div class="grid grid-cols-1 gap-x-12 gap-y-10 @7xl:grid-cols-2">
+        <Section title={t.stats.perMonth}><MonthChart activity={data.activity} /></Section>
+        <Calendar activity={data.activity} dayHref={(iso) => `/chats/${chat}?date=${iso}`} />
+    </div>
 {:else}
     <Empty title={t.stats.noActivity} />
 {/if}
@@ -88,7 +89,7 @@
                                 'mt-1 block h-1.5 rounded-xs',
                                 person.own ? 'bg-primary' : 'bg-chart-other',
                             ]}
-                            style="width: {Math.max(0.5, (person.messages / highest) * 100)}%"
+                            style="width: {Math.max(0.5, (person.messages / data.messages) * 100)}%"
                         ></span>
                     </span>
                 </li>

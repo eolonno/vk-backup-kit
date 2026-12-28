@@ -237,6 +237,7 @@ export const en = {
         count: (n: number) => count(n, 'result', 'results'),
         none: 'Nobody matches',
         silent: 'No messages',
+        wrote: (n: number) => `${count(n, 'message', 'messages')} from them`,
         isFriend: 'friend',
         pages: 'Pages',
         pageOf: (page: number, pages: number) => `Page ${number(page)} of ${number(pages)}`,
@@ -299,6 +300,7 @@ export const en = {
             story: 'Stories',
         } as Record<string, string>,
         kinds: 'Kinds and albums',
+        noPicture: 'No picture stored',
         openPicture: (of: string) => (of ? `Open the picture: ${of}` : 'Open the picture'),
         pending: (n: number) =>
             `${count(n, 'picture', 'pictures')} ${n === 1 ? 'is' : 'are'} not downloaded yet`,
@@ -364,6 +366,7 @@ export const en = {
     },
     coverage: {
         title: 'Backup coverage',
+        toBackup: 'Download missing files',
         intro: (stored: string, available: string) =>
             `${stored} of the ${available} attachments that VK gave a link for are stored.`,
         excluded: (n: number) =>

@@ -291,263 +291,267 @@
     {#if data.access === 'no_worker'}
         <Empty title={t.backup.noWorker.title} hint={t.backup.noWorker.hint} />
     {:else}
-        <div class="flex max-w-2xl flex-col gap-10 px-4 py-6 md:px-8 md:py-8">
-            <section
-                bind:this={card}
-                tabindex="-1"
-                class={[
-                    'rounded-xl border bg-card p-5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
-                    problem && 'border-destructive',
-                ]}
-                aria-label={t.backup.now}
-                data-testid="backup-status"
-            >
-                <noscript><p class="mb-3 text-sm">{t.backup.noScript}</p></noscript>
-                <div class="flex flex-wrap items-start gap-4">
-                    <div class="min-w-56 flex-1" role="status" aria-live="polite">
-                        <h2
-                            class={[
-                                'flex items-center gap-2 text-base font-semibold',
-                                problem && 'text-destructive',
-                            ]}
-                        >
-                            {#if problem}<TriangleAlert class="size-4.5 shrink-0" />{/if}
-                            {texts.title}
-                        </h2>
-                        {#if texts.hint}
-                            <p class="mt-1 text-sm text-muted-foreground">
-                                <Note text={texts.hint} />
-                            </p>
-                        {/if}
-                    </div>
-                    {#if status?.job}
-                        <Button
-                            variant="destructive"
-                            class="h-11 md:h-9"
-                            title={t.backup.stopHint}
-                            disabled={stopping === status.job.id}
-                            onclick={stop}
-                        >
-                            <Square />
-                            {stopping === status.job.id ? t.backup.stopping : t.backup.stop}
-                        </Button>
-                    {/if}
-                </div>
-                {#if status && !resting}
-                    <div class="mt-4 flex items-center gap-3">
-                        <div
-                            class="h-2 flex-1 overflow-hidden rounded-full bg-input"
-                            role="progressbar"
-                            aria-label={texts.title}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={share === null ? undefined : Math.round(share * 100)}
-                        >
-                            <div
+        <div class="page-body py-6 md:py-8">
+            <div class="grid grid-cols-1 items-start gap-x-14 gap-y-10 @5xl:grid-cols-2">
+                <section
+                    bind:this={card}
+                    tabindex="-1"
+                    class={[
+                        'rounded-xl border bg-card p-5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 @5xl:col-span-2',
+                        problem && 'border-destructive',
+                    ]}
+                    aria-label={t.backup.now}
+                    data-testid="backup-status"
+                >
+                    <noscript><p class="mb-3 text-sm">{t.backup.noScript}</p></noscript>
+                    <div class="flex flex-wrap items-start gap-4">
+                        <div class="min-w-56 flex-1" role="status" aria-live="polite">
+                            <h2
                                 class={[
-                                    'h-full rounded-full bg-primary transition-[width] duration-500',
-                                    share === null && 'w-1/3 animate-pulse',
+                                    'flex items-center gap-2 text-base font-semibold',
+                                    problem && 'text-destructive',
                                 ]}
-                                style:width={share === null ? undefined : `${share * 100}%`}
-                            ></div>
+                            >
+                                {#if problem}<TriangleAlert class="size-4.5 shrink-0" />{/if}
+                                {texts.title}
+                            </h2>
+                            {#if texts.hint}
+                                <p class="mt-1 text-sm text-muted-foreground">
+                                    <Note text={texts.hint} />
+                                </p>
+                            {/if}
                         </div>
-                        {#if share !== null && status.progress}
-                            <span class="figures text-sm" title={percent(share, 1)}>
-                                {t.backup.progress(status.progress.done, status.progress.total)}
-                            </span>
+                        {#if status?.job}
+                            <Button
+                                variant="destructive"
+                                class="h-11 md:h-9"
+                                title={t.backup.stopHint}
+                                disabled={stopping === status.job.id}
+                                onclick={stop}
+                            >
+                                <Square />
+                                {stopping === status.job.id ? t.backup.stopping : t.backup.stop}
+                            </Button>
                         {/if}
                     </div>
-                {/if}
-                {#if status?.lastJob && !status.job}
-                    <p
-                        class="mt-3 flex flex-wrap items-baseline gap-x-2 border-t pt-3 text-sm"
-                        data-testid="last-job"
-                    >
-                        <span class="text-muted-foreground">{t.backup.last}:</span>
-                        <span>
-                            {t.backup.actions[status.lastJob.action] ?? status.lastJob.action}
-                        </span>
-                        <span class={tone(status.lastJob.result)}>
-                            {t.backup.results[status.lastJob.result] ?? status.lastJob.result}
-                        </span>
-                        <span class="figures whitespace-nowrap text-muted-foreground">
-                            {moment(status.lastJob.finishedAt, zone)}
-                        </span>
-                    </p>
-                {:else if status && blocked && !sending}
-                    <p class="mt-3 text-sm text-muted-foreground">{t.backup.wait}</p>
-                {/if}
-            </section>
-
-            <Section title={t.backup.download} hint={t.backup.downloadHint}>
-                <fieldset class="mt-1" disabled={blocked}>
-                    <legend class="text-sm font-medium">{t.backup.kinds}</legend>
-                    <p class="text-sm text-muted-foreground">{t.backup.allKinds}</p>
-                    <div class="mt-2 flex flex-wrap gap-2">
-                        {#each KINDS as kind (kind)}
-                            <label
-                                class="flex h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm has-checked:border-primary has-checked:text-primary has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-default has-disabled:opacity-50 md:h-9"
-                            >
-                                <input
-                                    type="checkbox"
-                                    value={kind}
-                                    bind:group={kinds}
-                                    class="accent-primary"
-                                />
-                                {t.categoriesMany[kind]}
-                            </label>
-                        {/each}
-                    </div>
-                </fieldset>
-                <fieldset class="mt-4 min-w-0" disabled={blocked}>
-                    <legend class="text-sm font-medium">{t.backup.chats}</legend>
-                    <p class="text-sm text-muted-foreground">{t.backup.chatsHint}</p>
-                    <div
-                        bind:this={chatBox}
-                        tabindex="-1"
-                        role="group"
-                        aria-label={t.backup.chosenChats}
-                        class="mt-2 flex flex-col items-start gap-2 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                    >
-                        <Picker
-                            label={t.backup.chats}
-                            placeholder={t.chats.filter}
-                            none={t.chats.none}
-                            current={chats.length
-                                ? t.backup.chosen(chats.length)
-                                : t.backup.allChats}
-                            value={chats.length ? 'some' : ''}
-                            fixed={[{ value: '', label: t.backup.allChats }]}
-                            find={findChats}
-                            onlost={focusCard}
-                            onchoose={(id) => (chats = id ? [...chats, Number(id)] : [])}
-                        />
-                        {#if chats.length}
+                    {#if status && !resting}
+                        <div class="mt-4 flex items-center gap-3">
                             <div
-                                class="-m-1 flex max-h-58 w-[calc(100%+0.5rem)] scrollbar-slim flex-wrap gap-2 overflow-y-auto p-1"
+                                class="h-2 flex-1 overflow-hidden rounded-full bg-input"
+                                role="progressbar"
+                                aria-label={texts.title}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={share === null ? undefined : Math.round(share * 100)}
                             >
-                                {#each data.chats.filter( ({ id }) => chats.includes(id) ) as chat, i (chat.id)}
-                                    <span
-                                        class="flex h-11 max-w-full items-center gap-1 rounded-lg bg-muted pl-3 text-sm md:h-9"
-                                    >
-                                        <span class="truncate" title={chat.title}>
-                                            {chat.title}
-                                        </span>
-                                        <button
-                                            type="button"
-                                            class="grid h-full w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
-                                            aria-label={t.backup.remove(chat.title)}
-                                            data-remove
-                                            onclick={() => removeChat(chat.id, i)}
-                                        >
-                                            <X class="size-4" />
-                                        </button>
-                                    </span>
-                                {/each}
+                                <div
+                                    class={[
+                                        'h-full rounded-full bg-primary transition-[width] duration-500',
+                                        share === null && 'w-1/3 animate-pulse',
+                                    ]}
+                                    style:width={share === null ? undefined : `${share * 100}%`}
+                                ></div>
                             </div>
-                        {/if}
-                    </div>
-                </fieldset>
-                <div class="mt-4 flex flex-wrap items-center gap-2">
-                    <Button
-                        class="h-11 md:h-9"
-                        disabled={blocked}
-                        onclick={() => download('fetch')}
-                    >
-                        {t.backup.fetch}
-                    </Button>
-                    <Button
-                        variant="outline"
-                        class="h-11 md:h-9"
-                        disabled={blocked}
-                        onclick={() => download('retry')}
-                    >
-                        {t.backup.retry}
-                    </Button>
-                    <Button
-                        variant="outline"
-                        class="h-11 md:h-9"
-                        disabled={blocked}
-                        onclick={estimate}
-                    >
-                        {estimating ? t.backup.estimating : t.backup.estimate}
-                    </Button>
-                    <Button variant="link" class="h-11 md:h-9" href="/stats/coverage">
-                        {t.backup.coverage}
-                    </Button>
-                </div>
-                <div role="status">
-                    {#if plan?.of === choiceKey}
-                        <div class="mt-3 text-sm" data-testid="estimate">
-                            {#if plan.retry.files}
-                                <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                                    {#each [[t.backup.estimateMissing, plan.fetch], [t.backup.estimateRetry, plan.retry]] as const as [name, { files, seconds }] (name)}
-                                        <dt class="text-muted-foreground">{name}</dt>
-                                        <dd>
-                                            {files
-                                                ? t.backup.estimateFiles(files, seconds)
-                                                : t.backup.estimateNothing}
-                                        </dd>
-                                    {/each}
-                                </dl>
-                                <p class="mt-1 text-muted-foreground">{t.backup.estimateHint}</p>
-                            {:else}
-                                {t.backup.estimateNothing}
+                            {#if share !== null && status.progress}
+                                <span class="figures text-sm" title={percent(share, 1)}>
+                                    {t.backup.progress(status.progress.done, status.progress.total)}
+                                </span>
                             {/if}
                         </div>
                     {/if}
-                </div>
-            </Section>
-
-            <Section title={t.backup.care}>
-                <div class="divide-y border-y">
-                    <UploadArchive onuploaded={() => void refresh()} />
-                    {@render task('import', t.backup.import, t.backup.importHint)}
-                    {@render task('verify', t.backup.verify, t.backup.verifyHint)}
-                    {@render task('metadata', t.backup.metadata, t.backup.metadataHint)}
-                </div>
-            </Section>
-
-            <Schedule bind:this={schedule} {ask} {reasonOf} disabled={!status} />
-
-            {#if runs}
-                <Section title={t.backup.history}>
-                    {#if runs.length}
-                        <table class="w-full text-sm" data-testid="history">
-                            <thead class="text-left text-xs text-muted-foreground">
-                                <tr>
-                                    <th class="pr-3 pb-1 font-medium">{t.backup.command}</th>
-                                    <th class="pr-3 pb-1 font-medium">{t.backup.startedAt}</th>
-                                    <th class="hidden pr-3 pb-1 font-medium sm:table-cell">
-                                        {t.backup.took}
-                                    </th>
-                                    <th class="pb-1 font-medium">{t.backup.result}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {#each runs as run, i (i)}
-                                    <tr class="border-t">
-                                        <td class="py-2 pr-3">
-                                            {t.backup.commands[run.command] ?? run.command}
-                                        </td>
-                                        <td class="py-2 pr-3 figures">
-                                            {moment(run.startedAt, zone)}
-                                        </td>
-                                        <td class="hidden py-2 pr-3 figures sm:table-cell">
-                                            {took(run)}
-                                        </td>
-                                        <td class={['py-2', tone(run.result)]}>
-                                            {t.backup.results[run.result] ?? run.result}
-                                        </td>
-                                    </tr>
-                                {/each}
-                            </tbody>
-                        </table>
-                    {:else}
-                        <p class="text-muted-foreground">{t.backup.none}</p>
+                    {#if status?.lastJob && !status.job}
+                        <p
+                            class="mt-3 flex flex-wrap items-baseline gap-x-2 border-t pt-3 text-sm"
+                            data-testid="last-job"
+                        >
+                            <span class="text-muted-foreground">{t.backup.last}:</span>
+                            <span>
+                                {t.backup.actions[status.lastJob.action] ?? status.lastJob.action}
+                            </span>
+                            <span class={tone(status.lastJob.result)}>
+                                {t.backup.results[status.lastJob.result] ?? status.lastJob.result}
+                            </span>
+                            <span class="figures whitespace-nowrap text-muted-foreground">
+                                {moment(status.lastJob.finishedAt, zone)}
+                            </span>
+                        </p>
+                    {:else if status && blocked && !sending}
+                        <p class="mt-3 text-sm text-muted-foreground">{t.backup.wait}</p>
                     {/if}
+                </section>
+
+                <Section title={t.backup.download} hint={t.backup.downloadHint}>
+                    <fieldset class="mt-1" disabled={blocked}>
+                        <legend class="text-sm font-medium">{t.backup.kinds}</legend>
+                        <p class="text-sm text-muted-foreground">{t.backup.allKinds}</p>
+                        <div class="mt-2 flex flex-wrap gap-2">
+                            {#each KINDS as kind (kind)}
+                                <label
+                                    class="flex h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm has-checked:border-primary has-checked:text-primary has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-default has-disabled:opacity-50 md:h-9"
+                                >
+                                    <input
+                                        type="checkbox"
+                                        value={kind}
+                                        bind:group={kinds}
+                                        class="accent-primary"
+                                    />
+                                    {t.categoriesMany[kind]}
+                                </label>
+                            {/each}
+                        </div>
+                    </fieldset>
+                    <fieldset class="mt-4 min-w-0" disabled={blocked}>
+                        <legend class="text-sm font-medium">{t.backup.chats}</legend>
+                        <p class="text-sm text-muted-foreground">{t.backup.chatsHint}</p>
+                        <div
+                            bind:this={chatBox}
+                            tabindex="-1"
+                            role="group"
+                            aria-label={t.backup.chosenChats}
+                            class="mt-2 flex flex-col items-start gap-2 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                        >
+                            <Picker
+                                label={t.backup.chats}
+                                placeholder={t.chats.filter}
+                                none={t.chats.none}
+                                current={chats.length
+                                    ? t.backup.chosen(chats.length)
+                                    : t.backup.allChats}
+                                value={chats.length ? 'some' : ''}
+                                fixed={[{ value: '', label: t.backup.allChats }]}
+                                find={findChats}
+                                onlost={focusCard}
+                                onchoose={(id) => (chats = id ? [...chats, Number(id)] : [])}
+                            />
+                            {#if chats.length}
+                                <div
+                                    class="-m-1 flex max-h-58 w-[calc(100%+0.5rem)] scrollbar-slim flex-wrap gap-2 overflow-y-auto p-1"
+                                >
+                                    {#each data.chats.filter( ({ id }) => chats.includes(id) ) as chat, i (chat.id)}
+                                        <span
+                                            class="flex h-11 max-w-full items-center gap-1 rounded-lg bg-muted pl-3 text-sm md:h-9"
+                                        >
+                                            <span class="truncate" title={chat.title}>
+                                                {chat.title}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                class="grid h-full w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
+                                                aria-label={t.backup.remove(chat.title)}
+                                                data-remove
+                                                onclick={() => removeChat(chat.id, i)}
+                                            >
+                                                <X class="size-4" />
+                                            </button>
+                                        </span>
+                                    {/each}
+                                </div>
+                            {/if}
+                        </div>
+                    </fieldset>
+                    <div class="mt-4 flex flex-wrap items-center gap-2">
+                        <Button
+                            class="h-11 md:h-9"
+                            disabled={blocked}
+                            onclick={() => download('fetch')}
+                        >
+                            {t.backup.fetch}
+                        </Button>
+                        <Button
+                            variant="outline"
+                            class="h-11 md:h-9"
+                            disabled={blocked}
+                            onclick={() => download('retry')}
+                        >
+                            {t.backup.retry}
+                        </Button>
+                        <Button
+                            variant="outline"
+                            class="h-11 md:h-9"
+                            disabled={blocked}
+                            onclick={estimate}
+                        >
+                            {estimating ? t.backup.estimating : t.backup.estimate}
+                        </Button>
+                        <Button variant="link" class="h-11 md:h-9" href="/stats/coverage">
+                            {t.backup.coverage}
+                        </Button>
+                    </div>
+                    <div role="status">
+                        {#if plan?.of === choiceKey}
+                            <div class="mt-3 text-sm" data-testid="estimate">
+                                {#if plan.retry.files}
+                                    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                                        {#each [[t.backup.estimateMissing, plan.fetch], [t.backup.estimateRetry, plan.retry]] as const as [name, { files, seconds }] (name)}
+                                            <dt class="text-muted-foreground">{name}</dt>
+                                            <dd>
+                                                {files
+                                                    ? t.backup.estimateFiles(files, seconds)
+                                                    : t.backup.estimateNothing}
+                                            </dd>
+                                        {/each}
+                                    </dl>
+                                    <p class="mt-1 text-muted-foreground">
+                                        {t.backup.estimateHint}
+                                    </p>
+                                {:else}
+                                    {t.backup.estimateNothing}
+                                {/if}
+                            </div>
+                        {/if}
+                    </div>
                 </Section>
-            {/if}
+
+                <Section title={t.backup.care}>
+                    <div class="divide-y border-y">
+                        <UploadArchive onuploaded={() => void refresh()} />
+                        {@render task('import', t.backup.import, t.backup.importHint)}
+                        {@render task('verify', t.backup.verify, t.backup.verifyHint)}
+                        {@render task('metadata', t.backup.metadata, t.backup.metadataHint)}
+                    </div>
+                </Section>
+
+                <Schedule bind:this={schedule} {ask} {reasonOf} disabled={!status} />
+
+                {#if runs}
+                    <Section title={t.backup.history}>
+                        {#if runs.length}
+                            <table class="w-full text-sm" data-testid="history">
+                                <thead class="text-left text-xs text-muted-foreground">
+                                    <tr>
+                                        <th class="pr-3 pb-1 font-medium">{t.backup.command}</th>
+                                        <th class="pr-3 pb-1 font-medium">{t.backup.startedAt}</th>
+                                        <th class="hidden pr-3 pb-1 font-medium sm:table-cell">
+                                            {t.backup.took}
+                                        </th>
+                                        <th class="pb-1 font-medium">{t.backup.result}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {#each runs as run, i (i)}
+                                        <tr class="border-t">
+                                            <td class="py-2 pr-3">
+                                                {t.backup.commands[run.command] ?? run.command}
+                                            </td>
+                                            <td class="py-2 pr-3 figures">
+                                                {moment(run.startedAt, zone)}
+                                            </td>
+                                            <td class="hidden py-2 pr-3 figures sm:table-cell">
+                                                {took(run)}
+                                            </td>
+                                            <td class={['py-2', tone(run.result)]}>
+                                                {t.backup.results[run.result] ?? run.result}
+                                            </td>
+                                        </tr>
+                                    {/each}
+                                </tbody>
+                            </table>
+                        {:else}
+                            <p class="text-muted-foreground">{t.backup.none}</p>
+                        {/if}
+                    </Section>
+                {/if}
+            </div>
         </div>
     {/if}
 </div>
