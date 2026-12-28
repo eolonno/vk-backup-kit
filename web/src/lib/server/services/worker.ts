@@ -7,8 +7,9 @@ import {
     type BackupRun,
     type BackupSchedule,
     type BackupStatus,
+    type SettingsInfo,
 } from '#lib/types/api.ts';
-import { AppError, BadRequest, WorkerError } from '../errors.ts';
+import { AppError, BadRequest, SettingsError, WorkerError } from '../errors.ts';
 
 /** What `src/vkbackup/control.py` answers. */
 const statusSchema = z
@@ -113,6 +114,35 @@ const scheduleSchema = z.object({
     version: z.string().optional(),
 });
 
+const item = z.union([z.string(), z.number()]);
+const settingValue = z.union([item, z.boolean(), z.array(item), z.null()]);
+const settingsSchema = z.object({
+    settings: z.array(
+        z.object({
+            key: z.string(),
+            value: settingValue,
+            source: z.enum(['default', 'file', 'environment']),
+            variable: z.string().nullable(),
+            hidden: z.boolean(),
+            editable: z.boolean(),
+        }),
+    ),
+    text: z.string().nullable(),
+    version: z.string(),
+    writable: z.boolean(),
+});
+/** The worker decides which settings may change, and checks their values. */
+const version = z.string().max(100);
+const changeSchema = z.union([
+    z.strictObject({ version, values: z.record(z.string(), settingValue) }),
+    z.strictObject({ version, text: z.string() }),
+]);
+const changedSchema = z.object({ ok: z.literal(true), version: z.string() });
+const settingRefusedSchema = z.object({
+    error: z.enum(['protected', 'locked', 'invalid']),
+    detail: z.string(),
+});
+
 const MAX_ANSWER = 1e6;
 
 async function readAnswer(response: Response): Promise<unknown> {
@@ -208,6 +238,20 @@ export class WorkerClient {
         await this.#ask('/schedule', okSchema, { body });
     }
 
+    /** Null if the worker is older than the site and cannot tell its settings. */
+    async settings(signal?: AbortSignal): Promise<SettingsInfo | null> {
+        return this.#ask('/settings', settingsSchema, { signal, missing: null });
+    }
+
+    /** Single `values` or the whole `text`. Returns the new version of the file. */
+    async setSettings(change: unknown): Promise<string> {
+        const { success, data } = changeSchema.safeParse(change);
+        if (!success) throw new BadRequest('unknown settings');
+        // A long file takes the worker some seconds.
+        const timeout = AbortSignal.timeout(this.planTimeoutMs);
+        return (await this.#ask('/settings', changedSchema, { body: data, timeout })).version;
+    }
+
     /** Passes an archive on without holding it in memory. The worker ends it if it stands still. */
     async upload(
         body: ReadableStream<Uint8Array>,
@@ -260,6 +304,11 @@ export class WorkerClient {
             });
             const answer = await readAnswer(response);
             if (response.status === 409) throw new AppError(409, refusedSchema.parse(answer).error);
+            if (response.status === 422) {
+                const { error, detail } = settingRefusedSchema.parse(answer);
+                throw new SettingsError(error, detail);
+            }
+            if (response.status === 413) throw new AppError(413, 'too_long');
             if (response.status === 404 && missing !== undefined) return missing;
             if (!response.ok) throw new Error(`status ${response.status}`);
             return schema.parse(answer);

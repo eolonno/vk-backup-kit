@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { ConfigError } from '../errors.ts';
@@ -119,6 +119,17 @@ export class Settings {
         if (Array.isArray(items) && items.every((item) => typeof item === 'string')) return items;
         this.problem(found.name, 'expected an array of strings');
         return null;
+    }
+}
+
+/** Changes whenever `vkbackup.toml` does. */
+export function settingsStamp(env: Env): string {
+    if (!env.VKBACKUP_CONFIG) return '';
+    try {
+        const { ino, mtimeMs, size } = statSync(fromHome(env.VKBACKUP_CONFIG));
+        return `${ino}:${mtimeMs}:${size}`;
+    } catch {
+        return '-';
     }
 }
 

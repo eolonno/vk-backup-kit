@@ -1,7 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { ApiError } from '#lib/types/api.ts';
 import { getApp, type App } from '../app.ts';
-import { AppError, BadRequest, Busy, isAbort, WorkerError } from '../errors.ts';
+import { AppError, BadRequest, Busy, isAbort, SettingsError, WorkerError } from '../errors.ts';
 import { log } from '../log/index.ts';
 
 export function problem(
@@ -29,6 +29,10 @@ export function handle<E extends RequestEvent>(
                 return problem(503, 'too many transfers at once; try again', event, {
                     'Retry-After': '10',
                 });
+            if (error instanceof SettingsError) {
+                const body: ApiError = { error: error.message, detail: error.detail, requestId };
+                return Response.json(body, { status: error.status });
+            }
             if (error instanceof AppError) {
                 if (error.status >= 500)
                     log.warn('request failed', { requestId, route: event.route.id, error });

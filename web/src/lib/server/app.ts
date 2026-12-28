@@ -1,5 +1,8 @@
 import { Catalog } from './db/catalog.ts';
 import { parseConfig, type Config } from './config/index.ts';
+import { settingsStamp } from './config/settings.ts';
+import { ConfigError } from './errors.ts';
+import { Live } from './live.ts';
 import { log, setLevel } from './log/index.ts';
 import { MediaRepository } from './repositories/media.ts';
 import { MessageRepository } from './repositories/messages.ts';
@@ -63,16 +66,32 @@ export async function createApp(config: Config): Promise<App> {
     };
 }
 
-let app: Promise<App> | null = null;
-
-export function getApp(): Promise<App> {
-    app ??= createApp(parseConfig(process.env)).then((created) => {
+/** The site reads `vkbackup.toml` again when it changes, so that nobody has to restart it. */
+const live = new Live<Config, App>({
+    stamp: () => settingsStamp(process.env),
+    read: () => {
+        const config = parseConfig(process.env);
+        // An editor may replace the file in two steps. Without it, everything would be a default.
+        if (started && config.settings === 'missing') throw new ConfigError('the file is gone');
+        return config;
+    },
+    build: async (config) => {
+        const created = await createApp(config);
+        if (started) log.info('the settings have changed', { timezone: config.timezone });
+        started = true;
         // Reads the whole catalog ahead of the first visitor.
         if (created.setup.catalog() === 'ready')
             created.snapshots
                 .get()
                 .catch((error) => log.error('cannot read the catalog', { error }));
         return created;
-    });
-    return app;
+    },
+    refused: (error) =>
+        log.warn('the changed settings are not used', { reason: (error as Error).message }),
+});
+/** Whether there has been an app. A missing file is fine only before that. */
+let started = false;
+
+export function getApp(): Promise<App> {
+    return live.get();
 }

@@ -33,21 +33,21 @@ const HEADERS = {
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
-/** The one address that can be read and changed. */
-const SCHEDULE = '/api/v1/backup/schedule';
+/** The addresses that can be read and changed. */
+const BOTH = ['/api/v1/backup/schedule', '/api/v1/backup/settings'];
 const COMPRESSIBLE = /^(?:text\/html|application\/json|text\/plain)/;
 
 /** The only addresses that take a POST, and only from pages of this site. */
 const CHANGING = new Set([
     '/api/v1/backup/jobs',
     '/api/v1/backup/plan',
-    SCHEDULE,
+    ...BOTH,
     '/api/v1/backup/stop',
     '/api/v1/backup/upload',
 ]);
 
 function allowed(route: string): string {
-    if (route === SCHEDULE) return 'GET, HEAD, POST';
+    if (BOTH.includes(route)) return 'GET, HEAD, POST';
     return CHANGING.has(route) ? 'POST' : 'GET, HEAD';
 }
 
