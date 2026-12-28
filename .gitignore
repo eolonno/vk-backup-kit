@@ -2,6 +2,7 @@
 /state/
 /backup/
 /import/
+/config/
 /vkbackup.toml
 *.sqlite
 *.sqlite-*

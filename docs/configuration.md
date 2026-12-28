@@ -7,6 +7,9 @@ current folder.
 Relative paths are resolved against the folder of the config file, and `~` works. Unknown keys are
 errors, and every message names the key. `vkbackup doctor` checks the rest.
 
+With Docker, the file is `config/vkbackup.toml`, and the first start creates it. See
+[the Docker guide](docker.md#settings).
+
 ## See what is in use
 
 `vkbackup config` prints every setting with its value and where that comes from: `default`, `file`, or

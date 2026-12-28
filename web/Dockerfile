@@ -45,6 +45,7 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/build ./build
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/entrypoint
+COPY docker/container.toml /etc/vkbackup/vkbackup.toml
 
 # The folders are writable for every user, because compose may run the container as your own.
 RUN mkdir -p /data /cache /backup && chmod 1777 /data /cache
@@ -54,9 +55,7 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8080 \
     BODY_SIZE_LIMIT=Infinity \
-    VKBACKUP_CATALOG=/data/catalog.sqlite \
-    VKBACKUP_LOCAL_ROOT=/backup \
-    VKBACKUP_CACHE_DIR=/cache/web
+    VKBACKUP_CONFIG=/etc/vkbackup/vkbackup.toml
 
 USER 10001
 VOLUME ["/cache"]

@@ -61,9 +61,9 @@ as not set. After a change, restart the site. All keys are in the
 | | `HOST`, `PORT` | `0.0.0.0`, `3000` (`8080` in the image) | Address of the server; `viewer.host` and `viewer.port` are for `vkbackup serve` |
 
 Without a file, the catalog is `../state/catalog.sqlite`. `VKBACKUP_PUBLISH_PATH` and
-`VKBACKUP_STATE_DIR` work as on the command line, but `VKBACKUP_CATALOG` wins. The image sets the
-catalog, the backup folder and the folder for thumbnails itself, so change these three there with
-`VKBACKUP_CATALOG`, `VKBACKUP_LOCAL_ROOT` and `VKBACKUP_CACHE_DIR`.
+`VKBACKUP_STATE_DIR` work as on the command line, but `VKBACKUP_CATALOG` wins. The image has a
+small settings file of its own for the catalog, the backup folder and the thumbnails. Your own file
+replaces it, so name these places there as well, or set their variables as `compose.yaml` does.
 
 The older names `VKBACKUP_LOCAL_ROOT`, `VKBACKUP_CACHE_DIR`, `VKBACKUP_THUMB_CACHE_MB` and
 `VKBACKUP_PREFER_ENRICHED` still work, and win over the new ones.

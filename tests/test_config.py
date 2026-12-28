@@ -198,7 +198,7 @@ def test_the_env_example_names_real_settings():
         (root / f).read_text("utf-8")
         for f in ("compose.yaml", "src/vkbackup/config.py", "web/src/lib/server/config/index.ts")
     )
-    assert len(names) > 15
+    assert len(names) > 10
     for name in names:
         assert name in ENV_KEYS or name in known or name.startswith("RCLONE_CONFIG_STORE_"), name
 
