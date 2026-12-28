@@ -9,6 +9,9 @@ const NOT_FOUND = new Set([3, 4]); // rclone exit codes: directory / file not fo
 export interface RcloneOptions {
     remote: string;
     binary?: string;
+    configFile?: string | null;
+    /** For every call, such as `--bwlimit`. */
+    extraArgs?: string[];
     /** Streams at a time. Each is an rclone process with some 50 MB of memory. */
     concurrency?: number;
     /** The same for short work: thumbnails and `stat`. Paused videos must not block it. */
@@ -31,6 +34,7 @@ export class RcloneStorage implements Storage {
     readonly label: string;
     readonly #remote: string;
     readonly #binary: string;
+    readonly #args: string[];
     readonly #streams: Limit;
     readonly #short: Limit;
     readonly #queueMs: number;
@@ -44,6 +48,8 @@ export class RcloneStorage implements Storage {
         const name = remote.split(/[,:]/)[0];
         this.label = name ? `rclone (${name})` : 'rclone';
         this.#binary = options.binary ?? 'rclone';
+        const { configFile, extraArgs = [] } = options;
+        this.#args = [...(configFile ? ['--config', configFile] : []), ...extraArgs];
         this.#streams = new Limit(options.concurrency ?? 6);
         this.#short = new Limit(options.shortConcurrency ?? 3);
         this.#queueMs = options.queueMs ?? 20_000;
@@ -53,7 +59,7 @@ export class RcloneStorage implements Storage {
 
     #spawn(...args: string[]): Reader {
         try {
-            return Bun.spawn([this.#binary, ...args], {
+            return Bun.spawn([this.#binary, ...this.#args, ...args], {
                 stdin: 'ignore',
                 stdout: 'pipe',
                 stderr: 'pipe',

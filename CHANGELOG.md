@@ -24,6 +24,8 @@ All notable changes are listed here. The format follows
   of the archive, each with search, and which files were read. Contact data is left out.
 - The pages of the web app use the whole width of the screen: lists in columns and photos as
   a grid. The coverage page links to the download.
+- The web app reads `vkbackup.toml` as well and has the same names for its variables as the command
+  line. The older names still work.
 - `fetch` also gets the pictures of gifts, albums and the profile, and the archive pages show them.
 - `open_range` for storage backends, with a default for existing plugins.
 - `compose.yaml` with the web app and the worker, and ready-made images. See

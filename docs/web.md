@@ -27,7 +27,7 @@ Without Docker:
 cd web
 bun install && bun run build
 HOST=127.0.0.1 PORT=8080 \
-VKBACKUP_CATALOG=/path/to/state/catalog.sqlite VKBACKUP_LOCAL_ROOT=/path/to/backup \
+VKBACKUP_CONFIG=/path/to/vkbackup.toml \
     bun run start
 ```
 
@@ -36,24 +36,35 @@ network interfaces.
 
 ## Settings
 
-All settings are environment variables. Empty ones count as not set.
+The site reads the same `vkbackup.toml` as the command line. Set `VKBACKUP_CONFIG` to its path. Without
+the file, or for single settings, use environment variables: they win over the file, and empty ones count
+as not set. After a change, restart the site. All keys are in the
+[configuration reference](configuration.md).
 
-| Variable                                           | Default                                 | Meaning                                               |
-| -------------------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
-| `VKBACKUP_CATALOG`                                 | `../state/catalog.sqlite`               | The catalog                                           |
-| `VKBACKUP_STATUS_FILE`                             |                                         | Written by `vkbackup worker`; the setup page shows it |
-| `VKBACKUP_WORKER_SOCKET`                           |                                         | Where `vkbackup worker` takes jobs                    |
-| `VKBACKUP_STORAGE_BACKEND`                         | `local`                                 | `local` or `rclone`                                   |
-| `VKBACKUP_LOCAL_ROOT`                              |                                         | Backup folder, for `local`                            |
-| `VKBACKUP_RCLONE_REMOTE`                           |                                         | For `rclone`, such as `store:Backups/VK`              |
-| `VKBACKUP_RCLONE_BIN`                              | `rclone`                                | The rclone program                                    |
-| `VKBACKUP_CACHE_DIR`                               | a temporary folder                      | Thumbnails                                            |
-| `VKBACKUP_THUMB_CACHE_MB`                          | `500`                                   | Size limit of the thumbnails                          |
-| `VKBACKUP_TIMEZONE`                                | `UTC+03:00`                             | For all times, such as `Europe/Berlin`                |
-| `VKBACKUP_PREFER_ENRICHED`                         | `true`                                  | Show the copies with added metadata, if there are any |
-| `VKBACKUP_VIEWER_ALLOWED_HOSTS`                    |                                         | Names under which the site is opened, see below       |
-| `LOG_LEVEL`                                        | `info`                                  | `debug`, `info`, `warn`, `error` or `silent`          |
-| `HOST`, `PORT`                                     | `0.0.0.0`, `3000` (`8080` in the image) | Address of the server                                 |
+| Key in the file | Variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `publish.path`, else `state.dir` | `VKBACKUP_CATALOG` | `state/catalog.sqlite` | The catalog |
+| `worker.status_file` | `VKBACKUP_STATUS_FILE` | | Written by `vkbackup worker`; the setup page shows it |
+| `worker.socket` | `VKBACKUP_WORKER_SOCKET` | | Where `vkbackup worker` takes jobs |
+| `storage.backend` | `VKBACKUP_STORAGE_BACKEND` | `local` | `local` or `rclone` |
+| `storage.options.path` | `VKBACKUP_STORAGE_PATH` | | Backup folder, for `local` |
+| `storage.options.remote` | `VKBACKUP_RCLONE_REMOTE` | | For `rclone`, such as `store:Backups/VK` |
+| `storage.options.config` | `VKBACKUP_RCLONE_CONFIG` | rclone's default | Path of the rclone config file |
+| `storage.options.binary` | `VKBACKUP_RCLONE_BIN` | `rclone` | The rclone program |
+| `storage.options.extra_args` | | | More arguments for every call of rclone |
+| `viewer.cache_dir` | `VKBACKUP_VIEWER_CACHE_DIR` | a temporary folder | Thumbnails |
+| `viewer.thumb_cache_mb` | `VKBACKUP_VIEWER_THUMB_CACHE_MB` | `500` | Size limit of the thumbnails |
+| `viewer.timezone`, else `export.timezone` | `VKBACKUP_VIEWER_TIMEZONE`, else `VKBACKUP_TIMEZONE` | `UTC+03:00` | For all times, such as `Europe/Berlin` |
+| `viewer.prefer_enriched` | `VKBACKUP_VIEWER_PREFER_ENRICHED` | `true` | Show the copies with added metadata, if there are any |
+| `viewer.allowed_hosts` | `VKBACKUP_VIEWER_ALLOWED_HOSTS` | | Names under which the site is opened, see below |
+| `logging.level` | `VKBACKUP_LOG_LEVEL` or `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error`; `LOG_LEVEL` also takes `silent` |
+| | `HOST`, `PORT` | `0.0.0.0`, `3000` (`8080` in the image) | Address of the server; `viewer.host` and `viewer.port` are for `vkbackup serve` |
+
+The older names `VKBACKUP_LOCAL_ROOT`, `VKBACKUP_CACHE_DIR`, `VKBACKUP_THUMB_CACHE_MB` and
+`VKBACKUP_PREFER_ENRICHED` still work, and win over the new ones.
+
+If `enriched.backend` is set, the enriched copies have a storage of their own. The site cannot read that
+one and shows the originals.
 
 rclone reads its own variables, such as `RCLONE_CONFIG` or `RCLONE_CONFIG_STORE_TYPE`.
 
@@ -61,11 +72,12 @@ In the image, `VKBACKUP_CATALOG_REMOTE` (such as `store:Backups/VK/catalog.sqlit
 catalog at every start if the remote one is newer. It needs a writable `/data`. If the download
 fails, the last catalog is used.
 
-The site answers only to IP addresses, names without a dot such as `nas`, `localhost` and names that
-end with `.localhost`. If you open it under another name, such as `vk.example.org` or `nas.local`, put
-that name into `VKBACKUP_VIEWER_ALLOWED_HOSTS`; several are separated by commas. This keeps other
-websites from reading your messages and starting backups through your browser. It relies on your own
-network: whoever controls the names there could still point one of them to the site.
+The site answers only to IP addresses, names without a dot such as `nas`, `localhost` and names that end
+with `.localhost`. If you open it under another name, such as `vk.example.org` or `nas.local`, put that
+name into `viewer.allowed_hosts` or `VKBACKUP_VIEWER_ALLOWED_HOSTS`; there, several are separated by
+commas. This keeps other websites from reading your messages and starting backups through your browser.
+It relies on your own network: whoever controls the names there could still point one of them to the
+site.
 
 ## Start backups from the site
 

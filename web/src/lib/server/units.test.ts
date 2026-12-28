@@ -294,6 +294,25 @@ else tail -c "+$(($3 + 1))" "$file" | head -c "$5"; fi
         20_000,
     );
 
+    test('every call gets the config file and the extra arguments', async () => {
+        const seen = join(root, 'arguments.txt');
+        const recorder = join(root, 'rclone-recorder');
+        writeFileSync(recorder, `#!/bin/sh\necho "$@" >> '${seen}'\nprintf '{"Size": 10}'\n`);
+        chmodSync(recorder, 0o755);
+        const custom = new RcloneStorage({
+            remote: 'remote:',
+            binary: recorder,
+            configFile: '/r.conf',
+            extraArgs: ['--bwlimit', '2M'],
+        });
+        await custom.stat('a.txt');
+        await read(custom.read('a.txt', { start: 0, length: 12 }));
+        const calls = (await Bun.file(seen).text()).trim().split('\n');
+        expect(calls).toHaveLength(2);
+        expect(calls[0]).toStartWith('--config /r.conf --bwlimit 2M lsjson ');
+        expect(calls[1]).toStartWith('--config /r.conf --bwlimit 2M cat ');
+    });
+
     test('does not show credentials of a remote', () => {
         const remote = ':webdav,url=https://x,pass=secret:dir';
         expect(new RcloneStorage({ remote }).label).toBe('rclone');
