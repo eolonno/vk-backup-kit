@@ -629,6 +629,130 @@ export const en = {
         searchFor: (text: string) => `Search messages for “${text}”`,
         none: 'Nothing found',
     },
+    settings: {
+        title: 'Settings',
+        tabs: { label: 'Backup pages', backup: 'Backup', form: 'Settings', advanced: 'Advanced' },
+        save: 'Save',
+        discard: 'Discard changes',
+        again: 'Try again',
+        saved: 'The settings were saved.',
+        reload: 'The settings were saved, but could not be loaded again. Reload the page.',
+        leave: 'Your changes are not saved. Leave this page anyway?',
+        unsure: 'No clear answer. Reload the page and check the settings before you try again.',
+        locked: (variable: string) => `Set by the variable ${variable}. Change it there.`,
+        readOnly:
+            'The worker cannot write to `vkbackup.toml`, so nothing can be changed here. Change the file itself, or check who owns it.',
+        noWorker: {
+            title: 'There is no worker',
+            hint: 'Without it, change the settings in vkbackup.toml.',
+        },
+        old: {
+            title: 'The worker is too old',
+            hint: 'Update it to change settings here.',
+        },
+        away: {
+            title: 'The settings could not be loaded',
+            hint: 'Either the worker does not answer, or vkbackup.toml has a mistake. The log of the worker names it.',
+        },
+        refused: {
+            invalid: (detail) => `Not saved. ${detail}`,
+            protected: (key) => `Not saved. ${key} can only be changed in the file itself.`,
+            locked: (key) => `Not saved. ${key} is set by a variable. Change it there.`,
+            changed: () =>
+                'The settings were changed elsewhere. Your changes are still here. Check them, and save again.',
+            read_only: () => 'Not saved. The worker cannot write to the settings file.',
+            not_saved: () => 'Not saved. Check whether the disk is full.',
+            bad_settings: () =>
+                'Not saved. The settings file has a mistake. The log of the worker names it.',
+            too_long: () => 'Not saved. The text is too long for the site.',
+        } as Record<string, (detail: string) => string>,
+        refusedOther: 'The site refused this. Reload the page and try again.',
+        groups: {
+            scope: { title: 'What is downloaded', hint: 'Files that are already stored stay.' },
+            pace: { title: 'Pace of downloads', hint: 'An empty field brings back the default.' },
+            archive: { title: 'Archive', hint: 'Used when an archive is imported.' },
+            site: { title: 'This site', hint: 'Used at once, without a restart.' },
+        },
+        advanced: {
+            title: 'The file vkbackup.toml',
+            changed:
+                'Not saved. The file was changed elsewhere. Copy your changes, reload the page, and make them again.',
+            hint: 'You can change most settings here. The site refuses changes to storage, folders, programs and network access, because it has no login. Change those with a text editor on the server.',
+            hidden: 'Lines such as `#:hidden 1` may contain a password. Leave them as they are, and they are kept.',
+            noText: 'The text cannot be shown here. The file may be too long, or it is not certain that all passwords were found. The other settings can still be changed on the Settings page.',
+        },
+        fields: {
+            'scope.attachment_types': {
+                label: 'Types of attachments',
+                hint: 'With none selected, all types are downloaded.',
+            },
+            'scope.chat_kinds': {
+                label: 'Kinds of chats',
+                hint: 'With none selected, all chats are included.',
+            },
+            'scope.include_chats': {
+                label: 'Only these chats',
+                hint: 'One in each line: the number of a chat, or its name. * stands for any letters. Empty means all chats.',
+            },
+            'scope.exclude_chats': {
+                label: 'Leave out these chats',
+                hint: 'Written in the same way.',
+            },
+            'scope.date_from': {
+                label: 'Messages from',
+                hint: 'Leaves out attachments of older messages.',
+            },
+            'scope.date_to': {
+                label: 'Messages until',
+                hint: 'Leaves out attachments of newer messages.',
+            },
+            'scope.own_uploads_only': {
+                label: 'Only files that I sent',
+                hint: 'Leaves out what others sent to you.',
+            },
+            'fetch.interval_s': {
+                label: 'Pause between requests, in seconds',
+                hint: 'Short pauses are faster, but VK may block you.',
+            },
+            'fetch.jitter_s': {
+                label: 'Random extra pause, in seconds',
+                hint: 'Up to this much is added to each pause.',
+            },
+            'fetch.per_host_interval_s': {
+                label: 'Pause for the same server, in seconds',
+                hint: 'Between two requests to one server of VK.',
+            },
+            'fetch.max_attempts': {
+                label: 'Attempts for each file',
+                hint: 'After that, the file counts as failed.',
+            },
+            'fetch.max_file_mb': {
+                label: 'Largest file, in MB',
+                hint: 'Larger files are left out. 0 means no limit.',
+            },
+            'export.timezone': {
+                label: 'Time zone of the archive',
+                hint: 'Such as UTC+03:00 or Europe/Berlin. The times in the archive are read in this zone.',
+            },
+            'viewer.timezone': {
+                label: 'Time zone of this site',
+                hint: 'Empty means the same as in the archive. The schedule uses it too.',
+            },
+            'export.owner_name': {
+                label: 'Your name',
+                hint: 'Shown for your own messages. Empty means the name from the archive.',
+            },
+            'viewer.thumb_cache_mb': {
+                label: 'Space for small previews, in MB',
+                hint: 'The oldest previews are deleted when it is full.',
+            },
+            'viewer.prefer_enriched': {
+                label: 'Show copies with added details',
+                hint: 'If there are any. Otherwise the original files are shown.',
+            },
+        },
+    },
+
     setup: {
         title: 'Set up your backup',
         intro: 'Your chats appear here as soon as the archive from VK is imported.',

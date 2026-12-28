@@ -3,6 +3,28 @@ import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { BACKUP_SOCKET, BACKUP_URL, PREFIX_BACKUP_URL } from '../../playwright.config.ts';
+import type { Setting, SettingsInfo, SettingValue } from '../../src/lib/types/api.ts';
+
+const setting = (key: string, value: SettingValue, more: Partial<Setting> = {}): Setting => ({
+    ...{ key, value, source: 'default', variable: null, hidden: false, editable: true },
+    ...more,
+});
+const settingsNow = (): SettingsInfo => ({
+    settings: [
+        setting('scope.attachment_types', []),
+        setting('scope.include_chats', ['Fam*', 7]),
+        setting('fetch.interval_s', 1),
+        setting('export.owner_name', ''),
+        setting('viewer.timezone', 'UTC', {
+            source: 'environment',
+            variable: 'VKBACKUP_VIEWER_TIMEZONE',
+        }),
+        setting('viewer.prefer_enriched', true),
+    ],
+    text: '# mine\n[storage]\n#:hidden 1\n',
+    version: 'v1',
+    writable: true,
+});
 
 /** A made-up worker, so that the tests decide what happens and nothing is downloaded. */
 test.use({ baseURL: BACKUP_URL });
@@ -26,6 +48,10 @@ let plans: { files: number; seconds: number }[] = [];
 let planDelay = 0;
 /** Null for a worker that is too old for a schedule. */
 let planned: { schedule: object; next: object; timezone: string; version?: string } | null = null;
+/** Null for a worker that is too old for settings. */
+let settings: SettingsInfo | null = null;
+/** Answers the next change of the settings with this, instead of saving it. */
+let refuseSettings: { code: number; body: object } | null = null;
 /** Bytes of the archives that arrived, and whether the worker stops reading in the middle. */
 let uploads: { bytes: number; complete: boolean }[] = [];
 let standStill = false;
@@ -42,6 +68,7 @@ test.beforeEach(async () => {
     [uploads, standStill, refuseEarly] = [[], false, false];
     planned = { schedule: {}, next: {}, timezone: 'UTC+03:00' };
     uploadDelay = 0;
+    [settings, refuseSettings] = [settingsNow(), null];
     server = createServer((request, response) => {
         if (request.url === '/upload') {
             const upload = { bytes: 0, complete: false };
@@ -80,7 +107,22 @@ test.beforeEach(async () => {
             if (request.url === '/runs') return reply(200, { runs });
             if (request.url === '/schedule' && request.method === 'GET')
                 return planned ? reply(200, planned) : reply(404, { error: 'not_found' });
+            if (request.url === '/settings' && request.method === 'GET')
+                return settings ? reply(200, settings) : reply(404, { error: 'not_found' });
             posts.push({ path: request.url!, body: JSON.parse(body) });
+            if (request.url === '/settings') {
+                if (refuseSettings) {
+                    const { code, body: refusal } = refuseSettings;
+                    refuseSettings = null;
+                    return reply(code, refusal);
+                }
+                const sent = JSON.parse(body) as { values?: Record<string, SettingValue> };
+                const changed = settings!.settings.map((s) =>
+                    sent.values && s.key in sent.values ? { ...s, value: sent.values[s.key]! } : s,
+                );
+                settings = { ...settings!, settings: changed, version: 'v2' };
+                return reply(200, { ok: true, version: 'v2' });
+            }
             if (refuse) return reply(409, { error: refuse });
             if (request.url === '/schedule') {
                 const sent = JSON.parse(body) as Record<string, object> & { version?: string };
@@ -1492,7 +1534,10 @@ test('a link to the same page does not ask about the upload', async ({ page }) =
         questions++;
         return dialog.accept();
     });
-    await page.getByRole('link', { name: 'Backup', exact: true }).click();
+    await page
+        .getByLabel('Main', { exact: true })
+        .getByRole('link', { name: 'Backup', exact: true })
+        .click();
     await page.waitForTimeout(300);
     expect(questions).toBe(0);
     await expect(page.getByRole('progressbar', { name: 'Uploading' })).toBeVisible();
@@ -1640,3 +1685,152 @@ test('a click into the search of the list itself leaves it open', async ({ page 
     await page.waitForTimeout(300);
     await expect(all).toBeVisible();
 });
+
+const saveSettings = (page: Page) => page.getByRole('button', { name: 'Save', exact: true });
+
+test('settings: sends only what was changed', async ({ page }) => {
+    await page.goto('/backup');
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(saveSettings(page)).toBeDisabled();
+    await page.getByLabel('Pause between requests').fill('2.5');
+    await page.getByLabel('Photos').check();
+    await page.getByLabel('Only these chats').fill('Fam*\n7\n 12 \n');
+    await page.getByLabel('Show copies with added details').uncheck();
+    await saveSettings(page).click();
+    await expect(page.getByText('The settings were saved.')).toBeVisible();
+    expect(posts).toEqual([
+        {
+            path: '/settings',
+            body: {
+                version: 'v1',
+                values: {
+                    'scope.attachment_types': ['photo'],
+                    'scope.include_chats': ['Fam*', 7, 12],
+                    'fetch.interval_s': 2.5,
+                    'viewer.prefer_enriched': false,
+                },
+            },
+        },
+    ]);
+    await expect(saveSettings(page)).toBeDisabled();
+});
+
+test('settings: an empty field brings back the default', async ({ page }) => {
+    await page.goto('/backup/settings');
+    await page.getByLabel('Pause between requests').fill('');
+    await saveSettings(page).click();
+    await expect.poll(() => posts).toHaveLength(1);
+    expect(posts[0]!.body).toEqual({ version: 'v1', values: { 'fetch.interval_s': null } });
+});
+
+test('settings: a value from a variable is locked', async ({ page }) => {
+    await page.goto('/backup/settings');
+    await expect(page.getByLabel('Time zone of this site')).toBeDisabled();
+    await expect(page.getByText('VKBACKUP_VIEWER_TIMEZONE')).toBeVisible();
+});
+
+test('settings: says why something was refused, and keeps it', async ({ page }) => {
+    await page.goto('/backup/settings');
+    const pause = page.getByLabel('Pause between requests');
+    await pause.fill('0');
+    refuseSettings = { code: 422, body: { error: 'invalid', detail: 'from 0.5 to 3600' } };
+    await saveSettings(page).click();
+    await expect(page.getByRole('alert')).toContainText('from 0.5 to 3600');
+    await expect(pause).toHaveValue('0');
+    await page.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(pause).toHaveValue('1');
+});
+
+test('settings: keeps what others have changed', async ({ page }) => {
+    await page.goto('/backup/settings');
+    await page.getByLabel('Pause between requests').fill('3');
+    settings = { ...settingsNow(), version: 'v9' };
+    settings.settings = settings.settings.map((s) =>
+        s.key === 'export.owner_name' ? { ...s, value: 'Olga' } : s,
+    );
+    refuseSettings = { code: 409, body: { error: 'changed' } };
+    await saveSettings(page).click();
+    await expect(page.getByRole('alert')).toContainText('changed elsewhere');
+    await expect(page.getByLabel('Your name')).toHaveValue('Olga');
+    await saveSettings(page).click();
+    await expect.poll(() => posts).toHaveLength(2);
+    expect(posts[1]!.body).toEqual({ version: 'v9', values: { 'fetch.interval_s': 3 } });
+});
+
+test('settings: asks before changes are lost', async ({ page }) => {
+    await page.goto('/backup/settings');
+    await page.getByLabel('Your name').fill('Olga');
+    const answers = [false, true];
+    const asked: string[] = [];
+    page.on('dialog', (dialog) => {
+        const leave = answers[asked.length];
+        asked.push(dialog.message());
+        void (leave ? dialog.accept() : dialog.dismiss());
+    });
+    const advanced = page.getByRole('link', { name: 'Advanced', exact: true });
+    await advanced.click();
+    await expect.poll(() => asked).toHaveLength(1);
+    expect(asked[0]).toContain('Your changes are not saved.');
+    await expect(page).toHaveURL(/\/backup\/settings$/);
+    await expect(page.getByLabel('Your name')).toHaveValue('Olga');
+    await advanced.click();
+    await expect(page.getByLabel('The file vkbackup.toml')).toBeVisible();
+    expect(asked).toHaveLength(2);
+});
+
+test('settings: the whole file can be changed', async ({ page }) => {
+    settings!.text = settings!.text!.replaceAll('\n', '\r\n');
+    await page.goto('/backup/settings/advanced');
+    const text = page.getByLabel('The file vkbackup.toml');
+    await expect(text).toHaveValue('# mine\n[storage]\n#:hidden 1\n');
+    await expect(saveSettings(page)).toBeDisabled();
+    await text.fill('# ours\n[storage]\n#:hidden 1\n');
+    refuseSettings = { code: 422, body: { error: 'protected', detail: 'storage.backend' } };
+    await saveSettings(page).click();
+    await expect(page.getByRole('alert')).toContainText('storage.backend can only be changed');
+    await saveSettings(page).click();
+    await expect(page.getByText('The settings were saved.')).toBeVisible();
+    expect(posts[1]!.body).toEqual({
+        version: 'v1',
+        text: '# ours\r\n[storage]\r\n#:hidden 1\r\n',
+    });
+});
+
+test('settings: an old text never replaces a newer file', async ({ page }) => {
+    await page.goto('/backup/settings/advanced');
+    const text = page.getByLabel('The file vkbackup.toml');
+    await text.fill('# ours\n');
+    settings = { ...settingsNow(), version: 'v9' };
+    for (const count of [1, 2]) {
+        refuseSettings = { code: 409, body: { error: 'changed' } };
+        await saveSettings(page).click();
+        await expect.poll(() => posts).toHaveLength(count);
+        await expect(page.getByRole('alert')).toContainText('reload the page');
+        await expect(saveSettings(page)).toBeEnabled();
+    }
+    expect(posts.map(({ body }) => (body as { version: string }).version)).toEqual(['v1', 'v1']);
+    await expect(text).toHaveValue('# ours\n');
+});
+
+test('settings: says when they cannot be shown or changed', async ({ page }) => {
+    settings = { ...settingsNow(), writable: false, text: null };
+    await page.goto('/backup/settings');
+    await expect(page.getByLabel('Your name')).toBeDisabled();
+    await expect(page.getByText('nothing can be changed here')).toBeVisible();
+    await page.goto('/backup/settings/advanced');
+    await expect(page.getByText('The text cannot be shown here.')).toBeVisible();
+    settings = null;
+    await page.goto('/backup/settings');
+    await expect(page.getByText('The worker is too old')).toBeVisible();
+});
+
+for (const path of ['/backup/settings', '/backup/settings/advanced'])
+    test(`${path} fits on a small phone`, async ({ page }) => {
+        await page.setViewportSize({ width: 320, height: 640 });
+        await page.goto(path);
+        await expect(saveSettings(page)).toBeVisible();
+        const wide = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(wide).toBe(0);
+    });
