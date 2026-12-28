@@ -41,8 +41,9 @@ the file, or for single settings, use environment variables: they win over the f
 as not set. All keys are in the [configuration reference](configuration.md).
 
 The site uses changes in the file without a restart. If the changed file has a mistake, the site keeps
-the settings from before and writes the reason to its log. Changed variables need a restart, and the worker
-needs one for `worker.socket` and `state.dir`.
+the settings from before and writes the reason to its log. Changed variables need a restart, and the
+worker needs one for `worker.socket` and `state.dir`. The site also ignores a file without any settings
+while it runs, because an editor may be writing it.
 
 With a worker, you can also change settings on the site, under **Backup**:
 

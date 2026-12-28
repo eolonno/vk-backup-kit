@@ -85,17 +85,22 @@
         return Array.isArray(value) ? value.join(', ') : String(value);
     }
 
-    const isChanged = (key: Key) => !!saved[key] && !sameValue(valueOf(key), saved[key].value);
+    const isOpen = (setting?: Setting) =>
+        !!setting && setting.editable && !setting.hidden && !setting.variable;
+    const isChanged = (key: Key) =>
+        isOpen(saved[key]) && !sameValue(valueOf(key), saved[key]!.value);
+    const isUnclear = (key: Key) =>
+        KINDS[key] === 'number' && isChanged(key) && typeof valueOf(key) === 'string';
     const changedKeys = $derived(KEYS.filter(isChanged));
 
     function onload(info: SettingsInfo, afterSave: boolean) {
-        const keep = afterSave ? [] : changedKeys;
         const next = Object.fromEntries(info.settings.map((s) => [s.key, s]));
+        // A field that is locked now must not keep a draft, which would replace what nobody sees.
+        const keep = afterSave ? [] : changedKeys.filter((key) => isOpen(next[key]));
         const theirs = keep.filter(
-            (key) => next[key] && !sameValue(next[key].value, saved[key]?.value),
+            (key) => key in elsewhere || !sameValue(next[key]!.value, saved[key]?.value),
         );
-        if (afterSave) elsewhere = {};
-        for (const key of theirs) elsewhere[key] = textOf(next[key]!.value);
+        elsewhere = Object.fromEntries(theirs.map((key) => [key, textOf(next[key]!.value)]));
         for (const key of KEYS)
             if (next[key] && !keep.includes(key)) drafts[key] = fieldOf(key, next[key].value);
         saved = next;
@@ -112,7 +117,7 @@
     }
 
     const control =
-        'w-full rounded-lg border border-input bg-background px-2.5 text-base disabled:opacity-50 md:text-sm';
+        'w-full rounded-lg border border-input bg-background px-2.5 text-base disabled:opacity-50 aria-invalid:border-destructive md:text-sm';
 </script>
 
 <svelte:head><title>{t.settings.title}</title></svelte:head>
@@ -122,7 +127,7 @@
     {#if setting}
         {const texts = $derived(t.settings.fields[key])}
         {const id = $derived(key.replaceAll('.', '-'))}
-        {const locked = $derived(off || setting.hidden || !!setting.variable || !setting.editable)}
+        {const locked = $derived(off || !isOpen(setting))}
         {const several = $derived(kind === 'categories' || kind === 'chats')}
         <div
             class="min-w-0 py-4"
@@ -180,6 +185,7 @@
                         id="{id}-field"
                         type="text"
                         inputmode="decimal"
+                        aria-invalid={isUnclear(key) || undefined}
                         autocomplete="off"
                         class={[control, 'h-11 max-w-40 md:h-9']}
                         aria-describedby="{id}-hint"
@@ -224,6 +230,10 @@
     change={() => ({
         values: Object.fromEntries(changedKeys.map((key) => [key, valueOf(key)])),
     })}
+    problem={() => {
+        const key = changedKeys.find(isUnclear);
+        return key ? t.settings.notNumber(t.settings.fields[key].label) : '';
+    }}
     {onload}
     onreset={reset}
 >

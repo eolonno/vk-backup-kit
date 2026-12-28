@@ -36,8 +36,12 @@ export function chatsOf(text: string, before: (string | number)[]): SettingValue
     );
 }
 
-/** `1,5` is 1.5. Anything else that is no number goes to the worker, which says what is wrong. */
+/**
+ * `1,5` is 1.5. What is not clearly a number stays a text, and must not be saved: `1,000` can be 1 or
+ * 1000.
+ */
 export function numberOf(text: string): SettingValue {
-    const plain = text.trim().replace(',', '.');
-    return /^\d+(?:\.\d+)?$/.test(plain) ? Number(plain) : settled(plain);
+    const plain = text.trim();
+    const clear = /^-?\d{1,15}(?:[.,]\d{1,15})?$/.test(plain) && !/^-?[1-9]\d*,\d{3}$/.test(plain);
+    return clear ? Number(plain.replace(',', '.')) : settled(plain);
 }

@@ -29,6 +29,13 @@ test('numbers may have a comma', () => {
         null,
         '1 000',
         '1e3',
-        '-1',
+        -1,
     ]);
+});
+
+test('a number that is not clear stays a text', () => {
+    for (const text of ['1,000', '12,500', '9'.repeat(400), '1.2.3', 'abc'])
+        expect(numberOf(text)).toBe(text);
+    expect(numberOf('0,125')).toBe(0.125);
+    expect(numberOf('1.000')).toBe(1);
 });

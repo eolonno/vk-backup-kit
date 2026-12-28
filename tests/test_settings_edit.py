@@ -405,7 +405,9 @@ def test_an_address_behind_other_letters_is_hidden():
 
 
 @pytest.mark.parametrize("key", ["viewer.timezone", "export.timezone"])
-@pytest.mark.parametrize("zone", ["localtime", "posixrules", "Factory", "+\u0663"])
+@pytest.mark.parametrize(
+    "zone", ["localtime", "posixrules", "Factory", "right/UTC", "posix/UTC", "+\u0663"]
+)
 def test_a_time_zone_that_the_web_app_does_not_know_is_refused(key, zone, monkeypatch):
     # Some systems have files with these names, so Python would take them.
     monkeypatch.setattr("vkbackup.config.ZoneInfo", lambda _name: UTC)
@@ -427,3 +429,21 @@ def test_the_space_for_previews_has_a_limit():
     with pytest.raises(EditError, match="invalid"):
         with_values("", {"viewer.thumb_cache_mb": 2**53})
     assert with_values("", {"viewer.thumb_cache_mb": 100_000})
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("viewer.timezone", "UTC\x1f"),
+        ("export.timezone", "\x1cUTC"),
+        ("logging.level", "\u0131nfo"),
+        ("logging.level", "warn\u0131ng"),
+    ],
+)
+def test_letters_that_only_python_understands_are_refused(key, value):
+    with pytest.raises(EditError, match="invalid"):
+        with_values("", {key: value})
+
+
+def test_spaces_around_a_time_zone_do_no_harm():
+    assert "Europe/Berlin" in with_values("", {"viewer.timezone": " Europe/Berlin "})

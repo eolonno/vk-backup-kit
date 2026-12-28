@@ -1877,3 +1877,49 @@ test('settings: mixed line ends are not all changed', async ({ page }) => {
     await expect.poll(() => posts).toHaveLength(1);
     expect(posts[0]!.body).toEqual({ version: 'v1', text: '# a\n# b\n# c\n' });
 });
+
+test('settings: a draft never replaces a value that has become hidden', async ({ page }) => {
+    await page.goto('/backup/settings');
+    const chats = page.getByLabel('Only these chats');
+    await chats.fill('Work');
+    await page.getByLabel('Your name').fill('Mine');
+    withValue('scope.include_chats', { value: null, hidden: true, source: 'file' });
+    settings!.version = 'v9';
+    refuseSettings = { code: 409, body: { error: 'changed' } };
+    await saveSettings(page).click();
+    await expect(chats).toBeDisabled();
+    await expect(chats).toHaveValue('');
+    await expect(page.getByText('Saved elsewhere')).toHaveCount(0);
+    await saveSettings(page).click();
+    await expect.poll(() => posts).toHaveLength(2);
+    expect(posts[1]!.body).toEqual({ version: 'v9', values: { 'export.owner_name': 'Mine' } });
+});
+
+test('settings: forgets what was saved elsewhere before', async ({ page }) => {
+    await page.goto('/backup/settings');
+    const name = page.getByLabel('Your name');
+    await name.fill('Mine');
+    await page.getByLabel('Pause between requests').fill('3');
+    for (const value of ['Mine', 'Third']) {
+        withValue('export.owner_name', { value });
+        settings!.version = value;
+        refuseSettings = { code: 409, body: { error: 'changed' } };
+        await saveSettings(page).click();
+        await expect(page.getByRole('alert')).toContainText('changed elsewhere');
+        await expect(name).toHaveValue(value);
+    }
+    await name.fill('Fourth');
+    await expect(page.getByText('Saved elsewhere')).toHaveCount(0);
+});
+
+test('settings: a number that is not clear is not sent', async ({ page }) => {
+    await page.goto('/backup/settings');
+    const pause = page.getByLabel('Pause between requests');
+    for (const text of ['1,000', '1e3', 'abc']) {
+        await pause.fill(text);
+        await saveSettings(page).click();
+        await expect(page.getByRole('alert')).toContainText('Write a number such as 1.5');
+        await expect(pause).toHaveValue(text);
+    }
+    expect(posts).toEqual([]);
+});

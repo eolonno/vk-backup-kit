@@ -17,6 +17,8 @@
         /** Whether there is something to save. */
         changed: boolean;
         change: () => Change;
+        /** Why it cannot be saved like this, or nothing. */
+        problem?: () => string;
         /** New settings from the worker. After a save, nothing typed here is kept. */
         onload: (info: SettingsInfo, saved: boolean) => void;
         onreset: () => void;
@@ -24,7 +26,16 @@
         whole?: boolean;
         children: Snippet<[info: SettingsInfo, disabled: boolean]>;
     }
-    let { access, changed, change, onload, onreset, whole = false, children }: Props = $props();
+    let {
+        access,
+        changed,
+        change,
+        problem,
+        onload,
+        onreset,
+        whole = false,
+        children,
+    }: Props = $props();
 
     let info = $state.raw<SettingsInfo | null>(null);
     let trouble = $state<'asking' | 'away' | 'old' | null>('asking');
@@ -66,8 +77,9 @@
 
     async function save() {
         if (!info || !changed || disabled) return;
+        refused = problem?.() ?? '';
+        if (refused) return;
         saving = true;
-        refused = '';
         box?.focus({ preventScroll: true }); // the pressed button turns off
         const answer = await saveSettings(info.version, change());
         if (answer.result === 'saved') {
@@ -144,7 +156,12 @@
                 >
                     {t.settings.discard}
                 </Button>
-                <p role="alert" class="min-w-0 flex-1 basis-64 text-sm wrap-anywhere">{refused}</p>
+                <p
+                    role="alert"
+                    class="min-w-0 flex-1 basis-64 text-sm font-medium wrap-anywhere text-destructive"
+                >
+                    {refused}
+                </p>
             </div>
         </form>
     {:else}

@@ -75,6 +75,7 @@ _LIMITS = {
 _ZONES = ("export.timezone", "viewer.timezone")
 #: Python takes these names where the system has such files, but the web app would not start.
 _NO_ZONES = ("localtime", "posixrules", "factory")
+_NO_ZONE_FOLDERS = ("posix/", "right/")
 #: A comment with a value, or an item of a list that was turned off.
 _VALUE = re.compile(r"""[="]|^[#\s]*'""")
 
@@ -285,7 +286,10 @@ def _hidden_lines(masked: Masked) -> set[int]:
 
 
 def _is_known_zone(name: str) -> bool:
-    return name.isascii() and name.strip().lower() not in _NO_ZONES
+    # Not `strip()`, which also removes control characters that the web app does not.
+    name = name.strip(" ").lower() if name.isascii() else "?"
+    good = re.fullmatch(r"[a-z0-9_+/:-]*", name) and name not in _NO_ZONES
+    return bool(good) and not name.startswith(_NO_ZONE_FOLDERS)
 
 
 def _check_limits(before: dict[Keys, Any], after: dict[Keys, Any]) -> None:
@@ -300,6 +304,8 @@ def _check_limits(before: dict[Keys, Any], after: dict[Keys, Any]) -> None:
             raise EditError("invalid", f"{key}: must be a normal number")
         if key in _ZONES and not _is_known_zone(str(value)):
             raise EditError("invalid", f"{key}: use e.g. 'UTC+03:00' or 'Europe/Berlin'")
+        if key == "logging.level" and not str(value).isascii():  # `upper()` makes I of a dotless i
+            raise EditError("invalid", f"{key}: use e.g. 'INFO'")
         low, high = _LIMITS.get(key, (-math.inf, math.inf))
         if type(value) in (int, float) and not low <= value <= high:
             raise EditError(

@@ -683,6 +683,7 @@ export const ru: Messages = {
         off: 'выключено',
         noScript:
             'Для этой страницы нужен JavaScript. Без него меняйте настройки в файле vkbackup.toml.',
+        notNumber: (label) => `Не сохранено. ${label}: напишите число, например 1,5.`,
         groups: {
             scope: { title: 'Что скачивать', hint: 'Уже сохранённые файлы остаются.' },
             pace: {

@@ -672,6 +672,7 @@ export const en = {
         on: 'on',
         off: 'off',
         noScript: 'This page needs JavaScript. Without it, change the settings in vkbackup.toml.',
+        notNumber: (label: string) => `Not saved. ${label}: Write a number such as 1.5.`,
         groups: {
             scope: { title: 'What is downloaded', hint: 'Files that are already stored stay.' },
             pace: { title: 'Pace of downloads', hint: 'An empty field brings back the default.' },
