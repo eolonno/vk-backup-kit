@@ -8,6 +8,7 @@
     import Thumb from '#lib/components/media/Thumb.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { number, shortDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { ArchiveEntry } from '#lib/types/api.ts';
     import type { PageProps } from './$types';
 
@@ -18,7 +19,9 @@
     let text = $state(untrack(() => data.filter.text));
 
     const address = (text: string, group?: string, page = 1, old = filter.old) =>
-        `/archive/${section}${query({ q: text, group, old: old ? 1 : null, page: page > 1 ? page : null })}`;
+        link(
+            `/archive/${section}${query({ q: text, group, old: old ? 1 : null, page: page > 1 ? page : null })}`,
+        );
 
     /** Albums have a title, the others a word of VK. */
     const groupTitle = ({ id, title }: { id: string; title: string }) =>
@@ -48,7 +51,7 @@
 <PageHeader>
     <div class="min-w-0">
         <h1 class="truncate leading-tight font-semibold">{title}</h1>
-        <a href="/archive" class="text-xs text-muted-foreground hover:underline">
+        <a href={link('/archive')} class="text-xs text-muted-foreground hover:underline">
             {t.archive.title}
         </a>
     </div>
@@ -92,7 +95,7 @@
     {#if list.pending}
         <p class="text-sm text-muted-foreground">
             {t.archive.pending(list.pending)}.
-            <a href="/backup" class={LINK}>{t.backup.title}</a>
+            <a href={link('/backup')} class={LINK}>{t.backup.title}</a>
         </p>
     {/if}
     {#if filter.old}
@@ -157,7 +160,9 @@
                         <div class="min-w-0 flex-1 basis-24 wrap-anywhere">
                             {#snippet named()}
                                 {#if entry.person !== null}
-                                    <a href="/people/{entry.person}" class={LINK}>{name}</a>
+                                    <a href={link(`/people/${entry.person}`)} class={LINK}>
+                                        {name}
+                                    </a>
                                 {:else if entry.link}
                                     <a
                                         href={entry.link}

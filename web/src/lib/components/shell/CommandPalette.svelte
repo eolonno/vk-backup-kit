@@ -11,13 +11,14 @@
     import Avatar from '#lib/components/common/Avatar.svelte';
     import { featureHref, featuresOf } from '#lib/features/registry.ts';
     import { chatName, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { shell } from '#lib/state/shell.svelte.ts';
     import type { Chat } from '#lib/types/api.ts';
     import { matcher } from '#lib/utils/filter.ts';
 
     let { chats }: { chats: Chat[] } = $props();
 
-    const PAGES = [
+    const PAGES: { href: `/${string}`; label: string; icon: typeof House }[] = [
         { href: '/', label: t.nav.home, icon: House },
         { href: '/search', label: t.nav.search, icon: Search },
         ...featuresOf('archive').map((feature) => ({
@@ -36,9 +37,9 @@
     const foundChats = $derived(chats.filter((chat) => matches(chatName(chat))).slice(0, 12));
     const foundPages = $derived(PAGES.filter((entry) => matches(entry.label)));
 
-    function open(href: string) {
+    function open(path: `/${string}`) {
         shell.palette = false;
-        void goto(href);
+        void goto(link(path));
     }
 
     const ITEM =

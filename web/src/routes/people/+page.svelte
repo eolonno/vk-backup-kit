@@ -7,6 +7,7 @@
     import Tabs from '#lib/components/common/Tabs.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { shortDate, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { PEOPLE_KINDS, type PeopleKind } from '#lib/types/api.ts';
     import type { PageProps } from './$types';
 
@@ -17,7 +18,9 @@
     let text = $state(untrack(() => data.filter.text));
 
     const address = (text: string, kind: PeopleKind, page = 1) =>
-        `/people${query({ q: text, kind: kind === 'all' ? null : kind, page: page > 1 ? page : null })}`;
+        link(
+            `/people${query({ q: text, kind: kind === 'all' ? null : kind, page: page > 1 ? page : null })}`,
+        );
 </script>
 
 <svelte:head><title>{t.people.title}</title></svelte:head>
@@ -56,7 +59,7 @@
             {#each list.people as person (person.id)}
                 <li>
                     <a
-                        href="/people/{person.id}"
+                        href={link(`/people/${person.id}`)}
                         class="flex min-h-14 items-center gap-3 rounded-lg px-2 py-2 hover:bg-accent/60 focus-visible:-outline-offset-2"
                     >
                         <Avatar id={person.id} name={person.name} class="size-9 text-xs" />

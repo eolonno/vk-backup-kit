@@ -35,7 +35,7 @@
         const load = async () => {
             observer.disconnect();
             try {
-                const loaded = await loadRecording(file.sha256, abort.signal);
+                const loaded = await loadRecording(mediaUrl(file.sha256), abort.signal);
                 url = loaded.url;
                 recording = loaded;
             } catch {

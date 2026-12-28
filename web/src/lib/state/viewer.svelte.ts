@@ -15,7 +15,8 @@ export class Viewer {
 
     href = (id: number): string => {
         const params = Object.fromEntries(page.url.searchParams);
-        return page.url.pathname + query({ ...params, view: id || null });
+        // Relative, because the server may not know the whole path, see `links.ts`.
+        return page.url.pathname.split('/').at(-1) + query({ ...params, view: id || null });
     };
 
     open = (id: number, event: MouseEvent): void => {

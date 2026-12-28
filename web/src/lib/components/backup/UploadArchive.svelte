@@ -5,6 +5,7 @@
     import { toast } from 'svelte-sonner';
     import { Button } from '#lib/components/ui/button/index.ts';
     import { percent, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type { ApiError } from '#lib/types/api.ts';
 
     interface Props {
@@ -61,7 +62,7 @@
             request.onload = () => resolve(request);
             request.onerror = () => reject(new Error('network'));
             request.onabort = () => reject(new DOMException('cancelled', 'AbortError'));
-            request.open('POST', '/api/v1/backup/upload');
+            request.open('POST', link('/api/v1/backup/upload'));
             request.setRequestHeader('Content-Type', 'application/zip');
             request.send(file);
         });

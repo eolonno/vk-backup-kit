@@ -9,6 +9,7 @@
     import * as Sheet from '#lib/components/ui/sheet/index.ts';
     import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
     import { t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import { shell } from '#lib/state/shell.svelte.ts';
     import { theme } from '#lib/state/theme.svelte.ts';
     import type { LayoutProps } from './$types';
@@ -41,7 +42,7 @@
         event.preventDefault();
         const field = document.querySelector<HTMLInputElement>('[data-search-field]');
         if (field) field.focus();
-        else void goto(page.params.chat ? `/search?chat=${page.params.chat}` : '/search');
+        else void goto(link(page.params.chat ? `/search?chat=${page.params.chat}` : '/search'));
     }
 </script>
 

@@ -1,4 +1,5 @@
 import { t } from './i18n/index.ts';
+import { link } from './links.ts';
 import type {
     Attachment,
     MediaKind,
@@ -21,7 +22,7 @@ export function query(params: Params): string {
 async function get<T>(path: string, params: Params, signal?: AbortSignal): Promise<T> {
     let response: Response;
     try {
-        response = await fetch(`/api/v1/${path}${query(params)}`, { signal });
+        response = await fetch(link(`/api/v1/${path}${query(params)}`), { signal });
     } catch (error) {
         if (signal?.aborted) throw error;
         throw new Error(t.errors.network, { cause: error });
@@ -48,13 +49,13 @@ export const api = {
         (await get<{ people: Participant[] }>('people', { q, chat }, signal)).people,
 };
 
-export const mediaUrl = (sha256: string) => `/api/v1/media/${sha256}`;
-export const downloadUrl = (sha256: string) => `/api/v1/media/${sha256}?download`;
+export const mediaUrl = (sha256: string) => link(`/api/v1/media/${sha256}`);
+export const downloadUrl = (sha256: string) => link(`/api/v1/media/${sha256}?download`);
 export const thumbUrl = (sha256: string, size: 320 | 640) =>
-    `/api/v1/thumbs/${sha256}?size=${size}`;
+    link(`/api/v1/thumbs/${sha256}?size=${size}`);
 
 export const messageHref = (chat: number, message: string) =>
-    `/chats/${chat}?m=${encodeURIComponent(message)}`;
+    link(`/chats/${chat}?m=${encodeURIComponent(message)}`);
 
 /** Photos and videos open in the media viewer. */
 export const isViewable = (attachment: Attachment) =>

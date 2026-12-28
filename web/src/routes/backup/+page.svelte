@@ -13,6 +13,7 @@
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { Button } from '#lib/components/ui/button/index.ts';
     import { chatName, duration, moment, percent, t } from '#lib/i18n/index.ts';
+    import { link } from '#lib/links.ts';
     import type {
         ApiError,
         BackupInfo,
@@ -68,7 +69,7 @@
 
     function ask(path: string, init: RequestInit = {}, limitMs = 12_000) {
         const signal = AbortSignal.timeout(limitMs);
-        return fetch(`/api/v1/backup${path}`, { ...init, signal });
+        return fetch(link(`/api/v1/backup${path}`), { ...init, signal });
     }
 
     async function look(): Promise<[BackupStatus | null, Trouble | null]> {
@@ -473,7 +474,7 @@
                         >
                             {estimating ? t.backup.estimating : t.backup.estimate}
                         </Button>
-                        <Button variant="link" class="h-11 md:h-9" href="/stats/coverage">
+                        <Button variant="link" class="h-11 md:h-9" href={link('/stats/coverage')}>
                             {t.backup.coverage}
                         </Button>
                     </div>
