@@ -1,6 +1,6 @@
 <script lang="ts">
     import Avatar from '#lib/components/common/Avatar.svelte';
-    import { compact, shortDate, t } from '#lib/i18n/index.ts';
+    import { chatName, compact, shortDate, t } from '#lib/i18n/index.ts';
     import type { Chat } from '#lib/types/api.ts';
 
     interface Props {
@@ -25,10 +25,10 @@
     aria-current={active ? 'page' : undefined}
     class="mx-2 flex h-16 items-center gap-3 rounded-lg px-2 hover:bg-accent/60 focus-visible:-outline-offset-2 aria-[current=page]:bg-accent"
 >
-    <Avatar id={chat.id} name={chat.title} />
+    <Avatar id={chat.id} name={chatName(chat)} />
     <span class="min-w-0 flex-1">
         <span class="flex items-baseline gap-2">
-            <span class="truncate text-sm font-medium">{chat.title}</span>
+            <span class="truncate text-sm font-medium">{chatName(chat)}</span>
             {#if chat.lastDate}
                 <time
                     datetime={chat.lastDate}

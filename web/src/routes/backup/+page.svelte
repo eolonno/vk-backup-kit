@@ -12,7 +12,7 @@
     import Picker from '#lib/components/common/Picker.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
     import { Button } from '#lib/components/ui/button/index.ts';
-    import { duration, moment, percent, t } from '#lib/i18n/index.ts';
+    import { chatName, duration, moment, percent, t } from '#lib/i18n/index.ts';
     import type {
         ApiError,
         BackupInfo,
@@ -224,9 +224,9 @@
     function findChats(text: string) {
         const matches = matcher(text);
         return data.chats
-            .filter((chat) => !chats.includes(chat.id) && matches(chat.title))
+            .filter((chat) => !chats.includes(chat.id) && matches(chatName(chat)))
             .slice(0, 30)
-            .map((chat) => ({ id: chat.id, name: chat.title }));
+            .map((chat) => ({ id: chat.id, name: chatName(chat) }));
     }
 
     /** The pressed button is gone, so the focus goes to the one that takes its place. */
@@ -431,13 +431,13 @@
                                         <span
                                             class="flex h-11 max-w-full items-center gap-1 rounded-lg bg-muted pl-3 text-sm md:h-9"
                                         >
-                                            <span class="truncate" title={chat.title}>
-                                                {chat.title}
+                                            <span class="truncate" title={chatName(chat)}>
+                                                {chatName(chat)}
                                             </span>
                                             <button
                                                 type="button"
                                                 class="grid h-full w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50"
-                                                aria-label={t.backup.remove(chat.title)}
+                                                aria-label={t.backup.remove(chatName(chat))}
                                                 data-remove
                                                 onclick={() => removeChat(chat.id, i)}
                                             >

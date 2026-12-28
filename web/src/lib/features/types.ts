@@ -7,7 +7,8 @@ export interface Feature<Data = unknown> {
     /** The folder name and the last part of the address. */
     id: string;
     scope: FeatureScope;
-    title: string;
+    /** A function, because the language depends on the request. */
+    title: () => string;
     /** Loaded on demand, so that charts do not slow down the chats. */
     page: () => Promise<{ default: Component<{ data: Data }> }>;
 }

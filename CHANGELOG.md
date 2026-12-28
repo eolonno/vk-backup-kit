@@ -26,7 +26,9 @@ All notable changes are listed here. The format follows
   a grid. The coverage page links to the download.
 - The web app reads `vkbackup.toml` as well and has the same names for its variables as the command
   line. The older names still work.
+- The web app is also in Russian. It follows the language of the browser, and a button changes it.
 - `fetch` also gets the pictures of gifts, albums and the profile, and the archive pages show them.
+- `vkbackup config` shows every setting and where its value comes from, without passwords.
 - `open_range` for storage backends, with a default for existing plugins.
 - `compose.yaml` with the web app and the worker, and ready-made images. See
   [docs/docker.md](docs/docker.md).

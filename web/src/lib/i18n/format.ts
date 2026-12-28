@@ -2,43 +2,65 @@
  * Numbers and dates. Days arrive from the API as `YYYY-MM-DD` in the configured time zone, so
  * they are formatted as they are, never converted to the time zone of the browser.
  */
-export const LOCALE = 'en-GB';
+import { language, LOCALES, type Language } from './language.ts';
 
-const plain = new Intl.NumberFormat(LOCALE);
-const compactNumber = new Intl.NumberFormat(LOCALE, {
-    notation: 'compact',
-    maximumFractionDigits: 1,
-});
-const plural = new Intl.PluralRules(LOCALE);
+const formatters = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat | Intl.PluralRules>();
+/** Making a formatter is slow, so each one is kept. */
+function kept<T extends Intl.NumberFormat | Intl.DateTimeFormat | Intl.PluralRules>(
+    kind: string,
+    options: object,
+    make: (locale: string) => T,
+): T {
+    const locale = LOCALES[language()];
+    const key = `${locale} ${kind} ${JSON.stringify(options)}`;
+    let formatter = formatters.get(key) as T | undefined;
+    if (!formatter) formatters.set(key, (formatter = make(locale)));
+    return formatter;
+}
 
-export const number = (n: number): string => plain.format(n);
-export const compact = (n: number): string => compactNumber.format(n);
+const numeric = (n: number, options: Intl.NumberFormatOptions = {}): string =>
+    kept('number', options, (locale) => new Intl.NumberFormat(locale, options)).format(n);
 
-export function count(n: number, one: string, other: string): string {
-    return `${number(n)} ${plural.select(n) === 'one' ? one : other}`;
+export const number = (n: number): string => numeric(n);
+export const compact = (n: number): string =>
+    numeric(n, { notation: 'compact', maximumFractionDigits: 1 });
+
+/** The form of a word for a whole number. English has two, Russian three: 1, 2 to 4, and 5. */
+export function plural(n: number, one: string, few: string, many = few): string {
+    const rule = kept('plural', {}, (locale) => new Intl.PluralRules(locale)).select(n);
+    return rule === 'one' ? one : rule === 'few' ? few : many;
+}
+
+export function count(n: number, one: string, few: string, many = few): string {
+    return `${number(n)} ${plural(n, one, few, many)}`;
 }
 
 export function percent(part: number, whole: number): string {
-    if (!whole) return '0%';
+    const show = (share: number, digits: number) =>
+        numeric(share, { style: 'percent', maximumFractionDigits: digits });
+    if (!whole) return show(0, 0);
     const share = part / whole;
-    if (share > 0 && share < 0.001) return '<0.1%';
+    if (share > 0 && share < 0.001) return `<${show(0.001, 1)}`;
     // Never round up to a full score.
-    if (share < 1 && share > 0.999) return '99.9%';
-    return new Intl.NumberFormat(LOCALE, {
-        style: 'percent',
-        maximumFractionDigits: share < 0.1 || share > 0.9 ? 1 : 0,
-    }).format(share);
+    if (share < 1 && share > 0.999) return show(0.999, 1);
+    return show(share, share < 0.1 || share > 0.9 ? 1 : 0);
 }
 
+const UNITS: Record<Language, string[]> = {
+    en: ['B', 'KB', 'MB', 'GB', 'TB'],
+    ru: ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'],
+};
+
 export function bytes(n: number): string {
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const units = UNITS[language()];
     let unit = 0;
     let value = n;
     while (value >= 999.5 && unit < units.length - 1) {
         value /= 1000;
         unit++;
     }
-    return `${value.toFixed(unit && value < 99.95 ? 1 : 0).replace(/\.0$/, '')} ${units[unit]}`;
+    const digits = unit && value < 99.95 ? 1 : 0;
+    return `${numeric(value, { maximumFractionDigits: digits, useGrouping: false })} ${units[unit]}`;
 }
 
 export function duration(seconds: number): string {
@@ -49,26 +71,43 @@ export function duration(seconds: number): string {
     return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
+type RoughUnit = 'minute' | 'hour' | 'day';
+const ROUGHLY: Record<Language, { short: string; about: (n: number, unit: RoughUnit) => string }> =
+    {
+        en: {
+            short: 'less than a minute',
+            about: (n, unit) => `about ${count(n, unit, `${unit}s`)}`,
+        },
+        ru: {
+            short: 'меньше минуты',
+            about: (n, unit) => {
+                // After "около", the word has the same form for 2 and 5.
+                const few = { minute: 'минуты', hour: 'часа', day: 'дня' };
+                const many = { minute: 'минут', hour: 'часов', day: 'дней' };
+                return `около ${count(n, few[unit], many[unit])}`;
+            },
+        },
+    };
+
 /** `about 6 minutes`, for estimates. */
 export function roughTime(seconds: number): string {
+    const { short, about } = ROUGHLY[language()];
     const minutes = Math.round(seconds / 60);
-    if (minutes < 1) return 'less than a minute';
-    if (minutes < 90) return `about ${count(minutes, 'minute', 'minutes')}`;
+    if (minutes < 1) return short;
+    if (minutes < 90) return about(minutes, 'minute');
     const hours = Math.round(seconds / 3600);
-    if (hours < 48) return `about ${count(hours, 'hour', 'hours')}`;
-    return `about ${count(Math.round(seconds / 86_400), 'day', 'days')}`;
+    return hours < 48 ? about(hours, 'hour') : about(Math.round(seconds / 86_400), 'day');
 }
 
-const formats = new Map<string, Intl.DateTimeFormat>();
 function format(date: Date, options: Intl.DateTimeFormatOptions): string {
-    const key = JSON.stringify(options);
-    let formatter = formats.get(key);
-    if (!formatter) {
-        formatter = new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', ...options });
-        formats.set(key, formatter);
-    }
-    return formatter.format(date);
+    const all = { timeZone: 'UTC', ...options };
+    const text = kept('date', all, (locale) => new Intl.DateTimeFormat(locale, all)).format(date);
+    // Russian dates end with a short word for "year", which only takes space here.
+    return text.replace(/\sг\./, '');
 }
+
+/** Russian writes months in lower case, also where a heading starts with one. */
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const parse = (iso: string) => new Date(`${iso.length === 7 ? `${iso}-01` : iso}T00:00:00Z`);
 
@@ -81,11 +120,12 @@ export const fullDate = (iso: string) =>
 /** `24 Dec 2026` */
 export const shortDate = (iso: string) =>
     format(parse(iso), { day: 'numeric', month: 'short', year: 'numeric' });
+const monthYear = (iso: string) => format(parse(iso), { month: 'long', year: 'numeric' });
 /** `December 2026` */
-export const monthName = (iso: string) => format(parse(iso), { month: 'long', year: 'numeric' });
+export const monthName = (iso: string) => capital(monthYear(iso));
 /** `March – August 2020`, for months of the same year. */
 export const monthRange = (from: string, to: string) =>
-    `${format(parse(from), { month: 'long' })} – ${monthName(to)}`;
+    `${capital(format(parse(from), { month: 'long' }))} – ${monthYear(to)}`;
 /** `Dec` */
 export const shortMonth = (iso: string) => format(parse(iso), { month: 'short' });
 
