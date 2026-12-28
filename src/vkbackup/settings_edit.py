@@ -60,6 +60,8 @@ _LIMITS = {
     "fetch.interval_s": (0.5, 3600),
     "fetch.per_host_interval_s": (1, 3600),
     "fetch.session.interval_s": (2, 3600),
+    "fetch.jitter_s": (0, 3600),
+    "fetch.session.jitter_s": (0, 3600),
     "fetch.base_backoff_s": (5, 3600),
     "fetch.max_backoff_s": (60, 86400),
     "fetch.max_retry_after_s": (60, 86400),
@@ -354,6 +356,7 @@ def with_values(text: str, values: object) -> str:
         raise EditError("invalid", "this file cannot be changed here; edit it by hand")
     if "\r\n" in text and "\n" not in text.replace("\r\n", ""):
         out = out.replace("\r\n", "\n").replace("\n", "\r\n")
+    check_alone(out)  # first, because `mask` takes no wrong file either, but gives no reason
     if mask(out) is None and mask(text) is not None:  # the site could not show it any more
         raise EditError("invalid", "too long for the site; edit the file by hand")
     return out

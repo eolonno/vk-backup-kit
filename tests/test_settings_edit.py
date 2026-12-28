@@ -377,3 +377,27 @@ def test_the_name_of_an_option_is_not_repeated():
     with pytest.raises(EditError) as caught:
         with_text(text, text + "hunter2 = 1\n")
     assert (caught.value.code, caught.value.detail) == ("protected", "storage.options")
+
+
+@pytest.mark.parametrize(
+    ("values", "reason"),
+    [
+        ({"export.timezone": "Nowhere"}, "unknown timezone"),
+        ({"scope.chat_kinds": ["x"]}, r"scope\.chat_kinds"),
+        ({"scope.date_from": "2021-01-01", "scope.date_to": "2020-01-01"}, "is after"),
+    ],
+)
+def test_a_wrong_value_is_refused_with_its_own_reason(values, reason):
+    with pytest.raises(EditError, match=reason):
+        with_values("[export]\n", values)
+
+
+@pytest.mark.parametrize("key", ["fetch.jitter_s", "fetch.session.jitter_s"])
+def test_a_random_pause_cannot_last_for_ever(key):
+    with pytest.raises(EditError, match="invalid"):
+        with_values("", {key: 1e308})
+    assert with_values("", {key: 0})
+
+
+def test_an_address_behind_other_letters_is_hidden():
+    assert "hunter2" not in shown("# my_https://u:hunter2@h/\n[export]\n")

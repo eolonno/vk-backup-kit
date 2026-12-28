@@ -275,3 +275,28 @@ def test_a_huge_number_gets_an_answer(control: Control):
             400,
             422,
         )
+
+
+def test_a_huge_number_in_the_file_gets_an_answer_too(control: Control):
+    with control:
+        config = control.box.root / "vkbackup.toml"
+        config.write_text(
+            f"{config.read_text('utf-8')}\n[fetch]\ninterval_s = 1{'0' * 400}\n", "utf-8"
+        )
+        assert control.call("GET", "/settings") == (409, {"error": "bad_settings"})
+        assert control.call("POST", "/schedule", {})[0] in (400, 409)
+
+
+def test_an_undo_that_fails_is_logged(planned, monkeypatch, caplog):
+    text = planned.box.worker.settings()["text"]
+    write = settings_file.write_atomic
+
+    def fail(*_args, **_more):
+        monkeypatch.setattr(settings_file, "write_atomic", fail)
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(settings_file, "write_atomic", write)
+    monkeypatch.setattr(worker_module, "write_json_atomic", fail)
+    with pytest.raises(RefusedError, match="not_saved"):
+        save(planned.box.worker, text=text + BY_HAND)
+    assert "could not be put back" in caplog.text
