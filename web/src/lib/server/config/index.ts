@@ -82,6 +82,8 @@ export function parseConfig(env: Env): Config {
         allowedHosts: allowedHosts(s),
         logLevel: logLevel(s),
     };
+    if (s.problems.length && s.state === 'missing')
+        s.problem('VKBACKUP_CONFIG', 'there is no such file');
     if (s.problems.length) throw new ConfigError(`invalid settings\n  ${s.problems.join('\n  ')}`);
     return config;
 }

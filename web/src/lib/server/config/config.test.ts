@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { parseConfig } from './index.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'vkweb-config-'));
@@ -121,6 +121,66 @@ describe('the settings file', () => {
     test('does not look for copies in a storage that the site cannot reach', () => {
         const text = `${LOCAL}[enriched]\nbackend = "local"\noptions = { path = "/photos" }\n`;
         expect(read(text).preferEnriched).toBe(false);
+    });
+
+    test('every older name wins over the new one', () => {
+        const env = {
+            VKBACKUP_LOCAL_ROOT: '/old',
+            VKBACKUP_STORAGE_PATH: '/new',
+            VKBACKUP_THUMB_CACHE_MB: '3',
+            VKBACKUP_VIEWER_THUMB_CACHE_MB: '4',
+            VKBACKUP_PREFER_ENRICHED: 'false',
+            VKBACKUP_VIEWER_PREFER_ENRICHED: 'true',
+            LOG_LEVEL: 'error',
+            VKBACKUP_LOG_LEVEL: 'debug',
+            VKBACKUP_CATALOG: '/old.sqlite',
+            VKBACKUP_PUBLISH_PATH: '/new.sqlite',
+        };
+        expect(read('', env)).toMatchObject({
+            storage: { root: '/old' },
+            thumbCacheBytes: 3 * 2 ** 20,
+            preferEnriched: false,
+            logLevel: 'error',
+            catalog: '/old.sqlite',
+        });
+    });
+
+    test('variables may have capital letters and start at the home folder', () => {
+        for (const [value, wanted] of [
+            ['True', true],
+            ['FALSE', false],
+        ] as const)
+            expect(read(LOCAL, { VKBACKUP_VIEWER_PREFER_ENRICHED: value }).preferEnriched).toBe(
+                wanted,
+            );
+        const config = read(LOCAL, {
+            VKBACKUP_VIEWER_CACHE_DIR: '~/e',
+            VKBACKUP_STATUS_FILE: 's.json', // from the current folder, not from the one of the file
+            VKBACKUP_WORKER_SOCKET: '~/w.sock',
+        });
+        expect(config.cacheDir).toBe(join(homedir(), 'e'));
+        expect(config.statusFile).toBe('s.json');
+        expect(config.workerSocket).toBe(join(homedir(), 'w.sock'));
+    });
+
+    test('a missing file is named if something is missing', () => {
+        const env = { VKBACKUP_CONFIG: join(root, 'typo.toml') };
+        expect(() => parseConfig(env)).toThrow('VKBACKUP_CONFIG: there is no such file');
+        expect(() => parseConfig({ VKBACKUP_CONFIG: `~/${crypto.randomUUID()}/x.toml` })).toThrow(
+            'there is no such file',
+        );
+    });
+
+    test('the path of the file may start at the home folder', () => {
+        writeFileSync(path, LOCAL);
+        const fromHome = `~/${relative(homedir(), path)}`;
+        expect(parseConfig({ VKBACKUP_CONFIG: fromHome }).settings).toBe('file');
+    });
+
+    test('names of the language itself are not settings', () => {
+        expect(() => read('[__proto__.storage.options]\npath = "/x"\n')).toThrow(
+            'storage.options.path',
+        );
     });
 
     test('is optional', () => {

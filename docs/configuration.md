@@ -204,7 +204,8 @@ file if the storage is remote.
 
 ## `[viewer]`
 
-Used by `vkbackup serve`. See [the viewer](viewer.md).
+Used by `vkbackup serve`, see [the viewer](viewer.md). The [web app](web.md#settings) uses `cache_dir`,
+`thumb_cache_mb`, `prefer_enriched`, `timezone` and `allowed_hosts`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

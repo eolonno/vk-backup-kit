@@ -17,6 +17,8 @@ interface Found {
 const isTable = (value: unknown): value is Table =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const fromHome = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
+
 /** Single values by the names of their variables and by their key in `vkbackup.toml`. */
 export class Settings {
     readonly state: 'file' | 'missing' | 'none';
@@ -26,7 +28,7 @@ export class Settings {
     readonly #ignored = new Set<string>();
 
     constructor(private readonly env: Env) {
-        const path = env.VKBACKUP_CONFIG;
+        const path = env.VKBACKUP_CONFIG && fromHome(env.VKBACKUP_CONFIG);
         const file = path ? readToml(path) : null;
         this.state = file ? 'file' : path ? 'missing' : 'none';
         this.#file = file ?? {};
@@ -44,7 +46,7 @@ export class Settings {
     }
 
     nextToFile(path: string): string {
-        const full = path.replace(/^~(?=\/|$)/, homedir());
+        const full = fromHome(path);
         return isAbsolute(full) ? full : join(this.#folder, full);
     }
 
@@ -83,7 +85,7 @@ export class Settings {
     path(variables: readonly string[], key: string | null): string | null {
         const value = this.text(variables, key);
         if (value === null) return null;
-        return this.find(variables, key)!.inFile ? this.nextToFile(value) : value;
+        return this.find(variables, key)!.inFile ? this.nextToFile(value) : fromHome(value);
     }
 
     /** From 1. */
@@ -101,8 +103,9 @@ export class Settings {
         if (!found) return null;
         if (typeof found.value === 'boolean') return found.value;
         if (!found.inFile) {
-            if (['true', '1', 'yes'].includes(found.value as string)) return true;
-            if (['false', '0', 'no'].includes(found.value as string)) return false;
+            const value = (found.value as string).toLowerCase();
+            if (['true', '1', 'yes'].includes(value)) return true;
+            if (['false', '0', 'no'].includes(value)) return false;
         }
         this.problem(found.name, 'expected true or false');
         return null;

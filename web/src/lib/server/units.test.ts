@@ -313,6 +313,24 @@ else tail -c "+$(($3 + 1))" "$file" | head -c "$5"; fi
         expect(calls[1]).toStartWith('--config /r.conf --bwlimit 2M cat ');
     });
 
+    test('errors do not repeat what may be a password', async () => {
+        const echo = join(root, 'rclone-echo');
+        writeFileSync(echo, '#!/bin/sh\necho "bad: $*" | tr -d "\\042" >&2\nexit 1\n');
+        chmodSync(echo, 0o755);
+        const failing = [
+            { remote: 'r:', binary: echo, extraArgs: ['--header', 'Authorization hunter2'] },
+            { remote: 'r:', binary: echo, extraArgs: ['--bwlimit=hunter2'] },
+            { remote: 'r:', binary: echo, extraArgs: ['--x', 'https://host/hunter2/a'] },
+            { remote: 'nc,pass="a hunter2":VK', binary: echo },
+            { remote: 'r:', binary: 'rclone --password-command=hunter2' },
+        ];
+        for (const options of failing) {
+            const error = await new RcloneStorage(options).stat('a.txt').catch((e: Error) => e);
+            expect(error).toBeInstanceOf(Error);
+            expect((error as Error).message).not.toContain('hunter2');
+        }
+    });
+
     test('does not show credentials of a remote', () => {
         const remote = ':webdav,url=https://x,pass=secret:dir';
         expect(new RcloneStorage({ remote }).label).toBe('rclone');

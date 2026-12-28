@@ -57,8 +57,13 @@ as not set. After a change, restart the site. All keys are in the
 | `viewer.timezone`, else `export.timezone` | `VKBACKUP_VIEWER_TIMEZONE`, else `VKBACKUP_TIMEZONE` | `UTC+03:00` | For all times, such as `Europe/Berlin` |
 | `viewer.prefer_enriched` | `VKBACKUP_VIEWER_PREFER_ENRICHED` | `true` | Show the copies with added metadata, if there are any |
 | `viewer.allowed_hosts` | `VKBACKUP_VIEWER_ALLOWED_HOSTS` | | Names under which the site is opened, see below |
-| `logging.level` | `VKBACKUP_LOG_LEVEL` or `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error`; `LOG_LEVEL` also takes `silent` |
+| `logging.level` | `VKBACKUP_LOG_LEVEL` or `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error`, also `silent`; `LOG_LEVEL` wins |
 | | `HOST`, `PORT` | `0.0.0.0`, `3000` (`8080` in the image) | Address of the server; `viewer.host` and `viewer.port` are for `vkbackup serve` |
+
+Without a file, the catalog is `../state/catalog.sqlite`. `VKBACKUP_PUBLISH_PATH` and
+`VKBACKUP_STATE_DIR` work as on the command line, but `VKBACKUP_CATALOG` wins. The image sets the
+catalog, the backup folder and the folder for thumbnails itself, so change these three there with
+`VKBACKUP_CATALOG`, `VKBACKUP_LOCAL_ROOT` and `VKBACKUP_CACHE_DIR`.
 
 The older names `VKBACKUP_LOCAL_ROOT`, `VKBACKUP_CACHE_DIR`, `VKBACKUP_THUMB_CACHE_MB` and
 `VKBACKUP_PREFER_ENRICHED` still work, and win over the new ones.

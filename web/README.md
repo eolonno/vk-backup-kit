@@ -34,7 +34,7 @@ src/
   routes/                pages, and the JSON API under api/v1/
   lib/
     server/
-      config/            environment variables, validated
+      config/            `vkbackup.toml` and environment variables, validated
       db/                opens the catalog read-only and checks its version
       repositories/      all SQL
       services/          combines repositories for pages and API
