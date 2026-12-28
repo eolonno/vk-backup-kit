@@ -113,6 +113,9 @@ export const en = {
     mediaKinds,
     reasons,
     reasonHelp,
+    /** The language button offers the other one. */
+    language: 'Language',
+    notifications: 'Notifications',
     you: 'You',
     unknownSender: 'Unknown sender',
 
@@ -154,6 +157,7 @@ export const en = {
         messages: (n: number) => count(n, 'message', 'messages'),
         files: (n: number) => count(n, 'file', 'files'),
         empty: 'No messages',
+        untitled: (id: string) => `chat ${id}`,
     },
     chat: {
         tabs: 'Views of this chat',
@@ -410,6 +414,7 @@ export const en = {
         size: 'Size',
         updated: 'Last changed',
         backend: 'Media comes from',
+        localFolder: 'local folder',
         cache: 'Thumbnail cache',
         cacheUse: (files: number, used: string, max: string) =>
             `${count(files, 'thumbnail', 'thumbnails')}, ${used} of ${max}`,
@@ -423,6 +428,15 @@ export const en = {
         started: 'Started',
         status: 'Result',
         noRuns: 'No runs are recorded.',
+        /** What vkbackup writes, some with a reason after a colon. */
+        states: {
+            running: 'running',
+            done: 'done',
+            'done with errors': 'done with errors',
+            paused: 'paused',
+            failed: 'failed',
+            interrupted: 'interrupted',
+        } as Record<string, string>,
         privacy:
             'The pages only read, and load nothing from other sites. Only the Backup page can start something. There is no login: everyone who can open this site can read the messages and start backups, so keep it in a private network.',
     },

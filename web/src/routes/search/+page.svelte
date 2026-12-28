@@ -7,7 +7,7 @@
     import Picker from '#lib/components/common/Picker.svelte';
     import SearchResults from '#lib/components/search/SearchResults.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
-    import { t } from '#lib/i18n/index.ts';
+    import { chatName, t } from '#lib/i18n/index.ts';
     import { link } from '#lib/links.ts';
     import { matcher } from '#lib/utils/filter.ts';
     import type { PageProps } from './$types';
@@ -25,6 +25,8 @@
     const filtered = $derived(
         [filter.chat, filter.sender, filter.from, filter.to].some((value) => value !== undefined),
     );
+
+    const chosenChat = $derived(data.chats.find((chat) => chat.id === filter.chat));
 
     let field = $state<HTMLInputElement>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,9 +54,9 @@
     function findChats(text: string) {
         const matches = matcher(text);
         return data.chats
-            .filter((chat) => matches(chat.title))
+            .filter((chat) => matches(chatName(chat)))
             .slice(0, 30)
-            .map((chat) => ({ id: chat.id, name: chat.title }));
+            .map((chat) => ({ id: chat.id, name: chatName(chat) }));
     }
 
     async function findPeople(text: string, signal: AbortSignal) {
@@ -104,7 +106,7 @@
         placeholder={t.search.findChat}
         none={t.chats.none}
         value={filter.chat === undefined ? '' : String(filter.chat)}
-        current={data.chats.find((chat) => chat.id === filter.chat)?.title ?? t.search.anyChat}
+        current={chosenChat ? chatName(chosenChat) : t.search.anyChat}
         fixed={[{ value: '', label: t.search.anyChat }]}
         find={findChats}
         onchoose={(chat) => change({ chat })}

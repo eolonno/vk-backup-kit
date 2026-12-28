@@ -5,7 +5,7 @@
     import Section from '#lib/components/charts/Section.svelte';
     import Avatar from '#lib/components/common/Avatar.svelte';
     import PageHeader from '#lib/components/shell/PageHeader.svelte';
-    import { number, shortDate, t } from '#lib/i18n/index.ts';
+    import { chatName, number, shortDate, t } from '#lib/i18n/index.ts';
     import { link } from '#lib/links.ts';
     import type { PersonNote } from '#lib/types/api.ts';
     import type { PageProps } from './$types';
@@ -125,11 +125,11 @@
                                     >
                                         <Avatar
                                             id={chat.id}
-                                            name={chat.title}
+                                            name={chatName(chat)}
                                             class="size-8 text-[0.6875rem]"
                                         />
                                         <span class="min-w-0 flex-1 truncate text-sm">
-                                            {chat.title}
+                                            {chatName(chat)}
                                         </span>
                                         <span
                                             class="shrink-0 figures text-sm text-muted-foreground"

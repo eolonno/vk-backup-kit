@@ -34,7 +34,7 @@ src/
   routes/                pages, and the JSON API under api/v1/
   lib/
     server/
-      config/            environment variables, validated
+      config/            `vkbackup.toml` and environment variables, validated
       db/                opens the catalog read-only and checks its version
       repositories/      all SQL
       services/          combines repositories for pages and API
@@ -76,14 +76,14 @@ A few things to know before changing something:
    ```
 
 2. Create `Weekend.svelte` next to it. It receives `data`. Charts are in `components/charts`.
-3. Add the texts to `src/lib/i18n/en.ts`, here `weekend: { title: 'Weekends' }`.
+3. Add the texts to `en.ts` and `ru.ts` in `src/lib/i18n/`, here `weekend: { title: 'Weekends' }`.
 4. Create `index.ts`:
 
    ```ts
    export const weekend = defineFeature<WeekendData>({
      id: 'weekend',
      scope: 'archive', // or 'chat' for a page of every chat
-     title: t.weekend.title,
+     title: () => t.weekend.title,
      page: () => import('./Weekend.svelte'),
    });
    ```
@@ -93,7 +93,13 @@ A few things to know before changing something:
 The page is now at `/stats/weekend`, in the navigation, in the command palette, and as JSON at
 `/api/v1/stats/weekend`. Results for the whole archive are cached until the catalog changes.
 
-## Add a language
+## Languages
 
-Copy `src/lib/i18n/en.ts`, translate it, and choose it in `src/lib/i18n/index.ts`. Dates and numbers
-follow the locale in `format.ts`.
+English and Russian. The server takes the choice of the visitor from a cookie, or else the language of
+the browser, and writes it into `<html lang>`, where the browser reads it.
+
+`t` and the formats depend on the request. Use them while a page is drawn, never when a module is
+loaded: that happens once for all visitors.
+
+To add a language, translate `src/lib/i18n/en.ts` into a file of the same type, add it to
+`language.ts`, to `MESSAGES` in `index.ts`, and to `UNITS` and `ROUGHLY` in `format.ts`.

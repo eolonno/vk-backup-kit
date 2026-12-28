@@ -10,7 +10,7 @@
     import Users from '@lucide/svelte/icons/users';
     import Avatar from '#lib/components/common/Avatar.svelte';
     import { featureHref, featuresOf } from '#lib/features/registry.ts';
-    import { t } from '#lib/i18n/index.ts';
+    import { chatName, t } from '#lib/i18n/index.ts';
     import { link } from '#lib/links.ts';
     import { shell } from '#lib/state/shell.svelte.ts';
     import type { Chat } from '#lib/types/api.ts';
@@ -23,7 +23,7 @@
         { href: '/search', label: t.nav.search, icon: Search },
         ...featuresOf('archive').map((feature) => ({
             href: featureHref('/stats', feature),
-            label: `${t.nav.stats}: ${feature.title}`,
+            label: `${t.nav.stats}: ${feature.title()}`,
             icon: ChartColumn,
         })),
         { href: '/people', label: t.nav.people, icon: Users },
@@ -34,7 +34,7 @@
 
     let text = $state('');
     const matches = $derived(matcher(text));
-    const foundChats = $derived(chats.filter((chat) => matches(chat.title)).slice(0, 12));
+    const foundChats = $derived(chats.filter((chat) => matches(chatName(chat))).slice(0, 12));
     const foundPages = $derived(PAGES.filter((entry) => matches(entry.label)));
 
     function open(path: `/${string}`) {
@@ -83,10 +83,10 @@
                                     >
                                         <Avatar
                                             id={chat.id}
-                                            name={chat.title}
+                                            name={chatName(chat)}
                                             class="size-7 text-[0.625rem]"
                                         />
-                                        <span class="truncate">{chat.title}</span>
+                                        <span class="truncate">{chatName(chat)}</span>
                                         <span
                                             class="ml-auto shrink-0 text-xs text-muted-foreground"
                                         >

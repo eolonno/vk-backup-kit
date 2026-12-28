@@ -6,7 +6,7 @@
     import MonthChart from '#lib/components/charts/MonthChart.svelte';
     import Section from '#lib/components/charts/Section.svelte';
     import WeekGrid from '#lib/components/charts/WeekGrid.svelte';
-    import { bytes, number, percent, t } from '#lib/i18n/index.ts';
+    import { chatName, bytes, number, percent, t } from '#lib/i18n/index.ts';
     import { link } from '#lib/links.ts';
     import type { OverviewData } from './server.ts';
 
@@ -69,10 +69,14 @@
                         href={link(`/chats/${chat.id}/stats`)}
                         class="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-accent/60"
                     >
-                        <Avatar id={chat.id} name={chat.title} class="size-8 text-[0.6875rem]" />
+                        <Avatar
+                            id={chat.id}
+                            name={chatName(chat)}
+                            class="size-8 text-[0.6875rem]"
+                        />
                         <span class="min-w-0 flex-1">
                             <span class="flex items-baseline justify-between gap-3 text-sm">
-                                <span class="truncate">{chat.title}</span>
+                                <span class="truncate">{chatName(chat)}</span>
                                 <span class="figures">{number(chat[by])}</span>
                             </span>
                             <span

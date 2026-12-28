@@ -3,6 +3,7 @@
     import { onMount, untrack } from 'svelte';
     import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
     import Note from '#lib/components/common/Note.svelte';
+    import LanguageToggle from '#lib/components/shell/LanguageToggle.svelte';
     import ThemeToggle from '#lib/components/shell/ThemeToggle.svelte';
     import { percent, t } from '#lib/i18n/index.ts';
     import { link } from '#lib/links.ts';
@@ -81,7 +82,7 @@
         <header class="flex items-center gap-2.5 font-semibold">
             <img src={link('/icon.svg')} alt="" class="size-7" />
             {t.app}
-            <div class="-mr-3 ml-auto"><ThemeToggle /></div>
+            <div class="-mr-3 ml-auto flex items-center"><LanguageToggle /><ThemeToggle /></div>
         </header>
         <div>
             <h1 class="text-2xl font-semibold">{t.setup.title}</h1>

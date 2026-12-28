@@ -87,4 +87,8 @@
         <CommandPalette chats={data.chats} />
     {/if}
 </Tooltip.Provider>
-<Toaster theme={theme.current ?? 'system'} position="bottom-center" />
+<Toaster
+    theme={theme.current ?? 'system'}
+    position="bottom-center"
+    containerAriaLabel={t.notifications}
+/>

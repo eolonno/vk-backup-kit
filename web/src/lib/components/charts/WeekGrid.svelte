@@ -2,7 +2,7 @@
 <script lang="ts">
     import { page } from '$app/state';
     import type { Rhythm } from '#lib/features/activity.ts';
-    import { count, hourLabel, t, weekday, zoneName } from '#lib/i18n/index.ts';
+    import { hourLabel, t, weekday, zoneName } from '#lib/i18n/index.ts';
     import Section from './Section.svelte';
 
     let { rhythm }: { rhythm: Rhythm } = $props();
@@ -35,7 +35,7 @@
                 <span
                     class="rounded-t-xs bg-chart-other"
                     style="height: {(n / busiestHour) * 100}%"
-                    title="{hourLabel(hour)}: {count(n, 'message', 'messages')}"
+                    title="{hourLabel(hour)}: {t.chats.messages(n)}"
                 ></span>
             {/each}
         </div>
@@ -49,11 +49,7 @@
                         style="background: color-mix(in oklab, var(--color-primary) {Math.round(
                             Math.sqrt(n / highest) * 100,
                         )}%, var(--color-muted))"
-                        title="{weekday(day, 'long')}, {hourLabel(hour)}: {count(
-                            n,
-                            'message',
-                            'messages',
-                        )}"
+                        title="{weekday(day, 'long')}, {hourLabel(hour)}: {t.chats.messages(n)}"
                     ></span>
                 {/each}
             </div>

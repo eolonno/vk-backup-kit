@@ -8,12 +8,13 @@
     import Users from '@lucide/svelte/icons/users';
     import X from '@lucide/svelte/icons/x';
     import { Virtualizer } from 'virtua/svelte';
-    import { t } from '#lib/i18n/index.ts';
+    import { chatName, t } from '#lib/i18n/index.ts';
     import { link } from '#lib/links.ts';
     import { shell } from '#lib/state/shell.svelte.ts';
     import type { Chat, ChatKind } from '#lib/types/api.ts';
     import { matcher } from '#lib/utils/filter.ts';
     import ChatRow from './ChatRow.svelte';
+    import LanguageToggle from './LanguageToggle.svelte';
 
     let { chats }: { chats: Chat[] } = $props();
 
@@ -30,7 +31,7 @@
     const shown = $derived.by(() => {
         const matches = matcher(shell.filter);
         return chats.filter(
-            (chat) => (shell.kind === 'all' || chat.kind === shell.kind) && matches(chat.title),
+            (chat) => (shell.kind === 'all' || chat.kind === shell.kind) && matches(chatName(chat)),
         );
     });
     const current = $derived(Number(page.params.chat));
@@ -60,6 +61,7 @@
             {t.nav.jump}
             <kbd class="rounded border px-1 font-mono text-[0.6875rem]">Ctrl K</kbd>
         </button>
+        <div class="-mr-2 max-lg:ml-auto"><LanguageToggle /></div>
     </div>
     <nav aria-label={t.nav.label} class="flex px-2 pb-2 lg:gap-1">
         {#each LINKS as { href, label, icon: Icon } (href)}
@@ -94,7 +96,11 @@
                 </button>
             {/if}
         </div>
-        <div class="-mx-1 flex justify-between py-1" role="group" aria-label={t.chats.kind}>
+        <div
+            class="-mx-1 flex flex-wrap justify-between py-1"
+            role="group"
+            aria-label={t.chats.kind}
+        >
             {#each KINDS as kind (kind)}
                 <button
                     type="button"

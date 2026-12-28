@@ -5,6 +5,6 @@ import type { OverviewData } from './server.ts';
 export const overview = defineFeature<OverviewData>({
     id: 'overview',
     scope: 'archive',
-    title: t.overview.title,
+    title: () => t.overview.title,
     page: () => import('./Overview.svelte'),
 });

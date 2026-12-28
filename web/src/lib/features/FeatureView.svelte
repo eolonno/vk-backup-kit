@@ -25,7 +25,7 @@
             label={t.stats.nav}
             items={all.map((item) => ({
                 href: link(featureHref(base, item)),
-                label: item.title,
+                label: item.title(),
                 active: item.id === id,
             }))}
         />

@@ -7,6 +7,15 @@ current folder.
 Relative paths are resolved against the folder of the config file, and `~` works. Unknown keys are
 errors, and every message names the key. `vkbackup doctor` checks the rest.
 
+## See what is in use
+
+`vkbackup config` prints every setting with its value and where that comes from: `default`, `file`, or
+the name of the [environment variable](#environment-variables) that replaces it. With `--changed`, it
+leaves out the defaults, and `--format json` is for scripts. What may contain a password, such as the
+options of plugins, a remote like `nc,pass=...:VK` or a web address, is hidden.
+
+With Docker: `docker compose exec worker vkbackup config --changed`
+
 ## Help in your editor
 
 A [JSON Schema](../src/vkbackup/config.schema.json) describes the file. Editors with TOML support by
@@ -204,13 +213,14 @@ file if the storage is remote.
 
 ## `[viewer]`
 
-Used by `vkbackup serve`. See [the viewer](viewer.md).
+Used by `vkbackup serve`, see [the viewer](viewer.md). The [web app](web.md#settings) uses `cache_dir`,
+`thumb_cache_mb`, `prefer_enriched`, `timezone` and `allowed_hosts`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `host` | `"127.0.0.1"` | Address to listen on; `0.0.0.0` makes the viewer reachable from your network |
 | `port` | `8080` | Port; `0` picks a free one |
-| `cache_dir` | `<state>/viewer-cache` | Folder for thumbnails; can be deleted at any time |
+| `cache_dir` | `<state>/viewer-cache` | Folder for thumbnails; can be deleted at any time. Default of the web app: a temporary folder |
 | `thumb_cache_mb` | `500` | Size limit of that folder; the least recently used thumbnails go first |
 | `page_size` | `50` | Messages per request, at most 200 |
 | `prefer_enriched` | `true` | Show the enriched copy of a file if there is one |
