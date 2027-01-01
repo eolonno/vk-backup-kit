@@ -1,7 +1,7 @@
 # vkbackup with rclone, FFmpeg and yt-dlp: the worker, all commands, and the small viewer.
 # See docs/docker.md.
 
-FROM python:3.13-slim AS build
+FROM python:3.15-slim AS build
 
 # Set by BuildKit. A default here would override it.
 ARG TARGETARCH
@@ -31,7 +31,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN python -m venv /opt/vkbackup && /opt/vkbackup/bin/pip install --no-cache-dir '.[video]'
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 LABEL org.opencontainers.image.source="https://github.com/eolonno/vk-backup-kit" \
     org.opencontainers.image.licenses="MIT"
